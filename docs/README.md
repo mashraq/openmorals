@@ -17,6 +17,7 @@ Figures are marked as measured (with how and when) or as an estimate.
 | Document | What it covers |
 |---|---|
 | [product/vision.md](product/vision.md) | the problem, what openmorals is and is not, its principles, where it is going |
+| [product/where-it-fits.md](product/where-it-fits.md) | the design in one page, what else is out there by kind (host controls, enterprise suites, other hook guards, factories, evaluation, standards), where openmorals fits and when you may not need it |
 | [product/layers.md](product/layers.md) | learn, guard, review, score: what openmorals does at each layer today, and what is planned |
 | [product/design-principles-and-limits.md](product/design-principles-and-limits.md) | model-independent, host-dependent; what openmorals does not do and what to use instead; the limits that matter most |
 | [product/prd.md](product/prd.md) | users, goals, non-goals, user stories, release scope, risks |
