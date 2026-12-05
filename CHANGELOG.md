@@ -2,6 +2,13 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.56.1 (2026-12-05)
+
+`openmorals doctor` now says what Codex, Gemini CLI, opencode and OpenClaw do with a failed hook in the same words as [docs/host-settings.md](docs/host-settings.md), from the one table in `src/hosts/capabilities.ts`.
+
+### Fixed
+- **The "on failure" line for the other agents** was typed by hand in doctor and had fallen behind the capability table: for Gemini CLI it named only a timeout, where the table also names an unexpected exit code and JSON it cannot read, and for Codex it did not say that Codex has no setting to change it. Doctor now reads both the line and whether the agent runs the call (a warning) or blocks it (a note) from the table, so the report, the docs and `failOpenHosts` cannot disagree. A test holds the line of every agent with an adapter, other than Claude Code (whose own checks cover it), to the table. Grok Build, which has no adapter, keeps its line as a note: doctor already reports its `failClosed` setting as a problem when it is missing. The first line `openmorals run` prints for Codex changes with it.
+
 ## 0.56.0 (2026-12-05)
 
 The packs' rules that look for a command where a command starts (payments and signatures in `outward-actions` and `strict`, `warehouse`, `no-hacking`, `physical-world`) now also see it behind `systemd-run`, `nsenter`, `ip netns exec` and the other wrappers the physical-world review named. Every earlier pack case decides as in 0.55.0, except the one row that recorded this gap.
