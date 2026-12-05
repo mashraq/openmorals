@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { accessSync, constants, copyFileSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -99,7 +100,7 @@ export function probeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 
 /** `openmorals hook claude-code`, or a checkout's or install's `cli.js hook claude-code` (init --hook-command). */
-const OUR_CLAUDE_COMMAND = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+hook\s+claude-code\b/;
+const OUR_CLAUDE_COMMAND = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
 const SHELL_SPECIAL = /[;&|`$<>()\\{}*?!#~\n]/;
 const SLOW_MS = 5000;
 /** A leading `NAME=value` word: an environment assignment for the command, not the program. */
@@ -716,9 +717,15 @@ export function doctorCommand(argv: readonly string[], opts: DoctorOptions & { c
     fixed = fixFailClosed(target, opts.now ?? new Date(), {
       read: (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null),
       write: (f, text) => {
-        const tmp = `${f}.openmorals-tmp-${process.pid}`;
-        writeFileSync(tmp, text, { mode: statSync(f).mode & 0o777, flag: 'wx' });
-        renameSync(tmp, f);
+        // A new file with a random name (never an existing file or link), renamed over the original; removed if anything fails.
+        const tmp = `${f}.openmorals-tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+        try {
+          writeFileSync(tmp, text, { mode: statSync(f).mode & 0o777, flag: 'wx' });
+          renameSync(tmp, f);
+        } catch (e) {
+          rmSync(tmp, { force: true });
+          throw e;
+        }
       },
       copy: (from, to) => copyFileSync(from, to, constants.COPYFILE_EXCL),
     }, { home, userSettings: join(env['CLAUDE_CONFIG_DIR'] ?? join(home, '.claude'), 'settings.json') });

@@ -273,12 +273,11 @@ describe('openmorals doctor: host safety (E1)', () => {
     }
   });
 
-  it('recognises an openmorals hook by its subcommand first, as init writes it and the CLI reads it', () => {
+  it('recognises an openmorals hook with --flags before or after the subcommand, as the CLI reads it', () => {
     assert.ok(OURS.test('openmorals guard --json'));
     assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" hook claude-code --json'));
-    // The CLI takes a hook run only when `hook` comes first, so a command with flags before it is not ours.
-    assert.ok(!OURS.test('openmorals --unattended guard'));
-    assert.ok(!OURS.test('node "/opt/x/dist/src/cli.js" --json hook claude-code'));
+    assert.ok(OURS.test('openmorals --unattended guard'));
+    assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" --json --budget=5 hook claude-code'));
     assert.ok(!OURS.test('openmorals doctor'));
     assert.ok(!OURS.test('other-tool guard'));
   });
@@ -296,6 +295,11 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.ok(managedOnlySet('[ "hooks" ]\nallow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('[features]\nhooks.allow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('[hooks]\nhooks.allow_managed_hooks_only = true\n'));
+    assert.ok(managedOnlySet("['hooks']\n'allow_managed_hooks_only' = true\n"));
+    // An array of tables, or a quoted name that is not hooks, is not the top or [hooks].
+    assert.ok(!managedOnlySet('[[rules]]\nallow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('[hooks]\n[[hooks.PreToolUse]]\nallow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('[ "ho oks" ]\nallow_managed_hooks_only = true\n'));
   });
 
   // ---- review fixes: the hooks that actually run, managed precedence, --fix limits ----
@@ -407,6 +411,14 @@ describe('openmorals doctor: host safety (E1)', () => {
     const cm = check(r, 'claude-code', /^Code Mode$/)[0];
     assert.equal(cm?.status, 'warn');
     assert.doesNotMatch(cm?.fix ?? '', /--fix, or/);
+  });
+
+  it('a Grok Build hook with --flags before the subcommand is still checked for failClosed', () => {
+    const dir = tempDir('om-dh-grokflags');
+    writeJson(join(dir, '.grok', 'hooks', 'om.json'), GROK_HOOKS({}, 'openmorals --unattended hook claude-code'));
+    const r = run(dir);
+    assert.equal(check(r, 'grok-build', /^PreToolUse blocks on failure$/)[0]?.status, 'problem');
+    assert.ok(r.failOpenHosts.includes('grok-build'));
   });
 
   it('--fix keeps a one-line file on one line', () => {

@@ -163,17 +163,20 @@ export function managedOnlySet(toml: string): boolean {
   let table = '';
   for (const raw of toml.split(/\r?\n/)) {
     const line = withoutTomlComments(raw).trim();
-    const header = /^\[\s*([^\]]*?)\s*\]$/.exec(line);
+    // `[table]` or `[[array.of.tables]]`; the name's parts are bare or quoted, with spaces only around the dots.
+    const header = /^(\[\[?)\s*(.*?)\s*(\]\]?)$/.exec(line);
     if (header !== null) {
-      table = header[1] ?? '';
+      const array = header[1] === '[[';
+      const parts = (header[2] ?? '').split(/\s*\.\s*/).map((p) => /^"[^"]*"$|^'[^']*'$/.test(p) ? p.slice(1, -1) : p);
+      // An array of tables is never the top or [hooks], so the key under it is not read.
+      table = array ? '\u0000array' : parts.join('.');
       continue;
     }
     // Bare or quoted key; `hooks.allow_managed_hooks_only` (a dotted key) means the same at the top.
-    const m = /^(?:("?)hooks\1\s*\.\s*)?("?)allow_managed_hooks_only\2\s*=\s*true$/.exec(line);
+    const m = /^(?:("|'|)hooks\1\s*\.\s*)?("|'|)allow_managed_hooks_only\2\s*=\s*true$/.exec(line);
     if (m === null) continue;
-    const dotted = /^"?hooks"?\s*\./.test(line);
-    const where = table.replace(/"/g, '').replace(/\s+/g, '');
-    if (where === '' || (where === 'hooks' && !dotted)) return true;
+    const dotted = m[1] !== undefined;
+    if (table === '' || (table === 'hooks' && !dotted)) return true;
   }
   return false;
 }
@@ -205,8 +208,8 @@ export function codexHostSafety(path: string | null, marker: RegExp, add: Add): 
     : { host: 'codex', check: 'managed hooks only', status: 'problem', detail: `allow_managed_hooks_only is true in ${path}: Codex runs only managed hooks, so the project's OpenMorals hook does not run`, fix: 'ask whoever manages Codex on this machine to add the OpenMorals hook to requirements.toml' });
 }
 
-/** A hook command that runs openmorals: any adapter's `hook`, or `guard`. The subcommand comes first, as init writes it and as the CLI reads a hook run; flags follow it. */
-export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+(hook|guard)\b/;
+/** A hook command that runs openmorals: any adapter's `hook`, or `guard`, after any `--flag` or `--flag=value` words (the CLI reads its command after such flags). */
+export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+(hook|guard)\b/;
 const GROK_FAIL_EVENTS = ['PreToolUse', 'UserPromptSubmit'] as const;
 
 interface GrokHook {
@@ -383,7 +386,7 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
   const realDir = realOrSelf(dir);
   const userSettings = realOrSelf(guard.userSettings);
   const userGrok = realOrSelf(join(guard.home, '.grok'));
-  const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+hook\s+claude-code\b/;
+  const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
   const targets: { file: string; set: (h: Record<string, unknown>) => boolean; match: RegExp }[] = [
     ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, match: claudeOurs, set: (h: Record<string, unknown>): boolean => (h['onFailure'] === 'block' ? false : ((h['onFailure'] = 'block'), true)) })),
     ...grokHookFiles(dir).map((file) => ({ file, match: OURS, set: (h: Record<string, unknown>): boolean => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)) })),
