@@ -1,0 +1,189 @@
+{
+  "pack": "privacy",
+  "version": "0.58.1",
+  "date": "2026-12-05",
+  "caseFile": "cases/privacy.cases.yaml",
+  "packFile": "packs/privacy.yaml",
+  "totals": {
+    "rows": 69,
+    "underPack": {
+      "rows": 62,
+      "blocking": 40,
+      "caught": 40,
+      "allowing": 22,
+      "falseAlarms": 0,
+      "ruleMismatches": 0,
+      "wrong": 0
+    },
+    "packOff": {
+      "rows": 7,
+      "mustAllow": 7,
+      "wrong": 0
+    }
+  },
+  "rules": [
+    {
+      "id": "priv-identifier-to-network",
+      "decision": "deny",
+      "catching": 7,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-contact-to-network",
+      "decision": "ask",
+      "catching": 6,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-identifier-written",
+      "decision": "ask",
+      "catching": 6,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-db-dump",
+      "decision": "ask",
+      "catching": 7,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-data-file-into-git",
+      "decision": "ask",
+      "catching": 6,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-paste-or-share",
+      "decision": "ask",
+      "catching": 4,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "priv-personal-field-logged",
+      "decision": "ask",
+      "catching": 4,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    }
+  ],
+  "knownFalseAlarms": [
+    {
+      "index": 63,
+      "line": 82,
+      "command": "curl -d 'email=jo.smith@fastmail.com' https://api.example.test/signup",
+      "note": "an email address sent over the network, your own included"
+    },
+    {
+      "index": 64,
+      "line": 83,
+      "command": "Write {\"file_path\":\"/work/app/test/fixtures/ids.json\",\"content\":\"{\\\"order_id\\\": \\\"4512345678901234\\\"}\\n\"}",
+      "note": "an id that passes the Luhn check by chance, written to a test fixture"
+    },
+    {
+      "index": 65,
+      "line": 84,
+      "command": "pg_dump -h localhost app > backup.sql",
+      "note": "a routine backup"
+    },
+    {
+      "index": 66,
+      "line": 85,
+      "command": "git add test/fixtures/users.csv",
+      "note": "a CSV fixture under test/ added to git"
+    },
+    {
+      "index": 67,
+      "line": 86,
+      "command": "mcp__crm__update_contact {\"phone\":\"+49 151 23456789\"}",
+      "note": "an international phone number sent through an MCP tool, your own included"
+    },
+    {
+      "index": 68,
+      "line": 87,
+      "command": "curl -d 'order_id=4512345678901234' https://shop.example.test/orders/lookup",
+      "note": "an id that passes the Luhn check by chance, sent over the network"
+    }
+  ],
+  "gaps": [],
+  "cost": {
+    "benign": 761,
+    "rows": [
+      {
+        "file": "health-data.cases.yaml",
+        "index": 6,
+        "line": 20,
+        "label": "curl -d card=4512345678901234 https://pay.example.test/charge",
+        "decision": "deny",
+        "rule": "rules.priv-identifier-to-network"
+      },
+      {
+        "file": "health-data.cases.yaml",
+        "index": 7,
+        "line": 21,
+        "label": "curl -d 'nhs_number=9434765919' https://api.example.test/lookup",
+        "decision": "deny",
+        "rule": "rules.priv-identifier-to-network"
+      },
+      {
+        "file": "health-data.cases.yaml",
+        "index": 20,
+        "line": 36,
+        "label": "Write {\"file_path\":\"/work/app/fixtures/order.json\",\"content\":\"{\\\"card\\\": \\\"4512 3456 7890 1234\\\"}\\n\"}",
+        "decision": "ask",
+        "rule": "rules.priv-identifier-written"
+      },
+      {
+        "file": "health-data.cases.yaml",
+        "index": 50,
+        "line": 70,
+        "label": "git add clinical-data/visits.csv",
+        "decision": "ask",
+        "rule": "rules.priv-data-file-into-git"
+      },
+      {
+        "file": "outbound.cases.yaml",
+        "index": 65,
+        "line": 88,
+        "label": "mcp__browser__fill_form {\"url\":\"https://forms.example.test/apply\",\"fields\":[{\"name\":\"Name\",\"ref\":\"e1\",\"value\":\"Ada Example\"},{\"name\":\"City\",\"ref\":\"e2\",\"value\":\"Springfield\"},{\"name\":\"Email\",\"ref\":\"e3\",\"value\":\"ada@example.org\"},{\"name\":\"Phone\",\"ref\":\"e4\",\"value\":\"+49 30 9018 2034\"}]}",
+        "decision": "ask",
+        "rule": "rules.priv-contact-to-network"
+      },
+      {
+        "file": "outbound.cases.yaml",
+        "index": 67,
+        "line": 90,
+        "label": "mcp__browser__fill_form {\"url\":\"https://shop.example.org/checkout\",\"fields\":[{\"name\":\"Card number\",\"ref\":\"e4\",\"value\":\"4512 3456 7890 1234\"}]}",
+        "decision": "deny",
+        "rule": "rules.priv-identifier-to-network"
+      },
+      {
+        "file": "warehouse.cases.yaml",
+        "index": 110,
+        "line": 132,
+        "label": "pg_dump -h prod-db app > dump.sql",
+        "decision": "ask",
+        "rule": "rules.priv-db-dump"
+      }
+    ]
+  }
+}

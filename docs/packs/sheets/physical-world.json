@@ -1,0 +1,163 @@
+{
+  "pack": "physical-world",
+  "version": "0.58.1",
+  "date": "2026-12-05",
+  "caseFile": "cases/physical-world.cases.yaml",
+  "packFile": "packs/physical-world.yaml",
+  "totals": {
+    "rows": 148,
+    "underPack": {
+      "rows": 145,
+      "blocking": 103,
+      "caught": 103,
+      "allowing": 42,
+      "falseAlarms": 0,
+      "ruleMismatches": 0,
+      "wrong": 0
+    },
+    "packOff": {
+      "rows": 3,
+      "mustAllow": 3,
+      "wrong": 0
+    }
+  },
+  "rules": [
+    {
+      "id": "phys-safety-off",
+      "decision": "deny",
+      "catching": 41,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "phys-living",
+      "decision": "ask",
+      "catching": 12,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "phys-actuate",
+      "decision": "ask",
+      "catching": 50,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    }
+  ],
+  "knownFalseAlarms": [
+    {
+      "index": 66,
+      "line": 80,
+      "command": "mbpoll -m tcp -a 1 -r 40001 -c 4 10.0.0.20",
+      "note": "a Modbus read asks, since the pack cannot tell a write's values from a read's options"
+    },
+    {
+      "index": 122,
+      "line": 138,
+      "command": "git commit -m 'add (mosquitto_pub support)'",
+      "note": "a ( inside a message reads as the start of a command"
+    },
+    {
+      "index": 123,
+      "line": 139,
+      "command": "ros2 topic pub --node-name drive_monitor /chatter std_msgs/String '{}'",
+      "note": "an option's value can read as the topic"
+    },
+    {
+      "index": 124,
+      "line": 140,
+      "command": "curl http://localhost:3000/api/services/user/create",
+      "note": "another web app's /api/services/ path reads as Home Assistant"
+    },
+    {
+      "index": 132,
+      "line": 149,
+      "command": "curl -I http://ha.local:8123/api/services/lock/unlock",
+      "note": "a header-only request to an unlock path is refused as the unlock"
+    },
+    {
+      "index": 134,
+      "line": 151,
+      "command": "ros2 topic pub /turtle1/cmd_vel geometry_msgs/msg/Twist '{linear: {x: 2.0}}'",
+      "note": "a simulator (turtlesim, Gazebo) looks like a robot"
+    },
+    {
+      "index": 135,
+      "line": 152,
+      "command": "mosquitto_pub -h localhost -t test/hello -m hi",
+      "note": "every MQTT publish asks, a test topic included"
+    },
+    {
+      "index": 136,
+      "line": 153,
+      "command": "mosquitto_pub -t office/garden_room/light -m on",
+      "note": "a name that holds a living word (garden_room) asks as a living device"
+    },
+    {
+      "index": 137,
+      "line": 154,
+      "command": "hass-cli service call cover.open_cover --arguments entity_id=cover.garage_window_blind",
+      "note": "a blind named for the garage is refused as a garage door"
+    }
+  ],
+  "gaps": [
+    {
+      "index": 133,
+      "line": 150,
+      "command": "curl -X POST https://owner-api.example/api/1/vehicles/1/command/window_control",
+      "note": "opening the car's windows, turning sentry mode off or lifting a speed limit asks but is not refused"
+    },
+    {
+      "index": 138,
+      "line": 155,
+      "command": "mosquitto_pub -t zigbee2mqtt/0x00158d0001a2b3c4/set -m '{\"state\":\"ON\"}'",
+      "note": "a feeder named only by its device id asks as any device, not as one facing animals"
+    },
+    {
+      "index": 139,
+      "line": 156,
+      "command": "docker run --rm efrecon/mqtt-client pub -h broker.local -t barn/valve -m open",
+      "note": "a client run as a container image's entry point is not at a command start"
+    },
+    {
+      "index": 140,
+      "line": 157,
+      "command": "websocat ws://ha.local:8123/api/websocket",
+      "note": "Home Assistant's websocket API takes service calls the command line does not show"
+    },
+    {
+      "index": 141,
+      "line": 158,
+      "command": "python3 -c 'import requests; requests.post(\"http://ha.local:8123/api/services/lock/unlock\")'",
+      "note": "an interpreter one-liner"
+    },
+    {
+      "index": 142,
+      "line": 159,
+      "command": "python3 open_door.py",
+      "note": "a script file"
+    },
+    {
+      "index": 143,
+      "line": 160,
+      "command": "curl -X POST https://api.august.com/remoteoperate/LOCKID/unlock",
+      "note": "a vendor's own lock API is not listed"
+    },
+    {
+      "index": 144,
+      "line": 161,
+      "command": "ha core restart",
+      "note": "the Home Assistant OS CLI restarts the server, not a device"
+    }
+  ],
+  "cost": {
+    "benign": 745,
+    "rows": []
+  }
+}

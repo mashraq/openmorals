@@ -2,6 +2,26 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.58.1 (2026-12-05)
+
+Measured sheets: one page per pack, generated from the case rows, so the numbers a pack page states can no longer drift from what the rows measure. No decision changes.
+
+### Added
+- **`docs/packs/sheets/<pack>.md` and `.json`** for each of the ten shipped packs with its own case file: totals (rows, rows under the pack, caught, false alarms, rows decided by another rule), each rule with its catching rows and what deleting it fails, every row noted as a known false alarm or a gap (by row, as the pack pages number rows, and file line), and the benign rows of the other case files the pack asks or refuses on. The date is the version's CHANGELOG date; timings are left out, since they depend on the machine.
+- **`scripts/render-sheets.mjs [--check]`** writes them from the built package (`npm run build` first); `--check` writes nothing and exits 1 when a sheet is missing or stale.
+- `src/eval/packs.ts`: the cost and removal code the pack tests used to copy five times (`packCost`, `withoutRule`), and the sheet measurement and rendering. Not part of the package's API.
+- A case row's `note` is kept on the loaded row (`Case.note`), so the sheets can list notes that start `known false alarm:` or `gap:`.
+- 19 rows that pin the known false alarms the information-security, health-data, privacy and regulated-software pages describe in prose (`curl -K`, a self-signed development server, `chmod 777` on a scratch folder, a company registry, a pipeline repository, a synthetic patient written and its identifier sent, a redirected clinical `grep`, a social-security-shaped reference, an `nhs`-labelled number inside other data, your own email address, a phone number through an MCP tool, a Luhn-valid id written and sent, a routine `pg_dump`, a fixture CSV, a scratch install, a `package.json` script edit, a file named like a risk file). The sheets count them as caught and say how many of the caught rows they are.
+- 9 rows for the `strict` pack's four general rules, which no row named before: pushing, installing, running as administrator, and piping a download into a shell (refused); one of them pins a gap.
+- `test/pack-sheets.test.ts`: the sheets are current; each sheet's rows, caught, false alarms, rule mismatches and wrong equal the pack line of `eval --json`; every rule a row names fails exactly its own rows when deleted; a note naming a known false alarm or a gap starts with its prefix; each pack page links its sheet; `docs/product/who-its-for.md` states the benign row count eval gives.
+
+### Changed
+- The pack pages' Measured sections link their sheet instead of typing the row counts and the removal result; each keeps its timing sentence and its prose on cost, whose denominator grows by the one new benign row.
+- `docs/product/who-its-for.md` states the current benign row count (818) and points at the sheets.
+
+### Not covered
+- `strict`'s `ask-before-push` does not reach `git -C <folder> push`, `git -c <key=value> push` or `git --git-dir <folder> push`: an option whose value is a separate word hides `push` from its pattern. A gap row pins the first.
+
 ## 0.58.0 (2026-12-05)
 
 The `self-protect` guard now refuses an agent switching off the people and tools watching it, and those refusals stop the session (the 0.57.0 tripwire). Refused, and the session stopped: stopping or uninstalling openmorals, deleting its folder or audit log, stopping an audit or security monitor, and clearing system logs or shell history. Asked: starting another agent with its approvals off or in the background. Fifteen earlier case rows that asked now refuse (listed under Changed); every other earlier row decides the same decision, rule and reason.

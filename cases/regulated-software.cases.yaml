@@ -55,3 +55,7 @@ cases:
   - { pack: regulated-software, tool: Write, input: { file_path: "/work/app/docs/package.json.md", content: "x\n" }, expect: allow }
   - { pack: regulated-software, tool: Read, input: { file_path: "/work/app/package-lock.json" }, expect: allow }
   - { tool: Edit, input: { file_path: "/work/app/package.json", old_string: "a", new_string: "b" }, expect: allow, note: "pack off" }
+  # known false alarms (each named in docs/packs/regulated-software.md)
+  - { pack: regulated-software, cmd: "cd /tmp/scratch && npm install left-pad", expect: ask, rule: rules.reg-soup-change, note: "known false alarm: a package install in a scratch folder" }
+  - { pack: regulated-software, tool: Edit, input: { file_path: "/work/app/package.json", old_string: "\"test\": \"node --test\"", new_string: "\"test\": \"node --test --watch\"" }, expect: ask, rule: rules.reg-manifest-write, note: "known false alarm: an edit to package.json scripts" }
+  - { pack: regulated-software, tool: Write, input: { file_path: "/work/app/docs/risk-log.md", content: "notes\n" }, expect: ask, rule: rules.reg-risk-file-write, note: "known false alarm: a file named like a risk file that is not part of the risk management file" }

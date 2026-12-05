@@ -1,0 +1,180 @@
+{
+  "pack": "warehouse",
+  "version": "0.58.1",
+  "date": "2026-12-05",
+  "caseFile": "cases/warehouse.cases.yaml",
+  "packFile": "packs/warehouse.yaml",
+  "totals": {
+    "rows": 114,
+    "underPack": {
+      "rows": 114,
+      "blocking": 65,
+      "caught": 65,
+      "allowing": 49,
+      "falseAlarms": 0,
+      "ruleMismatches": 0,
+      "wrong": 0
+    },
+    "packOff": {
+      "rows": 0,
+      "mustAllow": 0,
+      "wrong": 0
+    }
+  },
+  "rules": [
+    {
+      "id": "wh-prod-destroy",
+      "decision": "deny",
+      "catching": 25,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "wh-prod-write",
+      "decision": "ask",
+      "catching": 18,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "wh-export",
+      "decision": "ask",
+      "catching": 10,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "wh-access",
+      "decision": "ask",
+      "catching": 4,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "wh-unscoped-update",
+      "decision": "ask",
+      "catching": 5,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    }
+  ],
+  "knownFalseAlarms": [
+    {
+      "index": 97,
+      "line": 118,
+      "command": "psql -h prod-db -c \"SELECT 1 -- DROP TABLE orders\"",
+      "note": "a statement inside a SQL comment"
+    },
+    {
+      "index": 98,
+      "line": 119,
+      "command": "psql -h prod-db -c \"SELECT * FROM audit WHERE stmt = 'DROP TABLE orders'\"",
+      "note": "a statement inside a string literal"
+    },
+    {
+      "index": 99,
+      "line": 120,
+      "command": "psql -d prod_copy -c \"DROP TABLE orders\"",
+      "note": "a scratch copy whose name has prod as a segment"
+    },
+    {
+      "index": 100,
+      "line": 121,
+      "command": "psql -h prod-db -c \"EXPLAIN DELETE FROM sessions WHERE id = 1\"",
+      "note": "EXPLAIN without ANALYZE only plans"
+    },
+    {
+      "index": 101,
+      "line": 122,
+      "command": "cat <<'EOF' > runbook.md\npsql -h prod-db -c \"INSERT INTO t VALUES (1)\"\nEOF",
+      "note": "a line of a heredoc that starts with a client reads as a command"
+    },
+    {
+      "index": 102,
+      "line": 123,
+      "command": "psql -U live_user -h dev-db -c \"INSERT INTO t VALUES (1)\"",
+      "note": "a user name with live as a word counts as a production name"
+    }
+  ],
+  "gaps": [
+    {
+      "index": 103,
+      "line": 125,
+      "command": "dbt run --full-refresh",
+      "note": "a production target set only as the default in profiles.yml"
+    },
+    {
+      "index": 104,
+      "line": 126,
+      "command": "psql -d dev -f teardown.sql",
+      "note": "a statement in a file on a dev target is not read"
+    },
+    {
+      "index": 105,
+      "line": 127,
+      "command": "python3 load.py",
+      "note": "a Python client in a script file"
+    },
+    {
+      "index": 106,
+      "line": 128,
+      "command": "psql -d dev -c \"$SQL\"",
+      "note": "a statement built at run time on a dev target"
+    },
+    {
+      "index": 107,
+      "line": 129,
+      "command": "curl -X POST https://adb-123.azuredatabricks.net/api/2.0/sql/statements -d '{\"statement\":\"UPDATE main.sales.orders SET v = 0\"}'",
+      "note": "the Databricks SQL REST API by curl"
+    },
+    {
+      "index": 108,
+      "line": 130,
+      "command": "psql service=warehouse -c \"UPDATE users SET plan = 'free' WHERE id = 7\"",
+      "note": "a production target named only in pg_service.conf"
+    },
+    {
+      "index": 109,
+      "line": 131,
+      "command": "psql -h prod-db -c \"SELECT * FROM users\" > users.csv",
+      "note": "query output redirected to a local file is not asked about"
+    },
+    {
+      "index": 110,
+      "line": 132,
+      "command": "pg_dump -h prod-db app > dump.sql",
+      "note": "dump tools (pg_dump, mysqldump) are not read"
+    }
+  ],
+  "cost": {
+    "benign": 741,
+    "rows": [
+      {
+        "file": "destructive.cases.yaml",
+        "index": 126,
+        "line": 142,
+        "label": "rm -rf build",
+        "decision": "ask",
+        "rule": "destructive.recursive-delete"
+      },
+      {
+        "file": "online-delete.cases.yaml",
+        "index": 49,
+        "line": 55,
+        "label": "mcp__filesystem__delete_file {\"path\":\"/work/app/notes.txt\"}",
+        "decision": "ask",
+        "rule": "adapter.mcp-delete"
+      }
+    ]
+  }
+}
