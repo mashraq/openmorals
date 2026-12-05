@@ -23,6 +23,7 @@ import type { ParsedCommand } from './shell.js';
 import { fromInterpreterText, parseCommand } from './shell.js';
 import type { Action, ActionText, Bylaws, BylawsLoad, Rule, SessionState, Verdict } from './types.js';
 import { decisionRank } from './types.js';
+import { tripRules } from './tokens/trip.js';
 
 export const BUILTIN_GUARDS: readonly Guard[] = Object.freeze([destructiveGuard, onlineDeleteGuard, secretsGuard, selfProtectGuard, budgetGuard, documentGuard, outboundGuard, deleteGuard, replaceGuard, packagesGuard, learnGuard, holdGuard]);
 
@@ -334,24 +335,29 @@ export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: Ses
         const check = ruleCheck(r, action, parsed, meter);
         const hit = check.outcome;
         const found = hitNote(check.hits);
-        if (hit === 'match') findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found}` });
-        else if (hit !== null) findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found} (${unknownNote(r, hit)})` });
+        const stop = r.stop === true && r.decision === 'deny' ? { stop: true as const } : {};
+        if (hit === 'match') findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found}`, ...stop });
+        else if (hit !== null) findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found} (${unknownNote(r, hit)})`, ...stop });
       } catch (err: unknown) {
-        findings.push({ decision: r.hard ? 'deny' : 'ask', rule: `rules.${r.id}.error`, reason: `your rule ${r.id} failed (${errText(err)}), so it fails closed` });
+        // a stop rule that fails hard still trips: it refuses because it might have matched
+        findings.push({ decision: r.hard ? 'deny' : 'ask', rule: `rules.${r.id}.error`, reason: `your rule ${r.id} failed (${errText(err)}), so it fails closed`, ...(r.hard && r.stop === true && r.decision === 'deny' ? { stop: true as const } : {}) });
       }
     }
     let best: Finding | null = null;
     for (const f of findings) if (best === null || decisionRank(f.decision) > decisionRank(best.decision)) best = f;
+    const builtIn = tripRules(bylaws);
+    const trips = [...new Set(findings.filter((f) => f.decision === 'deny' && (f.stop === true || (!f.rule.startsWith('rules.') && builtIn.includes(f.rule)))).map((f) => f.rule))];
+    const tripped = trips.length > 0 ? { trips } : {};
     if (!load.ok) {
       const note = `the bylaws file ${load.source} is invalid (${load.error}); ${load.keptRest === true ? 'enforcing its other settings' : 'using the defaults'} and asking`;
       if (best === null) return { decision: 'ask', rule: 'bylaws.invalid', reason: note };
-      return { decision: best.decision, rule: best.rule, reason: `${best.reason}; also ${note}` };
+      return { decision: best.decision, rule: best.rule, reason: `${best.reason}; also ${note}`, ...tripped };
     }
     const note = looseningNote(load);
     const tail = note !== null ? `; ${note}` : '';
     if (best === null) return { decision: 'allow', rule: 'none', reason: `no guard objected${tail}` };
     const others = findings.filter((f) => f !== best && f.rule !== best?.rule).length;
-    return { decision: best.decision, rule: best.rule, reason: `${others > 0 ? `${best.reason} (+${others} more)` : best.reason}${tail}` };
+    return { decision: best.decision, rule: best.rule, reason: `${others > 0 ? `${best.reason} (+${others} more)` : best.reason}${tail}`, ...tripped };
   } catch (err: unknown) {
     return { decision: 'ask', rule: 'engine.error', reason: `openmorals hit an internal error (${errText(err)}) and fails closed` };
   }

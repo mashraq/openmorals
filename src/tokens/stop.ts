@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { safeSessionId } from '../paths.js';
 import type { Verdict } from '../types.js';
@@ -64,6 +65,79 @@ function writeStop(dir: string, f: StopFile): void {
   renameSync(tmp, file);
 }
 
+const LOCK_WAIT_MS = 2000;
+const LOCK_STALE_MS = 10000;
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Runs one read-change-write of the stop file under `stop.json.lock` (0.57.0), so a tripwire in one hook and a stop or
+ * clear in another cannot each read the old file and drop the other's change. A lock older than ten seconds is a
+ * crashed writer's and is taken over; after two seconds of waiting the change is written anyway, because a stop that
+ * is never written is worse than one that races.
+ */
+function locked<T>(dir: string, change: () => T): T {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = `${stopPath(dir)}.lock`;
+  const token = `${process.pid}-${randomUUID()}`;
+  const until = Date.now() + LOCK_WAIT_MS;
+  let held = false;
+  while (!held) {
+    try {
+      writeFileSync(lock, token, { flag: 'wx', mode: 0o600 });
+      held = true;
+    } catch (err: unknown) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code !== 'EEXIST') break;
+      takeOverIfStale(lock, token);
+      if (Date.now() > until) break;
+      Atomics.wait(pause, 0, 0, 10);
+    }
+  }
+  try {
+    return change();
+  } finally {
+    // release only our own lock: a holder slower than the stale limit may have lost it to another writer
+    if (held && readToken(lock) === token) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        // gone already
+      }
+    }
+  }
+}
+
+function readToken(file: string): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes a lock older than the stale limit. It is first renamed aside, which only one waiter can do, and its token is
+ * checked after the rename: if another writer had already replaced it with a fresh lock, that lock is put back.
+ */
+function takeOverIfStale(lock: string, token: string): void {
+  try {
+    const seen = readToken(lock);
+    if (seen === null || Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return;
+    const aside = `${lock}.${token}.stale`;
+    renameSync(lock, aside);
+    if (readToken(aside) !== seen) {
+      try {
+        linkSync(aside, lock);
+      } catch {
+        // a third writer holds it now; the fresh lock we moved is lost, which costs one race, not a stop
+      }
+    }
+    unlinkSync(aside);
+  } catch {
+    // gone or replaced between the calls: try again
+  }
+}
+
 function current(dir: string): StopFile {
   const f = readStop(dir);
   return f === null || 'error' in f ? { sessions: {} } : f;
@@ -71,43 +145,51 @@ function current(dir: string): StopFile {
 
 /** Stops one session, or every session with `null`. */
 export function stopSessions(dir: string, session: string | null, now: Date = new Date()): StopFile {
-  const f = current(dir);
-  const next: StopFile = session === null ? { ...f, all: now.toISOString() } : { ...f, sessions: { ...f.sessions, [safeSessionId(session)]: now.toISOString() } };
-  writeStop(dir, next);
-  return next;
+  return locked(dir, () => {
+    const f = current(dir);
+    const next: StopFile = session === null ? { ...f, all: now.toISOString() } : { ...f, sessions: { ...f.sessions, [safeSessionId(session)]: now.toISOString() } };
+    writeStop(dir, next);
+    return next;
+  });
 }
 
 /** Stops a run (0.37.0): every session started under its `OPENMORALS_RUN` id, in every process. */
 export function stopRun(dir: string, run: string, now: Date = new Date()): StopFile {
-  const f = current(dir);
-  const next: StopFile = { ...f, runs: { ...f.runs, [run]: now.toISOString() } };
-  writeStop(dir, next);
-  return next;
+  return locked(dir, () => {
+    const f = current(dir);
+    const next: StopFile = { ...f, runs: { ...f.runs, [run]: now.toISOString() } };
+    writeStop(dir, next);
+    return next;
+  });
 }
 
 /** Clears the stop of a run. Person-only, as every clear. */
 export function clearRunStop(dir: string, run: string): StopFile {
-  const f = current(dir);
-  const runs = { ...f.runs };
-  delete runs[run];
-  const { runs: _drop, ...rest } = f;
-  const next: StopFile = Object.keys(runs).length > 0 ? { ...rest, runs } : rest;
-  writeStop(dir, next);
-  return next;
+  return locked(dir, () => {
+    const f = current(dir);
+    const runs = { ...f.runs };
+    delete runs[run];
+    const { runs: _drop, ...rest } = f;
+    const next: StopFile = Object.keys(runs).length > 0 ? { ...rest, runs } : rest;
+    writeStop(dir, next);
+    return next;
+  });
 }
 
 /** Clears the stop of one session, or every stop with `null`. Person-only: the self-protect guard refuses it to an agent. */
 export function clearStop(dir: string, session: string | null): StopFile {
-  if (session === null) {
-    writeStop(dir, { sessions: {} });
-    return { sessions: {} };
-  }
-  const f = current(dir);
-  const sessions = { ...f.sessions };
-  delete sessions[safeSessionId(session)];
-  const next: StopFile = { ...f, sessions };
-  writeStop(dir, next);
-  return next;
+  return locked(dir, () => {
+    if (session === null) {
+      writeStop(dir, { sessions: {} });
+      return { sessions: {} };
+    }
+    const f = current(dir);
+    const sessions = { ...f.sessions };
+    delete sessions[safeSessionId(session)];
+    const next: StopFile = { ...f, sessions };
+    writeStop(dir, next);
+    return next;
+  });
 }
 
 export const STOPPED_RULE = 'budget.stopped';

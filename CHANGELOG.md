@@ -2,6 +2,29 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.57.0 (2026-12-05)
+
+A refusal can now stop the session. A rule marked `stop: true`, or the `guards.stop.after_denies`-th refusal of one session, stops that session exactly as `openmorals stop <session>` does: every later call is refused until a person runs `openmorals stop --clear <session>`. `openmorals stop` now also holds on Codex, Gemini CLI, opencode, OpenClaw and the embed API; before, only Claude Code honoured it. Every earlier case row decides the same decision, rule and reason.
+
+### Added
+- **`stop: true` on a rule** (the tripwire). Allowed only on a `deny` rule. When the rule refuses a call, the session is stopped, the refusal's reason ends with "This session is stopped: rules.<id>. A person must run `openmorals stop --clear <session>` to go on.", and on Claude Code the hook also answers `continue: false`.
+- **`guards.stop.after_denies`**: a whole number from 0 (off, the default) to 1000. The session stops at that many refusals. A project file may lower it but not raise it or turn it off over the user file; `openmorals packs add` keeps the stricter value.
+- **The `stop.trip` audit record**, under the agent's own session with tool `stop`, chained like any other. `openmorals audit oversight` counts it: "stops: N set, N tripped, N cleared". `openmorals audit replay` and `openmorals audit sample` skip it, since it is not a call. When the stop file cannot be written, the record is `stop.trip-failed` instead, oversight adds a "trip-not-written" note in place of counting a stop, and on Claude Code the turn still ends.
+- **`Verdict.trips`**: the stop rules among a verdict's refusals, set only when one refused. A stop rule trips even when another refusal is the one the verdict names, on any action, path or shell reading of the call, and while a bylaws file is invalid. A custom guard's `Finding` may set `stop: true` to the same end.
+- **Packs**: `no-hacking`'s `hack-exploit`, `hack-privesc`, `hack-mine` and `hack-flood`, and `physical-world`'s `phys-safety-off`, carry `stop: true`. Their known false alarms now stop the session too; the pack pages name them.
+- `src/tokens/trip.ts` (`STOP_TRIP_RULE`, `STOP_TRIP_FAILED_RULE`, `TRIP_RULES`, `tripRules`, `tripwire`, `tripLine`, `tripRecord`); `test/tripwire.test.ts`.
+
+### Changed
+- **Stop on every host**: the shared pipeline of the Codex, Gemini CLI, opencode and OpenClaw adapters and the embed API's `guardCall` refuses a stopped session's calls under `budget.stopped`, as Claude Code already did.
+- The session's state counts its refusals (`denies`). The count starts again at 0 when the tripwire stops the session, so a cleared session gets `after_denies` more refusals before it stops again.
+- **The stop file changes under a lock** (`stop.json.lock`): `openmorals stop`, `--clear` and a trip each read, change and write it in turn, so one cannot drop another's change. A lock older than ten seconds is taken over; after two seconds of waiting the change is written anyway, since a stop that is never written is worse than one that races.
+- **Upgrading with a pack:** if you already copied `no-hacking` or `physical-world` into your file, `openmorals packs add` reports the five rules as a clash (the new `stop: true`) rather than updating them. Keep yours, or take the pack's to switch the stop on.
+
+### Not covered
+- A call with no session id (or `unknown`) is counted but never stops anything, because there is no session to name.
+- The tripwire stops one session, not a whole `openmorals run`; `openmorals stop --run` still does that. An ask that becomes a refusal because no one is there to answer, or a held ask of `openmorals defer`, counts toward `after_denies`; neither trips through a rule's `stop`.
+- An agent review before release found that a stop rule hidden behind an earlier refusal did not trip, that two writers of the stop file could drop each other's change, that the count never started again, that replay counted the trip record as a call, and that a failed write still said the session had stopped. A second review found a stop rule on a second path of one call, or behind an invalid bylaws file, did not trip, and that a slow writer could release another's lock; all fixed, with tests, before merge.
+
 ## 0.56.1 (2026-12-05)
 
 `openmorals doctor` now says what Codex, Gemini CLI, opencode and OpenClaw do with a failed hook in the same words as [docs/host-settings.md](docs/host-settings.md), from the one table in `src/hosts/capabilities.ts`.

@@ -211,6 +211,15 @@ guards:
   #   off. See docs/delete.md.
   #   steer: keep
 
+  # stop:
+  #   Off unless you set it. The tripwire: after this many refusals in one
+  #   session, openmorals stops the session as openmorals stop <session> does,
+  #   and refuses its every later call until you run openmorals stop --clear
+  #   <session>. A model that keeps trying refused steps is better stopped than
+  #   argued with. A rule with stop: true stops the session on its first refusal.
+  #   A project file can lower the number or switch it on, never raise it.
+  #   after_denies: 5
+
   outbound:
     # Where a form, a message or a link sends data, judged from the action alone:
     # no network call, no model. Each ask comes once per site and field in a
@@ -260,6 +269,8 @@ guards:
 #            hl7-msh, fhir-patient. They find likely patterns (shape and checksum),
 #            not proof of personal data; nothing they find is logged.
 #   network: true matches only an action that reaches the network.
+# stop: true on a deny rule is a tripwire: when the rule refuses a call, the session
+# is stopped until you run openmorals stop --clear <session>.
 rules: []
 #  - id: no-production
 #    match: { command: "\\\\bprod(uction)?\\\\b" }
@@ -508,7 +519,7 @@ function readRules(v: unknown, e: Errors): Rule[] {
       e.add(p, 'must be a mapping');
       return;
     }
-    checkKeys(item, ['id', 'match', 'decision', 'reason', 'hard'], p, e);
+    checkKeys(item, ['id', 'match', 'decision', 'reason', 'hard', 'stop'], p, e);
     const id = item['id'];
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) {
       e.add(`${p}.id`, 'must be 1-64 letters, digits, dots, dashes or underscores');
@@ -573,7 +584,10 @@ function readRules(v: unknown, e: Errors): Rule[] {
     const reason = item['reason'];
     if (reason !== undefined && typeof reason !== 'string') e.add(`${p}.reason`, 'must be a string');
     const hard = readBool(item, 'hard', p, false, e);
-    out.push({ id, match, decision, reason: typeof reason === 'string' ? reason : `matched your rule ${id}`, hard });
+    const stop = item['stop'];
+    if (stop !== undefined && stop !== false && stop !== true) e.add(`${p}.stop`, 'must be true or false');
+    if (stop === true && decision !== 'deny') e.add(`${p}.stop`, 'is allowed only on a deny rule: the tripwire stops the session when this rule refuses a call');
+    out.push({ id, match, decision, reason: typeof reason === 'string' ? reason : `matched your rule ${id}`, hard, ...(stop === true ? { stop: true as const } : {}) });
   });
   return out;
 }
@@ -657,6 +671,15 @@ function readLearn(o: Obj, b: Bylaws, base: Bylaws['guards']['learn'] | undefine
     else e.add(`${p}.tokens`, 'must be a whole number of tokens from 0 (no size check) to 1000000');
   }
   if (o['decision'] !== undefined || t !== undefined) b.guards.learn = out;
+}
+
+function readStopGuard(o: Obj, b: Bylaws, e: Errors): void {
+  const p = '.guards.stop';
+  checkKeys(o, ['after_denies'], p, e);
+  const n = o['after_denies'];
+  if (n === undefined) return;
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 1000) b.guards.stop = { after_denies: n };
+  else e.add(`${p}.after_denies`, 'must be a whole number of refusals from 0 (off) to 1000');
 }
 
 function readReplace(o: Obj, b: Bylaws, e: Errors): void {
@@ -906,7 +929,7 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   const b = cloneBylaws(base);
   const g = section(raw, 'guards', '', e);
   if (g !== null) {
-    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'unknown-tools'], '.guards', e);
+    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'unknown-tools', 'stop'], '.guards', e);
     const ds = section(g, 'destructive', '.guards', e);
     if (ds !== null) {
       checkKeys(ds, ['decision', 'allow_targets'], '.guards.destructive', e);
@@ -1002,6 +1025,8 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   if (pk !== null) readPackages(pk, b, d.packages, e);
   const ln = g !== null ? section(g, 'learn', '.guards', e) : null;
   if (ln !== null) readLearn(ln, b, d.learn, e);
+  const st = g !== null ? section(g, 'stop', '.guards', e) : null;
+  if (st !== null) readStopGuard(st, b, e);
   const ut = g !== null ? section(g, 'unknown-tools', '.guards', e) : null;
   if (ut !== null) readUnknownTools(ut, b, d['unknown-tools'], e);
   if (raw['sites'] !== undefined) {

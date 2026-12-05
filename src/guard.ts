@@ -11,6 +11,8 @@ export interface Finding {
   decision: Decision;
   rule: string;
   reason: string;
+  /** A refusal by a rule marked `stop: true` (0.57.0): it trips the session whether or not the verdict names it. */
+  stop?: true;
 }
 
 

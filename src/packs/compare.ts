@@ -156,6 +156,15 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
     const base = bu.decision === 'allow' ? null : (bu.allow ?? []);
     if (base !== null) exempt('guards.unknown-tools.allow', [...(cu.allow ?? [])], (x) => base.includes(x), '(not allowed)', (l) => (set().allow = l));
   }
+  // The tripwire (0.57.0): absent or 0 is off, the loosest; a lower count stops sooner.
+  if (cg.stop !== undefined || bg.stop !== undefined) {
+    const cs = cg.stop?.after_denies ?? 0;
+    const bs = bg.stop?.after_denies ?? 0;
+    if (!limitAtLeastAsStrict(cs, bs)) {
+      out.push({ field: 'guards.stop.after_denies', candidate: String(cs), baseline: String(bs) });
+      if (fix) cg.stop = { after_denies: bs };
+    }
+  }
   // The learn guard (0.35.0): absent means ask with a 10000-token budget. A budget of 0 is no size check, the loosest.
   if (cg.learn !== undefined || bg.learn !== undefined) {
     const cl = cg.learn ?? defaultLearnBylaws();
@@ -199,6 +208,7 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
     }
     dec(`rules.${r.id}.decision`, m.decision, r.decision, (d) => (m.decision = d === 'deny' ? 'deny' : 'ask'));
     flag(`rules.${r.id}.hard`, m.hard, r.hard, () => (m.hard = true));
+    flag(`rules.${r.id}.stop`, m.stop === true, r.stop === true, () => (m.stop = true));
     for (const f of ['tool', 'command', 'path', 'content', 'detector', 'network'] as const) {
       const cv = m.match[f] === undefined ? '(none)' : typeof m.match[f] === 'string' ? (m.match[f] as string) : JSON.stringify(m.match[f]);
       const bv = r.match[f] === undefined ? '(none)' : typeof r.match[f] === 'string' ? (r.match[f] as string) : JSON.stringify(r.match[f]);

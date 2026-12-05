@@ -15,13 +15,15 @@ import type { SessionMemory } from '../../session.js';
 import type { TaintContext, TaintEvent } from '../../taint/index.js';
 import type { InboundOutcome } from '../../inbound/index.js';
 import type { Outcome } from '../../loop/index.js';
-import { decisionRank, strictest } from '../../types.js';
+import { decisionRank, strictest, withAllTrips } from '../../types.js';
 import { scanOutbound } from '../../inbound/outbound.js';
 import { handoffOf } from '../../inbound/handoff.js';
 import { UNKNOWN_TOOL_RULE, noteToolAsked, withUnknownToolNote } from '../known-tools.js';
 import { reduceTaint } from '../../taint/index.js';
 import { namedOrder } from '../../order/hold.js';
 import { searchNote, withSearchNote } from '../search-note.js';
+import { stopVerdict } from '../../tokens/stop.js';
+import { tripRecord, tripwire } from '../../tokens/trip.js';
 
 export interface JudgeRequest {
   source: string;
@@ -90,15 +92,18 @@ function judgeReadings(action: Action, platform: NodeJS.Platform, load: BylawsLo
   const readings = readingsOf(action, platform);
   let best: Verdict | null = null;
   let from: Action = action;
+  const all: Verdict[] = [];
   for (const r of readings) {
     const d = decide(r, load, state, BUILTIN_GUARDS, where);
     const v = session === null ? d : combineVerdict(d, sessionFindings(r, session.memory, session.bylaws, session.ctx));
+    all.push(v);
     if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) {
       best = v;
       from = r;
     }
   }
   if (best === null) return NO_OBJECTION;
+  best = withAllTrips(best, all);
   if (from === action || from.kind !== 'exec') return best;
   return { ...best, reason: `${best.reason} (read as a command for ${DIALECT_LABEL[from.shell]}: on Windows openmorals reads a command in every shell the host may use and keeps the strictest answer)` };
 }
@@ -129,6 +134,12 @@ export function strOf(o: Record<string, unknown>, k: string): string | null {
   return typeof v === 'string' ? v : null;
 }
 
+/** `OPENMORALS_RUN` from the hook's environment, or null. */
+function runOf(env: NodeJS.ProcessEnv): string | null {
+  const v = env['OPENMORALS_RUN'];
+  return v === undefined || v === '' ? null : v;
+}
+
 export function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -149,7 +160,7 @@ export function combineVerdicts(verdicts: readonly Verdict[]): Verdict {
   for (const v of verdicts) {
     if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
   }
-  return best ?? NO_OBJECTION;
+  return best === null ? NO_OBJECTION : withAllTrips(best, verdicts);
 }
 
 export function reasonText(v: Verdict): string {
@@ -193,12 +204,19 @@ export function judge(req: JudgeRequest, opts: JudgeOptions = {}): Verdict {
   if (unattended) verdict = unattendedVerdict(verdict);
   const unknown = req.unknownAsk !== undefined ? (found.find((v) => v.rule === UNKNOWN_TOOL_RULE) ?? null) : null;
   verdict = withUnknownToolNote(verdict, unknown, req.tool);
+  // A stopped session, or a session of a stopped run, refuses every call (on these hosts from 0.57.0, as on Claude Code).
+  const stop = stopVerdict(dir, req.session, runOf(env));
+  if (stop !== null) verdict = stop;
+  // The tripwire (0.57.0): only a counted call counts a refusal or stops the session.
+  const tripped = req.countCall ? tripwire({ dir, session: req.session, verdict, bylaws: effective, state, ...(opts.now !== undefined ? { now: opts.now } : {}) }) : { verdict, state, trip: null };
+  verdict = tripped.verdict;
   const auditOn = !load.ok || load.bylaws.audit.enabled;
   const meta = auditMeta({ bylaws: effective, event: req.event, agent: req.agent, env });
   const mask = namedDetectors(effective.rules);
   const describe = withSearchNote(actions.map((a) => describeAction(a, mask)).join(' ; '), req.search !== undefined ? searchNote(req.search.pattern, req.search.folder, mask) : null);
   const outbound = req.countCall ? scanOutbound(actions, effective, { source: req.source, session: req.session, cwd }, opts.now) : null;
-  const line = (v: Verdict): ReturnType<typeof chainAudit> => chainAudit([auditFields(req.source, req.session, req.tool, describe, v, cwd, state, opts.now, testWritesOf(actions, cwd), req.countCall ? handoffOf(actions, loaded.memory.taint, dir) : undefined), ...(outbound?.records ?? [])], meta, loaded.memory.chain);
+  const tripLine = tripped.trip !== null ? [makeAuditRecord(tripRecord({ source: req.source, session: req.session, cwd, budget: { tool_calls: state.toolCalls, tokens: state.tokens } }, tripped.trip), opts.now)] : [];
+  const line = (v: Verdict): ReturnType<typeof chainAudit> => chainAudit([auditFields(req.source, req.session, req.tool, describe, v, cwd, state, opts.now, testWritesOf(actions, cwd), req.countCall ? handoffOf(actions, loaded.memory.taint, dir) : undefined), ...tripLine, ...(outbound?.records ?? [])], meta, loaded.memory.chain);
   let chained = auditOn ? line(verdict) : null;
   const head = chained?.head;
   if (req.countCall) {
@@ -210,7 +228,7 @@ export function judge(req: JudgeRequest, opts: JudgeOptions = {}): Verdict {
       if (unknown !== null && verdict.decision === 'ask') memory = noteToolAsked(memory, req.unknownAsk?.id ?? null, req.tool);
       for (const t of outbound?.taint ?? []) memory = { ...memory, taint: reduceTaint(memory.taint, t, ctx) };
       for (const t of req.taint ?? []) memory = { ...memory, taint: reduceTaint(memory.taint, t, ctx) };
-      saveSession(session, settleBudget(state), head !== undefined ? { ...memory, chain: head } : memory, dir, opts.now, loaded);
+      saveSession(session, settleBudget(tripped.state), head !== undefined ? { ...memory, chain: head } : memory, dir, opts.now, loaded);
       req.onSaved?.();
     } catch (err: unknown) {
       const d = strictest(verdict.decision, unattended ? 'deny' : 'ask');

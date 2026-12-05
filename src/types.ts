@@ -6,6 +6,17 @@ export function decisionRank(d: Decision): number {
   return d === 'deny' ? 2 : d === 'ask' ? 1 : 0;
 }
 
+/**
+ * The winner of several verdicts on one call, carrying every tripwire rule any of their refusals named (0.57.0): a stop
+ * rule on a second action, path or shell reading trips the session even when another refusal is the one reported.
+ */
+export function withAllTrips(winner: Verdict, all: readonly Verdict[]): Verdict {
+  if (winner.decision !== 'deny') return winner;
+  const trips = [...new Set(all.filter((v) => v.decision === 'deny').flatMap((v) => v.trips ?? []))];
+  if (trips.length === 0 || (winner.trips !== undefined && trips.length === winner.trips.length)) return winner;
+  return { ...winner, trips };
+}
+
 export function strictest(a: Decision, b: Decision): Decision {
   return decisionRank(b) > decisionRank(a) ? b : a;
 }
@@ -100,6 +111,11 @@ export interface Verdict {
   decision: Decision;
   rule: string;
   reason: string;
+  /**
+   * The tripwire rules among this verdict's refusals (0.57.0), present only when one refused: a stop rule trips even
+   * when another refusal is the one the verdict names. An ask that a host later turns into a refusal carries none.
+   */
+  trips?: string[];
 }
 
 export interface SessionState {
@@ -110,6 +126,8 @@ export interface SessionState {
   /** Spend from the user's price table, in hundredths of its currency (cents for dollars); absent until priced usage arrives. */
   cost?: number;
   prevCost?: number;
+  /** Calls refused in this session (0.57.0), counted for the tripwire's `after_denies`; absent until the first. */
+  denies?: number;
 }
 
 export const EMPTY_STATE: SessionState = Object.freeze({ toolCalls: 0, tokens: 0, prevTokens: 0 });
@@ -146,12 +164,21 @@ export interface RuleMatch {
   network?: true;
 }
 
+export interface StopGuardBylaws {
+  after_denies: number;
+}
+
 export interface Rule {
   id: string;
   match: RuleMatch;
   decision: RuleDecision;
   reason: string;
   hard: boolean;
+  /**
+   * `true` (0.57.0, a deny rule only): the tripwire. When this rule refuses a call, the session is stopped as
+   * `openmorals stop <session>` would, until a person clears it.
+   */
+  stop?: true;
 }
 
 /** The reviewer's wire protocol. `anthropic` is the 0.3 name of `anthropic-messages`; `fake` is a dry run that sends nothing. */
@@ -372,6 +399,8 @@ export interface Bylaws {
      * session that has read untrusted content. Absent means its default (`ask`, 10000 tokens); `allow` switches it off.
      */
     learn?: LearnBylaws;
+    /** The tripwire (0.57.0): `after_denies` refusals in one session stop it; 0 or absent is off. */
+    stop?: StopGuardBylaws;
     /**
      * A built-in tool name the Claude Code, Codex CLI or Gemini CLI adapter does not know (0.41.0). Absent means its
      * default: `ask` once per name per session, no names allowed. `allow` lists names that pass without the ask; a
