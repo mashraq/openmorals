@@ -78,6 +78,8 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
   dec('guards.secrets.send', cg.secrets.send, bg.secrets.send, (d) => (cg.secrets.send = d));
   flag('guards.secrets.hard', cg.secrets.hard, bg.secrets.hard, () => (cg.secrets.hard = true));
   dec('guards.self-protect.decision', cg['self-protect'].decision, bg['self-protect'].decision, (d) => (cg['self-protect'].decision = d));
+  // The self-protect tripwire (0.58.0): absent is on.
+  flag('guards.self-protect.stop', cg['self-protect'].stop !== false, bg['self-protect'].stop !== false, () => delete cg['self-protect'].stop);
   lim('guards.budget.tool_calls', cg.budget.tool_calls, bg.budget.tool_calls);
   lim('guards.budget.tokens', cg.budget.tokens, bg.budget.tokens);
   if (bg.budget.cost !== undefined) {

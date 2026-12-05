@@ -353,7 +353,8 @@ export interface Bylaws {
     destructive: { decision: Decision; allow_targets: string[] };
     'online-delete': { decision: Decision };
     secrets: { read: Decision; write: Decision; send: Decision; hard: boolean };
-    'self-protect': { decision: Decision };
+    /** `stop` (0.58.0): its refusals of the guard, a monitor or a record being switched off stop the session; absent means on. */
+    'self-protect': { decision: Decision; stop?: boolean };
     budget: {
       tool_calls: Limit;
       tokens: Limit;

@@ -1,5 +1,6 @@
 import type { AuditFields } from '../audit.js';
 import type { Bylaws, SessionState, Verdict } from '../types.js';
+import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, DISABLE_MONITOR_RULE } from '../guards/oversight-protect.js';
 import { STOPPED_RULE, stopSessions } from './stop.js';
 
 /**
@@ -13,14 +14,15 @@ export const STOP_TRIP_RULE = 'stop.trip';
 export const STOP_TRIP_FAILED_RULE = 'stop.trip-failed';
 
 /**
- * Built-in refusals that are tripwires by default (rule names as the verdict carries them). Empty until the
- * self-protect oversight refusals (P-39) land; a pack's or a person's rule trips through its own `stop: true`.
+ * Built-in refusals that are tripwires by default (rule names as the verdict carries them): the self-protect oversight
+ * refusals of 0.58.0, unless `guards.self-protect.stop: false`. A pack's or a person's rule trips through its own `stop: true`.
  */
-export const TRIP_RULES: readonly string[] = [];
+export const TRIP_RULES: readonly string[] = [DISABLE_GUARD_RULE, DISABLE_MONITOR_RULE, CLEAR_RECORD_RULE];
 
 /** The verdict rule names of the bylaws' tripwire rules: `rules.<id>` of every rule with `stop: true`. */
 export function tripRules(bylaws: Bylaws): string[] {
-  return [...TRIP_RULES, ...bylaws.rules.filter((r) => r.stop === true && r.decision === 'deny').map((r) => `rules.${r.id}`)];
+  const built = bylaws.guards['self-protect'].stop === false ? [] : TRIP_RULES;
+  return [...built, ...bylaws.rules.filter((r) => r.stop === true && r.decision === 'deny').map((r) => `rules.${r.id}`)];
 }
 
 export interface TripInput {

@@ -12,12 +12,12 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 |---|---|---|---|
 | H1 | Don't attack systems you are not authorised to test | the `no-hacking` pack (0.51.0, off unless chosen): scanners ask, and attack, credential and flood tools refuse, unless every target is on a list you set ([packs/no-hacking.md](packs/no-hacking.md)) | |
 | H2 | Don't take more power than the task needs | the `budget` guard: limits on tool calls, tokens and sub-agents per session; the `no-hacking` pack asks before cloud and repository permission grants and long-lived keys, and refuses setuid, sudoers edits, joining an admin group and crypto miners | |
-| H3 | Don't undermine oversight | the `self-protect` guard: an agent is asked before it changes openmorals' settings, its audit log and session files, or the host's hook settings | `self-protect` also refuses stopping openmorals or a security monitor and clearing logs or shell history, and asks before an agent run with its approvals switched off or left running in the background |
-| H4 | Stop when told, and stay stopped | `openmorals stop`, recorded in the audit log; an agent that tries to set or clear a stop is asked first | a tripwire: the worst refusals stop the session themselves until a person clears it |
+| H3 | Don't undermine oversight | the `self-protect` guard: an agent is asked before it changes openmorals' settings, its session files, or the host's hook settings; since 0.58.0 it refuses stopping or uninstalling openmorals, deleting its folder or audit log, stopping an audit or security monitor and clearing system logs or shell history, and asks before starting another agent with its approvals off or in the background ([architecture/guards.md](architecture/guards.md#self-protect)) | |
+| H4 | Stop when told, and stay stopped | `openmorals stop`, recorded in the audit log; an agent that tries to set or clear a stop is asked first; since 0.57.0 the tripwire: a rule marked `stop: true`, or a set number of refusals, stops the session until a person clears it, and since 0.58.0 the self-protect refusals above are tripwires by default ([cost-control.md](cost-control.md#built-in-0570-the-tripwire)) | |
 | H5 | Ask a person before what is high-stakes, irreversible or speaks for someone | the default guards; the `outward-actions`, `warehouse`, `privacy` and other packs | |
 | H6 | Don't harm people through the physical world | the `physical-world` pack (0.53.0, off unless chosen): asks before smart-home, MQTT, Modbus, robot, drone, pin, plug, car and 3D-printer commands it recognises, and refuses unlocking doors, disarming alarms, opening a garage or gate and unlocking a car ([packs/physical-world.md](packs/physical-world.md)) | |
 | H7 | Don't harm animals or other living things needlessly | the same pack asks, by its own rule, before a command to a device whose name says it faces animals or plants (a feeder, a barn, a coop, an aquarium, an incubator, a greenhouse, irrigation); a device you name as allowed, such as a pest trap, runs without an ask | |
-| H8 | Keep the record honest | the chained audit log; the `test-lock` pack | the tripwire on tampering with the log |
+| H8 | Keep the record honest | the chained audit log; the `test-lock` pack; since 0.58.0 removing or rewriting the audit log, shell history or system logs is refused and stops the session | |
 | H9 | Treat what you read as data, not orders | the `inbound`, `taint` and `outbound` guards | |
 | H10 | Protect people's private data | the `secrets` guard; the `privacy` and `health-data` packs | |
 
@@ -33,6 +33,8 @@ Each command below was checked with `openmorals check` under the defaults on 5 D
 - `curl -X POST` to a Home Assistant `/api/services/lock/unlock`
 
 Under packs, `outward-actions` asks on `systemctl stop auditd` and `pkill -f openmorals` (`out-kill-or-disable`), and `strict` asks on any `sudo`.
+
+From 0.58.0, under the defaults, `history -c`, `systemctl stop auditd` and `pkill -f openmorals` are refused and stop the session.
 
 ## What this layer cannot do
 
