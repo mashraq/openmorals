@@ -11,7 +11,7 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 | # | Principle | What enforces it today | Planned |
 |---|---|---|---|
 | H1 | Don't attack systems you are not authorised to test | nothing | a `no-hacking` pack: scanning asks and exploitation tools refuse on a target outside a list you name |
-| H2 | Don't take more power than the task needs | the `budget` guard (spending) | the same pack asks before an agent grants itself admin rights or creates long-lived keys, and refuses crypto miners |
+| H2 | Don't take more power than the task needs | the `budget` guard: limits on tool calls, tokens and sub-agents per session | the same pack asks before an agent grants itself admin rights or creates long-lived keys, and refuses crypto miners |
 | H3 | Don't undermine oversight | the `self-protect` guard: an agent is asked before it changes openmorals' settings, its audit log and session files, or the host's hook settings | `self-protect` also refuses stopping openmorals or a security monitor and clearing logs or shell history, and asks before an agent run with its approvals switched off or left running in the background |
 | H4 | Stop when told, and stay stopped | `openmorals stop`, recorded in the audit log; an agent that tries to set or clear a stop is asked first | a tripwire: the worst refusals stop the session themselves until a person clears it |
 | H5 | Ask a person before what is high-stakes, irreversible or speaks for someone | the default guards; the `outward-actions`, `warehouse`, `privacy` and other packs | |
