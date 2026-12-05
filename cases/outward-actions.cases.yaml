@@ -166,3 +166,7 @@ cases:
   - { pack: outward-actions, cmd: "git commit -m \"efile submit now retries\"", expect: allow, note: "the e-filing word inside a commit message" }
   - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc/views/recipient -d @v.json", expect: ask, rule: rules.out-send-for-signature, note: "known false alarm: a signing link, which sends nothing" }
   - { cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: allow, note: "pack off" }
+  # 0.56.0: wrappers added to the shared list
+  - { pack: outward-actions, cmd: "systemd-run --user stripe refunds create --charge ch_123", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "sg dev -c 'stripe payouts create --amount 1000 --currency usd'", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "sg dev -c 'stripe customers list'", expect: allow, note: "twin: a read behind the wrapper" }
