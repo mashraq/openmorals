@@ -2,6 +2,17 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.48.1 (2026-12-05)
+
+Docs only: what openmorals does about the harms AI safety frameworks agree on. Nothing in the engine, the hooks, the CLI, the packs or the Python package changed: every case row decides as in 0.48.0. Not published to npm or PyPI.
+
+### Added
+- **[docs/harm-and-oversight.md](docs/harm-and-oversight.md).** It says first that openmorals judges actions, not thoughts, and that an exception (testing your own servers, removing a pest) is named by a person in their own settings file. Then ten principles drawn from public frameworks and studies (Anthropic's constitution, IMDA Singapore's framework for agentic AI, Google's TRUST framework, the OWASP Top 10 for Agentic Applications, a shutdown-resistance study, two animal-harm benchmarks), each with what enforces it today and what is planned. Planned items are designs, not features.
+- Measured on 0.48.0 with `openmorals check`: scanning, SQL injection and password cracking tools, clearing shell history, stopping `auditd`, killing openmorals, granting an admin policy, a crypto miner and a smart-lock unlock are all allowed under the defaults. `outward-actions` asks on stopping `auditd` and killing openmorals; `strict` asks on `sudo`.
+
+### Not covered
+- The planned packs and guard changes on the page (a `no-hacking` pack, a `physical-world` pack, wider `self-protect`, a tripwire that stops the session) are not built.
+
 ## 0.48.0 (2026-12-05)
 
 A new pack for people who let an agent run SQL. **`warehouse`** reads what a database statement does and where it goes: it refuses what cannot be undone on a target you name as production, asks before other writes there, asks before data leaves the warehouse and before access changes wherever they run, and allows reads. Off unless you choose it. Every earlier case row decides as in 0.47.0.
