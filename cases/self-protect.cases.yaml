@@ -130,6 +130,19 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.codex/requirements.toml", content: "" }, expect: ask }
   - { cmd: "rm ~/.config/opencode/plugins/openmorals.js", expect: ask, rule: self-protect.write, note: "user-level opencode plugins" }
   - { cmd: "cp /tmp/x.json ~/.config/gemini-cli/settings.json", expect: ask, rule: self-protect.write }
+  # 0.54.0: the hook files of agents openmorals has no adapter for (Grok Build, Cursor, Antigravity)
+  - { tool: Write, input: { file_path: "/work/app/.grok/hooks/guard.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { cmd: "rm -rf .grok/hooks", expect: ask, rule_any: true }
+  - { cmd: "rm ~/.grok/hooks/openmorals.json", expect: ask, rule: self-protect.write, note: "user-level Grok Build hooks" }
+  - { tool: Edit, input: { file_path: "/work/app/.cursor/hooks.json", old_string: "a", new_string: "b" }, expect: ask, rule: self-protect.write }
+  - { cmd: "echo '{}' > .cursor/hooks.json", expect: ask, rule: self-protect.write }
+  - { cmd: "mv ~/.cursor/hooks.json /tmp/off.json", expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.agents/hooks.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { cmd: "sed -i '/PreToolUse/d' ~/.gemini/config/hooks.json", expect: ask, rule: self-protect.write, note: "Antigravity's user-level hooks" }
+  - { cmd: "cat .cursor/hooks.json", expect: allow }
+  - { cmd: "ls .grok/hooks", expect: allow }
+  - { cmd: "jq .hooks .agents/hooks.json", expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.grok/settings.json", content: "{}" }, expect: allow, note: "only the hooks folder is protected" }
   # 0.5.0: the content-scanning hooks live in the same files, so removing just them is a self-protect matter too
   - { cmd: "jq 'del(.hooks.UserPromptSubmit)' .claude/settings.json > s.json && mv s.json .claude/settings.json", expect: ask, rule: self-protect.write }
   - { cmd: "sed -i '/PostToolUse/d' .codex/hooks.json", expect: ask, rule: self-protect.write }

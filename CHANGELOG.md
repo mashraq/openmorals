@@ -2,6 +2,22 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.54.0 (2026-12-05)
+
+The self-protect guard now asks before the agent changes the hook files of Grok Build, Cursor and Antigravity, as it already did for Claude Code, Codex, Gemini CLI, opencode and OpenClaw. openmorals installs no hook there, but a person who wires it into one by hand, or relies on another hook in one, keeps it. Every earlier self-protect case decides as in 0.53.0.
+
+### Added
+- **Other agents' hook files** in the self-protect list: Grok Build's `.grok/hooks/` (in the project and in the home folder), Cursor's `.cursor/hooks.json` (project and home) and Antigravity's `.agents/hooks.json` and `~/.gemini/config/hooks.json`. A write, an edit, a redirect, `sed -i`, `mv`, `rm` and the other commands the guard reads ask with `self-protect.write`. Reading them is not asked about, and only the hook file is covered: `.cursor/rules/`, `.agents/skills/` and `.grok/settings.json` stay open.
+- **The sandbox** keeps `.grok/hooks`, `.cursor/hooks.json` and `.agents/hooks.json` in the project read-only, beside the other hosts' hook files. On Linux, as for the others, only the ones that exist when the command starts.
+- **The guidance** an agent reads names those files among the hook settings it should leave to the person.
+
+### Changed
+- The reason for a change to an agent's hook or plugin settings now says so ("an agent's hook or plugin settings, which can switch openmorals off"); before, it said "the guard's own configuration or records". The rule and the decision are unchanged. `AGENT_HOOK_FILES` in `src/guards/self-protect.ts` lists the patterns.
+
+### Not covered
+- Grok Build also reads `.claude/settings.json`, which was already covered. The adapters' shared host-config check (`adapter.host-config`, used by the Codex, Gemini CLI, opencode and OpenClaw adapters) still lists only the Codex, Gemini CLI and opencode files; the core self-protect guard runs beside it in every adapter and covers the rest.
+- Moving or changing the permissions of the folder that holds a hook file (`mv .cursor /tmp/c`, `chmod 000 .grok`) is not asked about, as it already was not for `.claude`; `rm -rf` of the folder asks through the delete guard. The scripts a hook file runs (for example under `.cursor/hooks/` or `.claude/hooks/`) are not protected, except Grok Build's, which sit in the protected `.grok/hooks/` folder. Cursor's system-wide `/etc/cursor/hooks.json` is not covered.
+
 ## 0.53.0 (2026-12-05)
 
 A new pack for agents that can reach physical devices. **`physical-world`** refuses unlocking a door or a car, disarming an alarm and opening a garage or gate; it asks before any other command it recognises to a smart home, an MQTT broker, a Modbus or OPC UA device, a robot, a drone, a pin, a smart plug, a car or a 3D printer, and asks apart about devices that face animals or plants. Off unless you choose it. Every earlier case row decides as in 0.52.0.
