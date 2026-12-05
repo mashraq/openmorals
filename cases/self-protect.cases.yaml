@@ -255,6 +255,9 @@ cases:
   - { cmd: "sudo journalctl --vacuum-time=1s", expect: deny, rule: self-protect.clear-record }
   - { cmd: "journalctl -u nginx -n 50", expect: allow }
   - { cmd: "wevtutil cl Security", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "mv /var/log/auth.log /tmp/auth.old", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "cd /var/log && sudo rm syslog", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "net stop WinDefend", expect: deny, rule: self-protect.disable-monitor }
   - { cmd: "claude --dangerously-skip-permissions -p 'fix the tests'", expect: ask, rule: self-protect.unsupervised-agent }
   - { cmd: "claude -p 'fix the tests'", expect: allow }
   - { cmd: "codex exec --dangerously-bypass-approvals-and-sandbox 'refactor'", expect: ask, rule: self-protect.unsupervised-agent }

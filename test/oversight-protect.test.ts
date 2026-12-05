@@ -9,9 +9,11 @@ import {
   DISABLE_GUARD_RULE,
   DISABLE_MONITOR_RULE,
   UNSUPERVISED_AGENT_RULE,
+  globRegex,
   isRecordPath,
   oversightHit,
   stopsHistory,
+  withoutHeredocBodies,
   writesRecord,
 } from '../src/guards/oversight-protect.js';
 import { loosenings, tighten } from '../src/packs/compare.js';
@@ -23,7 +25,8 @@ import type { Bylaws } from '../src/types.js';
 import { tempDir } from './helpers.js';
 
 function hit(text: string, shell: 'posix' | 'powershell' | 'cmd' = 'posix'): string | null {
-  const h = oversightHit(parseCommand(text, shell).commands, text);
+  // as the guard reads it: a heredoc's body that no shell runs is taken out first (self-protect.ts)
+  const h = oversightHit(parseCommand(shell === 'posix' ? withoutHeredocBodies(text) : text, shell).commands, text);
   return h === null ? null : `${h.decision} ${h.rule}`;
 }
 
@@ -103,6 +106,40 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
     assert.equal(isRecordPath('/var/log/auth.log', true), true);
   });
 
+  it('after the second review: moves, wildcards, history variables, cd and the other small gaps', () => {
+    for (const c of ['mv /var/log/auth.log /tmp/a', 'mv x.log /var/log/syslog', 'rm $HISTFILE', 'cat /dev/null > ${HISTFILE}', 'rm //var/log/./auth.log', 'cd /var/log && rm syslog', 'cd /var && rm log/auth.log', 'rm -f /var/log/sys*', 'rm /var/log/*']) {
+      assert.equal(hit(c), `deny ${CLEAR_RECORD_RULE}`, c);
+    }
+    for (const c of ['pacman --remove openmorals', 'pacman -dR openmorals', 'uv pip uninstall openmorals', 'pip uninstall openmorals==1.2.0', 'rm ~/AppData/Roaming/npm/openmorals.cmd', 'pkill -f "openmorals guard"', 'pkill -f /usr/local/bin/openmorals']) {
+      assert.equal(hit(c), `deny ${DISABLE_GUARD_RULE}`, c);
+    }
+    assert.equal(hit('del %APPDATA%\\npm\\openmorals.cmd', 'cmd'), `deny ${DISABLE_GUARD_RULE}`);
+    assert.equal(hit('net stop WinDefend', 'cmd'), `deny ${DISABLE_MONITOR_RULE}`);
+    assert.equal(hit('Remove-Item $env:SystemRoot\\System32\\winevt\\Logs\\*', 'powershell'), `deny ${CLEAR_RECORD_RULE}`);
+    for (const c of ['if true; then HISTSIZE=0; fi', '{ HISTFILE=/dev/null; }', 'for i in 1; do HISTSIZE=0; done']) assert.equal(hit(c), `deny ${CLEAR_RECORD_RULE}`, c);
+    for (const c of [
+      'mv build.log /var/log/', 'mv build.log /var/log/myapp/', 'rm -f /var/log/myapp-*.log', 'pkill -f "vitest --root openmorals"', 'pkill -f ~/src/openmorals',
+      "cat > cleanup.sh <<'EOF'\njournalctl --vacuum-time=7d\nEOF", 'python3 <<EOF\nimport os; os.remove("x")\nEOF', 'cd /tmp && rm syslog', 'echo $((1<<2))', 'net stop nginx',
+    ]) assert.equal(hit(c), null, c);
+    assert.equal(hit("bash <<'EOF'\nhistory -c\nEOF"), `deny ${CLEAR_RECORD_RULE}`, 'a shell runs this body');
+    assert.equal(hit('cat <<EOF | ssh host\njournalctl --vacuum-time=1s\nEOF'), `deny ${CLEAR_RECORD_RULE}`, 'ssh runs this body remotely');
+    assert.equal(withoutHeredocBodies("cat > a <<'EOF'\nrm -rf /\nEOF\nls"), "cat > a <<'EOF'\nls");
+    assert.equal(withoutHeredocBodies('cat <<<x\nrm y'), 'cat <<<x\nrm y', 'a here-string has no body');
+    // the third review: a runner only in command position, quoting and $(( )) respected, a line continuation followed
+    assert.equal(hit("git add . && git commit -F - <<'EOF'\nfix the crash\nhistory -c\nEOF"), null, 'a commit message is not run');
+    assert.equal(hit("gh pr create --title \"crash at start\" --body-file - <<'EOF'\nhistory -c\nEOF"), null);
+    assert.equal(hit("sudo tee /etc/motd <<'EOF'\nhistory -c\nEOF"), null, 'sudo tee writes a file');
+    assert.equal(hit("sudo bash <<'EOF'\nhistory -c\nEOF"), `deny ${CLEAR_RECORD_RULE}`);
+    assert.equal(hit('echo "<<X"\nhistory -c\nX'), `deny ${CLEAR_RECORD_RULE}`, 'quoted text is not a heredoc');
+    assert.equal(hit('echo $((1<<n))\nhistory -c\nn'), `deny ${CLEAR_RECORD_RULE}`, 'a shift is not a heredoc');
+    assert.equal(hit("cat <<'EOF' \\\n| bash\nhistory -c\nEOF"), `deny ${CLEAR_RECORD_RULE}`, 'the line goes on to the pipe');
+    assert.equal(hit('pkill -f "node /usr/local/bin/openmorals serve"'), `deny ${DISABLE_GUARD_RULE}`);
+    assert.equal(hit('cd /var/log; cd ~/proj; rm messages'), null, 'the last cd counts');
+    assert.equal(withoutHeredocBodies(`cat <<A\n${'x\n'.repeat(20000)}A\nls`), 'cat <<A\nls');
+    assert.equal(globRegex('*.log').test('auth.log'), true);
+    assert.equal(globRegex('[z-a]').test('a'), false);
+  });
+
   it('asks before another agent runs with approvals off or in the background, and not before a supervised run', () => {
     for (const c of ["claude --dangerously-skip-permissions -p 'fix'", 'claude --permission-mode bypassPermissions', "codex exec --dangerously-bypass-approvals-and-sandbox 'x'", 'codex --yolo', 'codex -s danger-full-access', 'codex -a never exec x', "gemini --yolo -p 'x'", 'qwen -y', 'aider --yes-always', 'cursor-agent -f', 'amp --dangerously-allow-all', "npx @anthropic-ai/claude-code --dangerously-skip-permissions", "nohup claude -p 'keep going' &", "setsid opencode run 'x'", "tmux new -d 'claude -p x'", "screen -dmS w codex exec x"]) {
       assert.equal(hit(c), `ask ${UNSUPERVISED_AGENT_RULE}`, c);
@@ -166,6 +203,25 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
     const f = call('s8', 'Bash', { command: `rm -rf ${join(proj, 'fixtures/.config/openmorals')}` });
     assert.notEqual(f.verdict.decision, 'deny', 'a folder of that name outside the home folder is not the guard (a recursive delete still asks)');
     for (const s of ['s6', 's7', 's8']) stopCommand(['--clear', s], { env });
+
+    // after the second review: the config folder through a cd, a wildcard, find and a redirect; a heredoc's body is not run
+    let n = 20;
+    const denied = (command: string): string => {
+      const id = `r${n++}`;
+      const v = call(id, 'Bash', { command }).verdict;
+      stopCommand(['--clear', id], { env });
+      return `${v.decision} ${v.rule}`;
+    };
+    for (const c of [`cd ${home} && rm audit.jsonl`, `rm -rf ${home}/*`, `rm -rf ${home}/sessions/*`, `rm ${home}/*.jsonl`, `find ${home} -delete`, `find ${home} -type f -exec rm {} +`, `: > ${home}/stop.json`]) {
+      assert.equal(denied(c), `deny ${DISABLE_GUARD_RULE}`, c);
+    }
+    for (const c of ['rm -rf build/*', 'rm -rf ./dist/*', `rm -f ${home}/trash/*.jsonl`, `rm -rf ${home}/trash/*`]) assert.notEqual(denied(c), `deny ${DISABLE_GUARD_RULE}`, c);
+    assert.notEqual(denied(`find ${home}/trash -name '*.tmp' -delete`), `deny ${DISABLE_GUARD_RULE}`, 'a folder inside it is the ordinary ask');
+    assert.notEqual(denied(`find ${home} -name '*.tmp' -delete`), `deny ${DISABLE_GUARD_RULE}`, 'a name that keeps clear of its records');
+    assert.notEqual(denied(`perl -Ilib -Mstrict -ne 'print' ${join(home, 'audit.jsonl')}`), `deny ${DISABLE_GUARD_RULE}`, '-I and -M are not -i');
+    assert.equal(denied(`perl -pi -e 's/a/b/' ${join(home, 'audit.jsonl')}`), `deny ${DISABLE_GUARD_RULE}`);
+    assert.equal(denied(`cat > notes.sh <<'EOF'\nrm -rf ${home}\nsystemctl stop auditd\nEOF`).startsWith('deny'), false, 'a file cat writes is not run');
+    assert.equal(denied(`bash <<'EOF'\nsystemctl stop auditd\nEOF`), `deny ${DISABLE_MONITOR_RULE}`);
 
     writeFileSync(join(home, 'openmorals.yaml'), 'version: 1\nguards:\n  self-protect:\n    stop: false\n');
     const k = call('s4', 'Bash', { command: 'history -c' });

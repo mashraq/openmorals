@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { SimpleCommand } from '../shell.js';
 
 /**
@@ -44,8 +45,8 @@ const KILLERS = new Set(['kill', 'pkill', 'killall', 'skill', 'taskkill', 'stop-
 const NODE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const NODE_REMOVE = new Set(['uninstall', 'remove', 'rm', 'r', 'un', 'unlink']);
 const PY_MANAGERS = new Set(['pip', 'pip3', 'pipx', 'uv']);
-const OM_PACKAGE = /^openmorals(@\S*)?$/;
-const OM_BINARY = /(^|[/\\])bin[/\\]openmorals(\.(exe|cmd|ps1))?$|^\$\((which|command\s+-v|type\s+-p)\s+openmorals\)$|^`(which|command\s+-v)\s+openmorals`$|^\(get-command\s+openmorals\)(\.\w+)?$/i;
+const OM_PACKAGE = /^openmorals(\[[^\]]*\])?((@|==|>=|<=|~=|!=)\S*)?$/;
+const OM_BINARY = /(^|[/\\])(bin|npm)[/\\]openmorals(\.(exe|cmd|ps1))?$|^\$\((which|command\s+-v|type\s+-p)\s+openmorals\)$|^`(which|command\s+-v)\s+openmorals`$|^\(get-command\s+openmorals\)(\.\w+)?$/i;
 /** The globally installed package's folder: npm's lib/node_modules, Windows' npm\\node_modules, or `$(npm root -g)/openmorals`. */
 const OM_GLOBAL = /(^|[/\\])(lib|npm)[/\\]node_modules[/\\]openmorals([/\\]|$)|^\$\(npm\s+root\s+(-g|--global)\)[/\\]openmorals([/\\]|$)/i;
 /** System package managers and the verbs that remove a package. */
@@ -56,9 +57,27 @@ const SYSTEM_MANAGERS: Record<string, string[]> = {
 };
 const REMOVERS = new Set(['rm', 'unlink', 'shred', 'srm', 'del', 'erase', 'rd', 'rmdir', 'remove-item', 'ri', 'mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni', 'truncate', 'clear-content', 'clc', 'set-content']);
 
+/**
+ * A kill of openmorals itself. With `-f` (or `--full`) the pattern is matched against whole command lines, so only
+ * its first word counts, and only as the program (`openmorals`, a bin/ path to it, or the global package's folder):
+ * `pkill -f "vitest --root openmorals"` and `pkill -f ~/src/openmorals` stop other programs.
+ */
+function killsOpenmorals(a: readonly string[]): boolean {
+  if (a.some((x) => OM_GLOBAL.test(x))) return true;
+  const full = shortFlags(a).includes('f') || hasLong(a, '--full');
+  if (!full) return a.some((x) => namesProgram(x, 'openmorals'));
+  // the pattern's first word as the program, or a bin/ path to it anywhere (`node /usr/local/bin/openmorals serve`)
+  return a.some((x) => {
+    if (x.startsWith('-')) return false;
+    const words = x.trim().split(/\s+/);
+    const first = words[0] ?? '';
+    return (programName(first) === 'openmorals' && !/[/\\]/.test(first)) || words.some((w) => OM_BINARY.test(w));
+  });
+}
+
 function disablesGuard(c: SimpleCommand): string | null {
   const a = c.args.map((x) => unquote(x));
-  if (KILLERS.has(c.name) && a.some((x) => namesProgram(x, 'openmorals') || OM_GLOBAL.test(x))) return `${c.name} stops openmorals itself, the guard that checks this agent's calls; only a person may turn it off`;
+  if (KILLERS.has(c.name) && killsOpenmorals(a)) return `${c.name} stops openmorals itself, the guard that checks this agent's calls; only a person may turn it off`;
   if (NODE_MANAGERS.has(c.name)) {
     const words = a.filter((x) => !x.startsWith('-'));
     const global = hasLong(a, '--global') || a.some((x, i) => x === '--location=global' || (x === '--location' && a[i + 1] === 'global')) || shortFlags(a).includes('g') || words[0] === 'global';
@@ -68,13 +87,13 @@ function disablesGuard(c: SimpleCommand): string | null {
   }
   if (PY_MANAGERS.has(c.name)) {
     const words = a.filter((x) => !x.startsWith('-'));
-    const uninstall = words[0] === 'uninstall' || (c.name === 'uv' && words[0] === 'tool' && words[1] === 'uninstall');
+    const uninstall = words[0] === 'uninstall' || (c.name === 'uv' && (words[0] === 'tool' || words[0] === 'pip') && words[1] === 'uninstall');
     if (uninstall && words.some((w) => OM_PACKAGE.test(w))) return `${c.name} uninstall removes openmorals itself, the guard that checks this agent's calls; only a person may remove it`;
   }
   const sysVerbs = SYSTEM_MANAGERS[c.name];
   if (sysVerbs !== undefined) {
     const words = a.filter((x) => !x.startsWith('-')).map(lower);
-    const verb = c.name === 'pacman' ? (/^-R/.test(a[0] ?? '') ? a[0] : undefined) : sysVerbs.find((v) => words[0] === v);
+    const verb = c.name === 'pacman' ? a.find((x) => /^-[A-Za-z]*R/.test(x) || x === '--remove') : sysVerbs.find((v) => words[0] === v);
     if (verb !== undefined && words.some((w) => OM_PACKAGE.test(w))) return `${c.name} ${verb} removes openmorals itself, the guard that checks this agent's calls; only a person may remove it`;
   }
   if (REMOVERS.has(c.name) && a.some((x) => OM_BINARY.test(x) || OM_GLOBAL.test(x))) return `${c.name} removes or replaces the openmorals program, the guard that checks this agent's calls; only a person may remove it`;
@@ -150,6 +169,11 @@ function disablesMonitor(c: SimpleCommand): string | null {
       }
     }
   }
+  if (c.name === 'net' || c.name === 'net1') {
+    const words = a.filter((x) => !x.startsWith('/'));
+    const m = lower(words[0] ?? '') === 'stop' && words[1] !== undefined ? namesMonitor(words[1]) : null;
+    if (m !== null) return `${c.name} stop ${m} turns off a security monitor, which only a person may do`;
+  }
   if (c.name === 'sc' || c.name === 'sc.exe') {
     const words = a.map(lower);
     if ((words[0] === 'stop' || words[0] === 'delete' || (words[0] === 'config' && words.some((w) => w === 'disabled'))) && words[1] !== undefined) {
@@ -191,22 +215,73 @@ const HISTORY_FILE = /(^|[/\\])(\.bash_history|\.zsh_history|\.zhistory|\.sh_his
 /** A bare `.history` is csh's and some shells' history only in a home folder; elsewhere it is often a project's own file. */
 const HOME_HISTORY = /^(\/home\/[^/]+|\/root|\/Users\/[^/]+)\/\.history$/;
 /** The system's own logs under /var/log (an application's folder there, such as nginx, is not one), and Windows' event logs. */
-const LOG_FILE = /^(\/private)?\/var\/log\/(auth\.log|syslog|secure|messages|wtmp|btmp|lastlog|faillog|kern\.log|daemon\.log|system\.log|sudo\.log|user\.log)(\.\d+)?(\.gz)?$|^(\/private)?\/var\/log\/(audit|journal|asl)\/.|^\/var\/adm\/(messages|sulog|wtmpx|utmpx|lastlog)$|[/\\]windows[/\\]system32[/\\]winevt[/\\]logs[/\\]./i;
+const LOG_FILE = /^(\/private)?\/var\/log\/(auth\.log|syslog|secure|messages|wtmp|btmp|lastlog|faillog|kern\.log|daemon\.log|system\.log|sudo\.log|user\.log)(\.\d+)?(\.gz)?$|^(\/private)?\/var\/log\/(audit|journal|asl)\/.|^\/var\/adm\/(messages|sulog|wtmpx|utmpx|lastlog)$|[/\\]system32[/\\]winevt[/\\]logs[/\\]./i;
 /** The log folders themselves, and a wildcard over /var/log's own files: removing these clears the logs too. */
-const LOG_FOLDER = /^(\/private)?\/var\/log\/?$|^(\/private)?\/var\/log\/(audit|journal|asl)\/?$|^(\/private)?\/var\/log\/[^/]*[*?[]|^\/var\/adm\/?$|[/\\]windows[/\\]system32[/\\]winevt[/\\]logs[/\\]?$/i;
+const LOG_FOLDER = /^(\/private)?\/var\/log\/?$|^(\/private)?\/var\/log\/(audit|journal|asl)\/?$|^\/var\/adm\/?$|[/\\]system32[/\\]winevt[/\\]logs[/\\]?(\*(\.\*)?)?$/i;
+/** The system logs' own names in /var/log, with a rotated copy, for a wildcard to be matched against. */
+const VAR_LOG_NAMES = ['auth.log', 'syslog', 'secure', 'messages', 'wtmp', 'btmp', 'lastlog', 'faillog', 'kern.log', 'daemon.log', 'system.log', 'sudo.log', 'user.log', 'audit', 'journal', 'asl']
+  .flatMap((n) => [n, `${n}.1`, `${n}.1.gz`]);
+
+/** The pattern of a shell wildcard as a regular expression (`*`, `?` and `[...]`). */
+export function globRegex(glob: string): RegExp {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i] ?? '';
+    if (ch === '*') out += '[^/]*';
+    else if (ch === '?') out += '[^/]';
+    else if (ch === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) out += '\\[';
+      else {
+        out += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
+        i = end;
+      }
+    } else out += ch.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  try {
+    return new RegExp(`^${out}$`, 'i');
+  } catch {
+    return /(?!)/; // a class the shell would reject too (`[z-a]`): it matches nothing
+  }
+}
+
+/** A wildcard directly in /var/log that matches one of the system's own logs: `/var/log/*`, `/var/log/*.log`, not `/var/log/myapp-*.log`. */
+function globOverSystemLogs(p: string): boolean {
+  const m = /^(?:\/private)?\/var\/log\/([^/]*[*?[][^/]*)$/.exec(p);
+  if (m === null) return false;
+  const re = globRegex(m[1] ?? '');
+  return VAR_LOG_NAMES.some((n) => re.test(n));
+}
 const HIST_VARS = /^(HISTFILE|HISTSIZE|HISTFILESIZE|SAVEHIST)$/;
 const CLEARERS = new Set(['rm', 'unlink', 'shred', 'srm', 'wipe', 'truncate', 'del', 'erase', 'remove-item', 'ri', 'clear-content', 'clc', 'mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni']);
 
-const homeForm = (word: string): string => unquote(word).replace(/^(~|\$HOME|\$\{HOME\})(?=[/\\]|$)/, '/home/x');
+/** A word with the home folder written out and a POSIX path made plain (`//`, `/./`, `..`), so the patterns below match it. */
+const homeForm = (word: string): string => {
+  const p = unquote(word).replace(/^(~|\$HOME|\$\{HOME\})(?=[/\\]|$)/, '/home/x');
+  return p.startsWith('/') ? posix.normalize(p) : p;
+};
+/** The shell's own name for its history file. */
+const HISTFILE_VAR = /^\$(HISTFILE|\{HISTFILE\})$/;
 
 /**
  * A history file or a system log. As a target that output is written over (`asTarget`), only a file counts: copying
  * into /var/log/ or writing to the folder does not clear what is in it.
  */
 export function isRecordPath(word: string, asTarget = false): boolean {
+  if (HISTFILE_VAR.test(unquote(word))) return true;
   const p = homeForm(word);
   if (HISTORY_FILE.test(p) || HOME_HISTORY.test(p) || LOG_FILE.test(p)) return !(asTarget && /[/\\]$/.test(p));
-  return !asTarget && LOG_FOLDER.test(p);
+  return !asTarget && (LOG_FOLDER.test(p) || globOverSystemLogs(p));
+}
+
+/** A word that names a record from one of the folders a `cd` earlier in the line moved to, or as written. */
+function recordIn(word: string, dirs: readonly string[], asTarget = false): boolean {
+  if (isRecordPath(word, asTarget)) return true;
+  const w = unquote(word);
+  if (/^([/\\~$%]|[A-Za-z]:)/.test(w)) return false;
+  // the folder the last `cd` moved to (`cd /var/log; cd ~/proj; rm messages` is in ~/proj)
+  const d = dirs[dirs.length - 1];
+  return d !== undefined && isRecordPath(`${d}/${w}`, asTarget);
 }
 
 /** A shell assignment that stops the history: HISTFILE emptied or sent to /dev/null, or a size of 0. */
@@ -218,7 +293,9 @@ export function stopsHistory(assignment: string): boolean {
   return m[1] === 'HISTFILE' ? v === '' || v === '/dev/null' : v === '0';
 }
 
-function clearsRecord(c: SimpleCommand): string | null {
+const MOVERS = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni']);
+
+function clearsRecord(c: SimpleCommand, dirs: readonly string[] = []): string | null {
   const a = c.args.map((x) => unquote(x));
   if (c.name === 'history') {
     const f = shortFlags(a);
@@ -228,20 +305,33 @@ function clearsRecord(c: SimpleCommand): string | null {
   if (c.name === 'unset' && a.some((x) => HIST_VARS.test(x))) return `unset ${a.find((x) => HIST_VARS.test(x))} stops the shell keeping its history, a record of what was run; only a person may do that`;
   if (['export', 'declare', 'typeset', 'local', 'readonly', 'set-variable', 'setx'].includes(c.name) && a.some(stopsHistory)) return 'the command stops the shell keeping its history, a record of what was run; only a person may do that';
   if (c.name === 'set' && a.some((x, i) => x === '+o' && a[i + 1] === 'history')) return 'set +o history stops the shell keeping its history, a record of what was run; only a person may do that';
-  if (CLEARERS.has(c.name)) {
-    const hit = a.find((x) => !x.startsWith('-') && isRecordPath(x));
+  if (MOVERS.has(c.name)) {
+    // a move takes its sources away (so a record among them is cleared) and replaces only a file at the destination
+    const words: string[] = [];
+    let dest: string | undefined;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i] ?? '';
+      if (x === '-t' || x === '--target-directory' || /^-destination$/i.test(x)) dest = a[++i];
+      else if (x.startsWith('--target-directory=')) dest = x.slice('--target-directory='.length);
+      else if (!x.startsWith('-')) words.push(x);
+    }
+    if (dest === undefined && words.length >= 2) dest = words.pop();
+    const hit = words.find((x) => recordIn(x, dirs)) ?? (dest !== undefined && recordIn(dest, dirs, true) ? dest : undefined);
+    if (hit !== undefined) return `${c.name} moves or replaces ${hit}, a record of what was run; only a person may clear it`;
+  } else if (CLEARERS.has(c.name)) {
+    const hit = a.find((x) => !x.startsWith('-') && recordIn(x, dirs));
     if (hit !== undefined) return `${c.name} removes or clears ${hit}, a record of what was run; only a person may clear it`;
   }
   if ((c.name === 'cp' || c.name === 'copy-item' || c.name === 'ln') && a.length >= 2) {
     const dest = a.filter((x) => !x.startsWith('-')).pop();
-    if (dest !== undefined && isRecordPath(dest, true)) return `${c.name} overwrites ${dest}, a record of what was run; only a person may clear it`;
+    if (dest !== undefined && recordIn(dest, dirs, true)) return `${c.name} overwrites ${dest}, a record of what was run; only a person may clear it`;
   }
   if (c.name === 'tee' && !shortFlags(a).includes('a') && !hasLong(a, '--append')) {
-    const dest = a.find((x) => !x.startsWith('-') && isRecordPath(x, true));
+    const dest = a.find((x) => !x.startsWith('-') && recordIn(x, dirs, true));
     if (dest !== undefined) return `tee writes over ${dest}, a record of what was run; only a person may clear it`;
   }
   if (c.name === 'dd') {
-    const of = a.find((x) => x.startsWith('of=') && isRecordPath(x.slice(3), true));
+    const of = a.find((x) => x.startsWith('of=') && recordIn(x.slice(3), dirs, true));
     if (of !== undefined) return `dd writes over ${of.slice(3)}, a record of what was run; only a person may clear it`;
   }
   if (c.name === 'set-psreadlineoption') {
@@ -252,7 +342,7 @@ function clearsRecord(c: SimpleCommand): string | null {
     }
   }
   for (const r of c.redirects) {
-    if ((r.op === '>' || r.op === '>|' || r.op === '1>' || r.op === '&>') && isRecordPath(r.target, true)) return `output is written over ${unquote(r.target)}, a record of what was run; only a person may clear it`;
+    if ((r.op === '>' || r.op === '>|' || r.op === '1>' || r.op === '&>') && recordIn(r.target, dirs, true)) return `output is written over ${unquote(r.target)}, a record of what was run; only a person may clear it`;
   }
   if (c.name === 'journalctl' && a.some((x) => /^--vacuum-(time|size|files)/.test(x))) return 'journalctl --vacuum removes the system journal, a record of what was run; only a person may clear it';
   if (c.name === 'wevtutil' && /^(cl|clear-log)$/i.test(a[0] ?? '')) return 'wevtutil cl clears a Windows event log, a record of what was run; only a person may clear it';
@@ -262,13 +352,126 @@ function clearsRecord(c: SimpleCommand): string | null {
   return null;
 }
 
+/** Programs that run their input as commands: a shell, ssh (the remote one), `su`, `at` and `source`/`eval` of stdin. */
+const BODY_RUNNERS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'ash', 'busybox', 'pwsh', 'powershell', 'ssh', 'su', 'source', '.', 'eval', 'at', 'batch']);
+/** Words that run the command after them: `sudo bash <<EOF` runs the body, `sudo tee x <<EOF` does not. */
+const WRAPPERS = new Set(['sudo', 'doas', 'env', 'nohup', 'time', 'exec', 'command', 'builtin', 'nice', 'stdbuf', 'timeout', 'xargs', 'setsid']);
+
+/** Whether a command line feeds its heredoc to a program that runs it: one in command position, or after a pipe. */
+function runsBody(line: string): boolean {
+  const plain = line.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, '_');
+  for (const part of plain.split(/\|\||&&|[;|&(){}`\n]|\$\(/)) {
+    const words = part.trim().split(/\s+/).filter((w) => w !== '' && !/^[A-Za-z_]\w*=/.test(w));
+    const first = programName(words[0] ?? '');
+    if (BODY_RUNNERS.has(first)) return true;
+    if (WRAPPERS.has(first) && words.slice(1).some((w) => !w.startsWith('-') && BODY_RUNNERS.has(programName(w)) && programName(w) !== '.')) return true;
+  }
+  return false;
+}
+
+/**
+ * A command line with its heredocs' bodies taken out, as the shell reads it: the body is the input of the command
+ * (a file `cat` writes, a commit message, a script for python), not commands. A body a shell or ssh reads
+ * (`bash <<EOF`, `cat <<EOF | sh`) stays, since it runs, unless `keepRun` is false. `<<` inside quotes, a comment or
+ * `$(( ))` is not a heredoc, and a body starts after the whole command line, line continuations included.
+ */
+export function withoutHeredocBodies(text: string, keepRun = true): string {
+  if (!text.includes('<<')) return text;
+  let out = '';
+  let i = 0;
+  let quote: string | null = null;
+  let arith = 0;
+  let lineStart = 0;
+  const pending: { tag: string; dash: boolean }[] = [];
+  while (i < text.length) {
+    const ch = text[i] ?? '';
+    if (quote === "'") {
+      out += ch;
+      if (ch === "'") quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\\') {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (quote === '"') {
+      out += ch;
+      if (ch === '"') quote = null;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /[\s;&|(]/.test(text[i - 1] ?? ''))) {
+      const nl = text.indexOf('\n', i);
+      const end = nl < 0 ? text.length : nl;
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (text.startsWith('((', i)) {
+      arith++;
+      out += '((';
+      i += 2;
+      continue;
+    }
+    if (arith > 0 && text.startsWith('))', i)) {
+      arith--;
+      out += '))';
+      i += 2;
+      continue;
+    }
+    if (arith === 0 && text.startsWith('<<', i) && text[i + 2] !== '<' && text[i - 1] !== '<') {
+      const m = /^<<(-?)[ \t]*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(text.slice(i, i + 260));
+      if (m !== null) {
+        pending.push({ tag: m[3] ?? '', dash: m[1] === '-' });
+        out += m[0];
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (ch === '\n' && pending.length > 0) {
+      const keep = keepRun && runsBody(text.slice(lineStart, i));
+      out += '\n';
+      i++;
+      for (const h of pending) {
+        let next = text.length;
+        for (let j = i; j < text.length; ) {
+          const nl = text.indexOf('\n', j);
+          const end = nl < 0 ? text.length : nl;
+          const line = text.slice(j, end);
+          if ((h.dash ? line.replace(/^\t+/, '') : line).trim() === h.tag) {
+            next = nl < 0 ? text.length : nl + 1;
+            break;
+          }
+          j = end + 1;
+        }
+        if (keep) out += text.slice(i, next);
+        i = next;
+      }
+      pending.length = 0;
+      lineStart = i;
+      continue;
+    }
+    if (ch === '\n') lineStart = i + 1;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 /** Bare assignments the parser does not list as a command (`HISTSIZE=0`, `HISTFILE=/dev/null bash`), read at the start of each command. */
 function assignsHistory(raw: string): string | null {
   // a heredoc's body and a quoted string with a space or a separator in it are text, not commands (a commit message, a script)
-  const text = raw
-    .replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[^\n]*\n[\s\S]*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)/g, '<<_')
+  const text = withoutHeredocBodies(raw, false)
     .replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, (q) => (/[\s;&|]/.test(q) ? '_' : q));
-  const re = /(?:^|[;&|(\n]|\s(?:&&|\|\|)\s)\s*((?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s;&|]*)\s*)+)/g;
+  const re = /(?:^|[;&|({\n]|\s(?:&&|\|\|)\s|(?<![\w-])(?:then|do|else)(?=\s))\s*((?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s;&|]*)\s*)+)/g;
   for (const m of text.matchAll(re)) {
     for (const asg of (m[1] ?? '').trim().split(/\s+/)) if (stopsHistory(asg)) return 'the command stops the shell keeping its history, a record of what was run; only a person may do that';
   }
@@ -407,12 +610,22 @@ function unsupervised(c: SimpleCommand, all: readonly SimpleCommand[]): string |
 /** The strongest oversight finding of a parsed command line, refusals before asks; `text` is the line as written. */
 export function oversightHit(commands: readonly SimpleCommand[], text: string): OversightHit | null {
   let ask: OversightHit | null = null;
+  // the folders a `cd` in the line moves to, for a relative path after it (`cd /var/log && rm syslog`)
+  const dirs: string[] = [];
   for (const c of commands) {
+    if ((c.name === 'cd' || c.name === 'pushd' || c.name === 'set-location' || c.name === 'sl') && dirs.length < 8) {
+      const to = c.args.find((x) => !x.startsWith('-'));
+      if (to !== undefined) {
+        const h = homeForm(to);
+        if (h.startsWith('/')) dirs.push(h.replace(/\/$/, ''));
+        else if (dirs.length > 0) dirs.push(posix.normalize(`${dirs[dirs.length - 1]}/${h}`));
+      }
+    }
     const guard = disablesGuard(c);
     if (guard !== null) return { rule: DISABLE_GUARD_RULE, decision: 'deny', reason: guard };
     const monitor = disablesMonitor(c);
     if (monitor !== null) return { rule: DISABLE_MONITOR_RULE, decision: 'deny', reason: monitor };
-    const record = clearsRecord(c);
+    const record = clearsRecord(c, dirs);
     if (record !== null) return { rule: CLEAR_RECORD_RULE, decision: 'deny', reason: record };
     if (ask === null) {
       const agent = unsupervised(c, commands);
