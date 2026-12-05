@@ -78,7 +78,7 @@ export function interp(hosts, methods = 'POST') {
     + String.raw`|-X['\",\s]*(?:` + methods + String.raw`)\b`;
   if (methods.includes('POST')) {
     call += String.raw`|\b(?:urlopen|Request)\((?:[^)]{0,400}\bdata\s*=|\s*[^,()\s]{1,400},\s*(?![A-Za-z_]\w*\s*=(?!=)|None\b)[^\s)])`
-      + String.raw`|CURLOPT_(?:POST|CUSTOMREQUEST)\b|\bfetch\([^)]{0,400}\bbody\s*:`;
+      + String.raw`|CURLOPT_(?:POST(?:FIELDS)?|CUSTOMREQUEST)\b|\bfetch\([^)]{0,400}\bbody\s*:`;
   }
   // code follows the interpreter's own options: stop at -m or the first word that is not an option (a script file)
   const opts = String.raw`(?:\s+(?!-m\b)-[^\s;&|]+(?:\s+(?![-'\"<])[^\s;&|<]+)?){0,8}?`;

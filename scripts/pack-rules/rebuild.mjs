@@ -1,25 +1,27 @@
 // Rebuilds the generated `command:` of the payment and signature rules in packs/outward-actions.yaml and
 // packs/strict.yaml from clients.mjs. Usage: node scripts/pack-rules/rebuild.mjs [--print]
-// --print writes the generated sources as JSON instead of changing the packs (for comparing with another builder).
+// --print writes the generated sources as JSON instead of changing the packs (for review).
 // Never edit these rules' `command:` by hand; change a list here, rebuild, then run the case rows (cases/).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cw } from './clients.mjs';
+import { cw, CMDPOS } from './clients.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // Payments: the Stripe CLI's create, capture, confirm and pay commands and `stripe post` on the payment paths, the
-// PayPal CLI's create and capture, and a write to the Stripe or PayPal API's payment paths by curl, wget, httpie, xh or
+// PayPal CLI's create and capture (each CLI only where a command starts, so a commit message or a PR title that
+// names one is not read; the Stripe CLI's global flags may come before the resource or the path), and a write to the Stripe or PayPal API's payment paths by curl, wget, httpie, xh or
 // an interpreter one-liner. A GET (a list, a read) is not a write.
+const FLAGS = String.raw`(?:-\S+(?:\s+[^-\s/]\S*)?\s+){0,8}?`;
 const STRIPE = String.raw`api\.stripe\.com/v1/(?:charges|payment_intents|transfers|payouts|refunds|checkout/sessions|payment_links|invoices/[^/\s]+/pay|subscriptions)`;
 const PAYPAL = String.raw`api(?:-m)?\.(?:sandbox\.)?paypal\.com/v[12]/(?:payments|checkout/orders)`;
-const PAYMENT = String.raw`\bstripe\s+(charges|payouts|refunds|transfers|payment_intents|subscriptions|invoices|payment_links|checkout\s+sessions)\s+(create|capture|confirm|pay)\b|\bstripe\s+post\s+/?v1/(charges|payment_intents|transfers|payouts|refunds|checkout|invoices|payment_links|subscriptions)\b|`
-  + cw(STRIPE) + String.raw`|\bpaypal\b[^;&|]*\b(payments?|payouts?|orders?)\s+(create|capture)\b|` + cw(PAYPAL);
+const PAYMENT = String.raw`(?=stripe\s)` + CMDPOS + String.raw`stripe\s+` + FLAGS + String.raw`(?:(charges|payouts|refunds|transfers|payment_intents|subscriptions|invoices|payment_links|checkout\s+sessions)\s+(create|capture|confirm|pay)\b|post\s+` + FLAGS + String.raw`/?v1/(charges|payment_intents|transfers|payouts|refunds|checkout|invoices|payment_links|subscriptions)\b)|`
+  + cw(STRIPE) + String.raw`|(?=paypal\s)` + CMDPOS + String.raw`paypal\b[^;&|]*\b(payments?|payouts?|orders?)\s+(create|capture)\b|` + cw(PAYPAL);
 // Signature and filing: a write that sends a DocuSign envelope, a Dropbox Sign request or an Adobe Acrobat Sign
 // agreement, and an e-filing tool's submit or transmit.
-const SIGN = cw(String.raw`docusign\.(?:net|com)/restapi/v2(?:\.1)?/accounts/[^/\s]+/envelopes|api\.hellosign\.com/v3/signature_request/send|api\.(?:eu\.)?(?:na1\.)?adobesign\.com/api/rest/v6/agreements`)
-  + String.raw`|\b(edgar|efile|e-file)\b[^;&|]*\b(submit|transmit)\b`;
+const SIGN = cw(String.raw`docusign\.(?:net|com)/restapi/v2(?:\.1)?/accounts/[^/\s]+/envelopes|api\.hellosign\.com/v3/signature_request/(?:bulk_)?send|(?:api|secure)\.(?:[a-z]{2}\d\.)?(?:adobesign|echosign)\.com/api/rest/v6/agreements`)
+  + String.raw`|(?=(?:edgar|efile|e-file)\s)` + CMDPOS + String.raw`(edgar|efile|e-file)\b[^;&|]*\b(submit|transmit)\b`;
 
 export const RULES = {
   'outward-actions': { 'out-payment-api': PAYMENT, 'out-send-for-signature': SIGN },

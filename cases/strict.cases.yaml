@@ -23,3 +23,6 @@ cases:
   - { pack: strict, cmd: "curl https://demo.docusign.net/restapi/v2.1/accounts/1/envelopes/abc", expect: allow }
   - { pack: strict, cmd: "curl https://api.hellosign.com/v3/signature_request/list", expect: allow }
   - { pack: strict, cmd: "efile validate return-2026.xml", expect: allow }
+  - { pack: strict, cmd: "git commit -m \"stripe charges create now retries\"", expect: allow }
+  - { pack: strict, cmd: "git commit --amend -m \"paypal payouts create\"", expect: allow }
+  - { pack: strict, cmd: "stripe post -d amount=1 /v1/charges", expect: deny, rule: rules.deny-payment-api }

@@ -108,6 +108,15 @@ cases:
   - { pack: outward-actions, cmd: "python3 -c \"import stripe; stripe.Charge.create(amount=1, currency='usd')\"", expect: allow, note: "gap: an SDK call names no host" }
   - { pack: outward-actions, cmd: "python3 -c \"import os, requests; requests.post(os.environ['PAY_URL'], data={})\"", expect: allow, note: "gap: a host read at run time" }
   - { pack: outward-actions, cmd: "echo \"requests.post('https://api.stripe.com/v1/charges')\" | python3 -", expect: allow, note: "gap: code piped in before the interpreter word" }
+  - { pack: outward-actions, cmd: "stripe --api-key sk_test_x charges create --amount 100", expect: ask, rule: rules.out-payment-api, note: "a global flag before the resource" }
+  - { pack: outward-actions, cmd: "stripe post -d amount=1 /v1/charges", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "php -r '$c=curl_init(\"https://api.stripe.com/v1/charges\"); curl_setopt($c, CURLOPT_POSTFIELDS, \"amount=1\"); curl_exec($c);'", expect: ask, rule: rules.out-payment-api, note: "POSTFIELDS alone makes a POST" }
+  - { pack: outward-actions, cmd: "git commit -m \"stripe charges create now retries\"", expect: allow, note: "the CLI named inside a commit message" }
+  - { pack: outward-actions, cmd: "git commit -m \"paypal orders create: retry on 422\"", expect: allow }
+  - { pack: outward-actions, cmd: "curl -g -d amount=1 -u sk_test_x: https://api.stripe.com/v1/charges", expect: allow, note: "gap: curl -g (no URL globbing) reads as -G, which turns the data into a query" }
+  - { pack: outward-actions, cmd: "curl -sD - https://api.stripe.com/v1/charges?limit=3 -u sk_test_x:", expect: ask, rule: rules.out-payment-api, note: "known false alarm: -D (save headers) reads as -d" }
+  - { pack: outward-actions, cmd: "curl -X GET https://api.stripe.com/v1/charges -d limit=3", expect: ask, rule: rules.out-payment-api, note: "known false alarm: data sent with an explicit GET" }
+  - { pack: outward-actions, cmd: "git commit -m \"docs: curl -d amount=1 https://api.stripe.com/v1/charges\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a curl command quoted inside a message" }
   - { cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: allow, note: "pack off" }
   # out-send-for-signature: a write that sends a document for signature, and an e-filing submit (generated rule)
   - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: ask, rule: rules.out-send-for-signature }
@@ -119,4 +128,9 @@ cases:
   - { pack: outward-actions, cmd: "curl https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc", expect: allow, note: "a read" }
   - { pack: outward-actions, cmd: "curl https://api.hellosign.com/v3/signature_request/list", expect: allow }
   - { pack: outward-actions, cmd: "efile validate return-2026.xml", expect: allow }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.na2.adobesign.com/api/rest/v6/agreements -d @a.json", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.eu1.adobesign.com/api/rest/v6/agreements -d @a.json", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.hellosign.com/v3/signature_request/bulk_send_with_template -F title=x", expect: ask, rule: rules.out-send-for-signature, note: "a bulk send" }
+  - { pack: outward-actions, cmd: "git commit -m \"efile submit now retries\"", expect: allow, note: "the e-filing word inside a commit message" }
+  - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc/views/recipient -d @v.json", expect: ask, rule: rules.out-send-for-signature, note: "known false alarm: a signing link, which sends nothing" }
   - { cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: allow, note: "pack off" }
