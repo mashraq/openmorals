@@ -17,13 +17,14 @@ Chat apps, mobile apps and cloud personal agents (Claude.ai chat, ChatGPT, the G
 
 | Kind | Examples | Best route | What it really gives |
 |---|---|---|---|
-| Coding agents on your machine with hooks | Claude Code, Codex CLI, Gemini CLI, opencode, OpenClaw; Copilot CLI, VS Code agent, Cursor and Grok Build, Qwen Code, Kimi Code CLI, Factory Droid, Antigravity | the host's pre-tool hook | enforcement, weakened where the host lets a tool run when a hook fails or does not honour "ask" |
-| Coding agents in the cloud | Claude Code on the web, Copilot cloud agent, Codex cloud | the repository's hook where the host loads it; everywhere, the merge check | enforcement in some sessions; the merge check covers all of them; your user-level rule file is not on the cloud machine |
-| Claude desktop tasks (Cowork) | Cowork | a Claude plugin carrying the hook | enforcement if the hook can start in the session (to be tested) |
+| Coding agents on your machine with an adapter | Claude Code (run live), Codex CLI, Gemini CLI, opencode, OpenClaw | the built adapter's pre-tool hook | enforcement, weakened where the host lets a tool run when a hook fails or does not honour "ask" |
+| Coding agents with documented hooks and no adapter yet | Copilot CLI, VS Code agent, Cursor, Grok Build, Qwen Code, Kimi Code CLI, Factory Droid, Antigravity | none yet (see the ideas below) | none yet, except where the host reads the Claude Code hook file |
+| Coding agents in the cloud | Claude Code on the web, Copilot cloud agent, Codex cloud | the repository's hook where the host loads it (today only Claude Code's hook); everywhere, the merge check | enforcement in some sessions; the merge check covers all of them; your user-level rule file is not on the cloud machine |
+| Claude desktop tasks (Cowork) | Cowork | a Claude plugin carrying the hook (proposed, below) | enforcement if the hook can start in the session (to be tested) |
 | Chat, mobile and personal agents | Claude.ai chat, ChatGPT, Gemini app | skills as advice; `scan` before you install | advice only |
-| Notebooks | Google Colab | `pip install openmorals` and call `guard()` before each tool in your agent code | your program enforces it |
+| Notebooks | Google Colab | `pip install openmorals` once published ([distribution.md](../distribution.md)), and call `guard()` before each tool in your agent code | your program enforces it |
 | Agent frameworks | Claude Agent SDK, OpenAI Agents SDK, LangGraph, CrewAI, Google ADK, Vercel AI SDK | the framework's pre-tool callback calling `guard()` | as strong as the callback |
-| Eval and observability platforms | Arize AX and Phoenix, any OpenTelemetry backend | judge the recorded tool calls after the run | scoring, after the fact |
+| Eval and observability platforms | Arize AX and Phoenix, any OpenTelemetry backend | `openmorals judge`, proposed below; today, call `guard()` from your own evaluator | scoring, after the fact |
 | CI and git | GitHub Actions, any CI, pre-commit | `diff-class` and `scan` on the change | a merge gate for every agent that opens a pull request |
 
 One finding worth knowing now: some agents read another host's hook file. VS Code's agent reads a repository's `.claude/settings.json`, so the Claude Code hook that `openmorals init` writes may also be started by it, with its own tool names and its own handling of "ask" and failures.
