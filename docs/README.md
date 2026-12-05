@@ -84,7 +84,7 @@ One decision per file: context, decision, alternatives and why they lost, conseq
 | Document | What it covers |
 |---|---|
 | [adapters.md](adapters.md) | Codex CLI, Gemini CLI and opencode: mechanisms, sources and dates, what each host can express |
-| [host-settings.md](host-settings.md) | `openmorals doctor`, and how openmorals fits an agent's own permission modes, allow rules, sandbox and undo, with what was seen in testing |
+| [host-settings.md](host-settings.md) | `openmorals doctor` (0.50.0: host safety and `--fix`), the ask-and-failure table for each agent (generated from `src/hosts/capabilities.ts`), and how openmorals fits an agent's own permission modes, allow rules, sandbox and undo, with what was seen in testing |
 | [what-reaches-the-model.md](what-reaches-the-model.md) | 0.40.1: each way content reaches the model (your prompt, loaded instructions and memory, tool results, fetched pages, MCP results, other agents' text, the model request itself, what leaves), what a hook can see and change there on each host, what openmorals does today, and what it cannot do |
 | [integrations.md](integrations.md) | where a guard can sit around any model and any agent (hooks, framework adapters, a model API proxy, an MCP proxy, the sandbox, a browser extension, logs), what each can and cannot do, what is built and what is planned, and what openmorals will not claim |
 | [scanner.md](scanner.md) | the install scanner: rules, caps, tests, limits |

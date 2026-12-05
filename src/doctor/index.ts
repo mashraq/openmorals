@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,8 @@ import { deferDir, readQueue } from '../defer/store.js';
 import { ALL_HOOK_EVENTS, FAIL_CLOSED_EVENTS } from '../init.js';
 import type { HookEvent } from '../init.js';
 import { configDir, sessionStatePath } from '../paths.js';
-import { redactSecrets } from '../scanner/redact.js';
+import { antigravityHostSafety, askCheck, claudeHostSafety, codexHostSafety, defaultSystemPaths, fixFailClosed, grokHostSafety, readClaudeManaged, type FixChange, type SettingsFile, type SystemPaths } from './hosts.js';
+import { isObj, readJson, safe, type Json } from './read.js';
 
 /**
  * `openmorals doctor`: is the guard really live in this project? Read-only apart from the self-test, which runs this
@@ -58,6 +59,8 @@ export interface DoctorOptions {
   sessionId?: string;
   /** This openmorals: what the self-test runs and what the settings' command must resolve to (default: this package's CLI). */
   self?: SelfCli | null;
+  /** Where Claude Code's managed settings folder and Codex's requirements.toml are (default: the platform's documented places; null skips one). */
+  system?: Partial<SystemPaths>;
 }
 
 /** How to run this openmorals' own hook: `file` with `args` before `hook claude-code`; `identity` is the real path a settings command must resolve to. */
@@ -94,11 +97,6 @@ export function probeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
-type Json = Record<string, unknown>;
-
-function isObj(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
 /** `openmorals hook claude-code`, or a checkout's or install's `cli.js hook claude-code` (init --hook-command). */
 const OUR_CLAUDE_COMMAND = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+hook\s+claude-code\b/;
@@ -106,22 +104,6 @@ const SHELL_SPECIAL = /[;&|`$<>()\\{}*?!#~\n]/;
 const SLOW_MS = 5000;
 /** A leading `NAME=value` word: an environment assignment for the command, not the program. */
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** Text from the settings or the hook, safe to print: secrets masked. */
-function safe(text: string): string {
-  return redactSecrets(text);
-}
-
-function readJson(path: string): { ok: true; value: unknown } | { ok: false; error: string } | null {
-  if (!existsSync(path)) return null;
-  try {
-    return { ok: true, value: JSON.parse(readFileSync(path, 'utf8').replace(/^﻿/, '')) };
-  } catch (e) {
-    // Only where the error is: a parser's message can quote the file's text.
-    const m = /position (\d+)|line (\d+) column (\d+)/.exec(e instanceof Error ? e.message : String(e));
-    return { ok: false, error: m === null ? 'parse error' : m[1] !== undefined ? `at position ${m[1]}` : `at line ${m[2] ?? ''} column ${m[3] ?? ''}` };
-  }
-}
 
 /**
  * Splits a hook command into words the way a shell would when it is a plain command: spaces between words, quoted
@@ -319,13 +301,13 @@ function coversEveryTool(matcher: unknown): boolean {
   return matcher === undefined || matcher === '' || matcher === '*' || matcher === '.*';
 }
 
-type Opts = Required<Pick<DoctorOptions, 'env' | 'home' | 'platform' | 'selfTest' | 'spawn'>> & { sessionId: string; self: SelfCli | null };
+type Opts = Required<Pick<DoctorOptions, 'env' | 'home' | 'platform' | 'selfTest' | 'spawn'>> & { sessionId: string; self: SelfCli | null; system: SystemPaths };
 
 function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): boolean {
   const H = 'claude-code';
   const files = [join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')];
   const userFile = join(o.env['CLAUDE_CONFIG_DIR'] ?? join(o.home, '.claude'), 'settings.json');
-  const parsed: { file: string; value: unknown }[] = [];
+  const parsed: SettingsFile[] = [];
   for (const f of [...files, userFile]) {
     const r = readJson(f);
     if (r === null) continue;
@@ -335,7 +317,10 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
     }
     parsed.push({ file: f, value: r.value });
   }
-  const ours = parsed.flatMap((p) => ourClaudeHooks(p.value, p.file));
+  const managed = readClaudeManaged(o.system.claudeManagedDir, add);
+  const oursOther = parsed.flatMap((p) => ourClaudeHooks(p.value, p.file));
+  const oursManaged = managed.flatMap((p) => ourClaudeHooks(p.value, p.file));
+  const ours = [...oursOther, ...oursManaged];
   const projectHasClaude = files.some((f) => existsSync(f));
   if (ours.length === 0 && !projectHasClaude) return false;
 
@@ -366,6 +351,20 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
     }
     selfTest(dir, ours, o, add);
   }
+
+  const byFile = (f: string): SettingsFile | null => parsed.find((p) => p.file === f) ?? null;
+  const preWide = ours.filter((h) => h.event === 'PreToolUse' && coversEveryTool(h.matcher));
+  claudeHostSafety({
+    project: byFile(files[0] ?? ''),
+    local: byFile(files[1] ?? ''),
+    user: byFile(userFile),
+    managed,
+    oursManaged: oursManaged.length > 0,
+    oursOther: oursOther.length > 0,
+    preBlocks: preWide.length > 0 && preWide.some((h) => h.onFailure === 'block'),
+    env: o.env,
+  }, add);
+  if (ours.length > 0) askCheck(H, add);
 
   // The host's sandbox: a note, never a failure.
   const sandboxOn = parsed.some((p) => isObj(p.value) && isObj(p.value['sandbox']) && p.value['sandbox']['enabled'] === true);
@@ -561,7 +560,7 @@ const OTHER_HOSTS: readonly OtherHost[] = [
   { host: 'openclaw', files: ['.openclaw/plugins/openmorals/index.js'], marker: /openmorals/, failMode: 'OpenClaw blocks the call when the plugin throws or times out', failOpen: false, after: 'install and enable the plugin in your OpenClaw Gateway; doctor cannot see whether the Gateway loaded it' },
 ];
 
-function otherChecks(dir: string, o: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform }, add: (c: DoctorCheck) => void): string[] {
+function otherChecks(dir: string, o: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; system: SystemPaths }, add: (c: DoctorCheck) => void): string[] {
   const found: string[] = [];
   for (const h of OTHER_HOSTS) {
     const present = h.files.map((f) => join(dir, ...f.split('/'))).filter((f) => existsSync(f));
@@ -581,6 +580,8 @@ function otherChecks(dir: string, o: { env: NodeJS.ProcessEnv; platform: NodeJS.
     found.push(h.host);
     add({ host: h.host, check: 'hook installed', status: 'ok', detail: present.join(', ') });
     add({ host: h.host, check: 'on failure', status: h.failOpen ? 'warn' : 'note', detail: h.failMode, ...(h.failOpen ? { fix: 'keep openmorals on PATH; doctor cannot change how this host treats a failed hook' } : {}) });
+    askCheck(h.host as 'codex' | 'gemini-cli' | 'opencode' | 'openclaw', add);
+    if (h.host === 'codex') codexHostSafety(o.system.codexRequirements, h.marker, add);
     if (h.host === 'codex' || h.host === 'gemini-cli') {
       const usesBare = new RegExp(`(^|["'\\s])openmorals\\s+hook\\s+${h.host}\\b`).test(text);
       if (usesBare && resolveProgram('openmorals', dir, o.env, o.platform) === null) {
@@ -603,6 +604,7 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
     spawn: opts.spawn ?? defaultSpawn,
     sessionId: opts.sessionId ?? `openmorals-doctor-${process.pid}-${Date.now()}`,
     self: opts.self === undefined ? ownCli() : opts.self,
+    system: { ...defaultSystemPaths(opts.platform ?? process.platform), ...(opts.system ?? {}) },
   };
   const checks: DoctorCheck[] = [];
   const add = (c: DoctorCheck): void => {
@@ -611,8 +613,12 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   const hosts: string[] = [];
   if (claudeChecks(dir, o, add)) hosts.push('claude-code');
   hosts.push(...otherChecks(dir, o, add));
+  // Hosts openmorals has no adapter for: reported, never counted as guarded.
+  const grok = grokHostSafety(dir, o.home, checks.some((c) => c.host === 'claude-code' && c.check === 'PreToolUse blocks on failure'), add);
+  const anti = antigravityHostSafety(dir, o.home, add);
   if (hosts.length === 0) {
-    add({ host: '-', check: 'hook installed', status: 'problem', detail: `no agent settings with an OpenMorals hook found in ${dir}`, fix: 'run openmorals init (add --agent codex, gemini-cli, opencode or openclaw for another agent)' });
+    const unsupported = [grok.present ? 'Grok Build' : '', anti ? 'Antigravity' : ''].filter((x) => x !== '');
+    add({ host: '-', check: 'hook installed', status: 'problem', detail: `no agent settings with an OpenMorals hook found in ${dir}${unsupported.length > 0 ? ` (${unsupported.join(' and ')} ${unsupported.length === 1 ? 'is' : 'are'} set up, but openmorals has no adapter for ${unsupported.length === 1 ? 'it' : 'them'} yet)` : ''}`, fix: 'run openmorals init (add --agent codex, gemini-cli, opencode or openclaw for another agent)' });
   }
   if (!existsSync(join(dir, 'openmorals.yaml'))) {
     add({ host: '-', check: 'bylaws', status: 'note', detail: 'no openmorals.yaml in this folder: the hook looks for the nearest one above it, else uses the built-in defaults' });
@@ -620,6 +626,7 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   const failOpenHosts = OTHER_HOSTS.filter((h) => h.failOpen && hosts.includes(h.host)).map((h) => h.host);
   const claudeOpen = checks.some((c) => c.host === 'claude-code' && c.check.endsWith('blocks on failure') && c.status === 'problem');
   if (claudeOpen) failOpenHosts.unshift('claude-code');
+  if (grok.failOpen) failOpenHosts.push('grok-build');
   return {
     dir,
     hosts,
@@ -654,7 +661,7 @@ export function formatDoctor(r: DoctorReport): string {
   return lines.join('\n') + '\n';
 }
 
-export const DOCTOR_USAGE = `  openmorals doctor [DIR] [--json] [--no-run]
+export const DOCTOR_USAGE = `  openmorals doctor [DIR] [--json] [--no-run] [--fix]
       Check that the guard is really live in a project (default: this folder).
       Claude Code: the hook is installed for every event and every tool, blocks
       the call when it fails, and its command can be found. Codex, Gemini CLI,
@@ -665,22 +672,48 @@ export const DOCTOR_USAGE = `  openmorals doctor [DIR] [--json] [--no-run]
       up, unattended and with no network call (nothing in the project is
       touched; the hook logs them as usual under a session named
       openmorals-doctor-...). It also notes when the agent's own sandbox is off.
+      Host safety (0.50.0): whether each agent can ask, settings that switch
+      its hooks off (Claude Code disableAllHooks and allowManagedHooksOnly,
+      Codex allow_managed_hooks_only), Claude Code's Code Mode, and Grok Build
+      and Antigravity, which openmorals has no adapter for yet.
       --no-run skips the self-test; --json prints the report as JSON.
+      --fix sets each agent's own fail-closed switch on the OpenMorals hooks in
+      this project's files (Claude Code "onFailure": "block", Grok Build
+      "failClosed": true), copying each file it changes to
+      <file>.openmorals-backup-<time> first, then checks again. It changes no
+      other hook, no user file and no managed settings.
       Exit 0 when nothing needs fixing, 1 when something does.`;
 
-export function doctorCommand(argv: readonly string[], opts: DoctorOptions & { cwd?: string } = {}): CommandResult {
+export function doctorCommand(argv: readonly string[], opts: DoctorOptions & { cwd?: string; now?: Date } = {}): CommandResult {
   let json = false;
+  let fix = false;
   let selfTest = opts.selfTest ?? true;
   let dir: string | undefined;
   for (const a of argv) {
     if (a === '--json') json = true;
     else if (a === '--no-run') selfTest = false;
+    else if (a === '--fix') fix = true;
     else if (a.startsWith('-')) return { stdout: '', stderr: `openmorals doctor: unknown option ${a}; nothing was done\nUsage:\n${DOCTOR_USAGE}\n`, exitCode: 64 };
     else if (dir === undefined) dir = a;
     else return { stdout: '', stderr: `openmorals doctor: one folder at most; nothing was done\nUsage:\n${DOCTOR_USAGE}\n`, exitCode: 64 };
   }
   const target = resolve(opts.cwd ?? process.cwd(), dir ?? '.');
   if (!existsSync(target) || !statSync(target).isDirectory()) return { stdout: '', stderr: `openmorals doctor: ${target} is not a folder\n`, exitCode: 64 };
+  let fixed: { changes: FixChange[]; skipped: string[] } | null = null;
+  if (fix) {
+    fixed = fixFailClosed(target, opts.now ?? new Date(), {
+      read: (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null),
+      write: (f, text) => writeFileSync(f, text),
+      copy: (from, to) => copyFileSync(from, to),
+    });
+  }
   const report = runDoctor(target, { ...opts, selfTest });
-  return { stdout: json ? JSON.stringify(report, null, 2) + '\n' : formatDoctor(report), stderr: '', exitCode: report.problems > 0 ? 1 : 0 };
+  if (json) return { stdout: JSON.stringify(fixed === null ? report : { ...report, fixed }, null, 2) + '\n', stderr: '', exitCode: report.problems > 0 ? 1 : 0 };
+  const head = fixed === null ? '' : fixed.changes.length === 0 && fixed.skipped.length === 0
+    ? 'openmorals doctor --fix: nothing to change in this project\'s files.\n\n'
+    : [
+      ...fixed.changes.map((c) => `openmorals doctor --fix: changed ${c.file} (backup ${c.backup}):\n${c.changed.map((x) => `  ${x}`).join('\n')}`),
+      ...fixed.skipped.map((f) => `openmorals doctor --fix: left ${f} alone: it is not valid JSON`),
+    ].join('\n') + '\n\n';
+  return { stdout: head + formatDoctor(report), stderr: '', exitCode: report.problems > 0 ? 1 : 0 };
 }

@@ -60,6 +60,7 @@ function run(dir: string, opts: { spawn?: Spawner; selfTest?: boolean; bin?: str
     platform: 'linux',
     spawn: opts.spawn ?? goodSpawn(),
     self: STUB_SELF,
+    system: { claudeManagedDir: null, codexRequirements: null },
     ...(opts.selfTest === undefined ? {} : { selfTest: opts.selfTest }),
   });
 }

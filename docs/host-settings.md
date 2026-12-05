@@ -9,6 +9,7 @@ cd your-project
 openmorals doctor            # every agent set up here, with a self-test on Claude Code
 openmorals doctor --no-run   # the same checks without running the hook
 openmorals doctor --json     # for scripts
+openmorals doctor --fix      # set each agent's fail-closed switch on the OpenMorals hooks here (0.50.0)
 ```
 
 What it checks depends on the agent it finds in the project:
@@ -29,6 +30,34 @@ On Claude Code it checks:
 Output is one line per check, with a short "what to do" line for each problem. Exit 0 when nothing needs fixing, 1 when something does, 64 on a usage error. Commands are printed with secrets masked. No network call. The only writes are the hook's own: its audit lines, which you can tell apart because their session name starts with `openmorals-doctor-`; its session file; and the request it may hold for approval in an unattended run. doctor removes the session file and that request afterwards.
 
 A passing `doctor` means the guard is installed and answering. It does not mean the project is safe: see "Known limits" below.
+
+### Host safety (0.50.0)
+
+A guard is only as strong as the agent's own switches around it: most agents run a call when the hook fails, and some settings stop a project's hooks from running at all. `doctor` also reports:
+
+- **Whether the agent takes an ask** (`ask`): Claude Code, Gemini CLI and OpenClaw show it to you; Codex cannot ask, so openmorals blocks the call and tells the model to bring the question to you; opencode V2 can ask and V1 cannot.
+- **Settings that switch the hook off.** Claude Code: `disableAllHooks` in your user, project or local settings (the local file wins over the project file, which wins over the user file) or in managed settings, and `allowManagedHooksOnly` in managed settings, which skips the project's hook unless the OpenMorals hook is itself a managed hook. doctor reads managed settings from `/etc/claude-code` on Linux, `/Library/Application Support/ClaudeCode` on macOS and `C:\Program Files\ClaudeCode` on Windows (`managed-settings.json`, then `managed-settings.d/*.json`). Codex: `allow_managed_hooks_only = true` in `/etc/codex/requirements.toml` (not read on Windows). Each is a problem when it stops the OpenMorals hook, because doctor cannot change it: the fix names who can.
+- **Claude Code's Code Mode** (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in your shell, user settings or managed settings; Claude Code ignores it in a project's files, and a `0` anywhere keeps it off). Claude Code still sends each tool call to the hook under its usual name. Without `"onFailure": "block"`, a hook that times out refuses the call, and any other failure lets it go on to the permission checks.
+- **Grok Build** (a `.grok` folder in the project or in your home folder). Grok Build reads its own `.grok/hooks/*.json` files and also Claude Code's and Cursor's hook files. openmorals has no Grok Build adapter and has not seen Grok Build's hook input, so doctor never counts it as guarded. For an OpenMorals hook in a `.grok/hooks/*.json` file it checks `"failClosed": true` on `PreToolUse` and `UserPromptSubmit` (without it Grok Build runs the call when the hook fails), and whether the hook runs with `--unattended`: Grok Build does not enforce an ask from a hook, so without that flag what openmorals would ask about runs.
+- **Antigravity CLI** (`.agents/hooks.json` in the project or `~/.gemini/config/hooks.json`). openmorals has no Antigravity adapter yet, and Antigravity does not document what its CLI does when a hook fails, so this is a note, or a warning when the file already runs openmorals.
+
+`openmorals doctor --fix` sets each agent's own fail-closed switch on the OpenMorals hooks in this project's files: `"onFailure": "block"` on the Claude Code `PreToolUse` and `UserPromptSubmit` hooks in `.claude/settings.json` and `.claude/settings.local.json`, and `"failClosed": true` on the same two events in `.grok/hooks/*.json`. It copies each file it changes to `<file>.openmorals-backup-<time>` first, leaves a file that does not parse alone, then runs the checks again. It changes no other hook, no user file and no managed settings. Codex and Gemini CLI have no such switch.
+
+## What each agent does with an ask and a failed hook
+
+Generated from `src/hosts/capabilities.ts`, the same data `doctor` uses. Each row is what the agent's own docs said on the date shown; none of these behaviours was seen in a live run by openmorals' tests.
+
+<!-- host-table:start (generated from src/hosts/capabilities.ts by scripts/host-table.mjs; do not edit by hand) -->
+| Host | openmorals adapter | Takes an ask | When the hook fails | Fail-closed switch | What happens, in full | Docs read |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | runs the call | `"onFailure": "block"` | Claude Code shows the ask to the person. Claude Code runs the call when the hook crashes, times out or cannot start, unless the hook has `"onFailure": "block"` (v2.1.295 and later). In Code Mode (experimental, v2.1.329 and later) a timeout refuses the call and any other failure goes on to the permission checks, unless the hook has `"onFailure": "block"`. Hooks can be switched off: `disableAllHooks` in any settings file; `allowManagedHooksOnly` in managed settings stops user, project, local and plugin hooks. | 2026-12-05: [1](https://code.claude.com/docs/en/hooks.md) [2](https://code.claude.com/docs/en/code-mode.md) |
+| Codex | yes | no: sent as a block | runs the call | none | Codex hooks cannot ask, so openmorals blocks the call and tells the model to take the question to the person. Codex runs the call when the hook errors, times out or answers in a way it cannot read. It has no setting to change that. Hooks can be switched off: `allow_managed_hooks_only` in `requirements.toml` stops hooks that are not managed; project hooks run only once trusted in `/hooks`. | 2026-12-04: [1](https://learn.chatgpt.com/docs/hooks) |
+| Gemini CLI | yes | yes | runs the call | none | Gemini CLI shows the ask to the person; with `OPENMORALS_GEMINI_ASK=deny` openmorals blocks instead. Gemini CLI runs the call when the hook times out, exits with an unexpected code or prints JSON it cannot read. It has no setting to change that. | 2026-11-26: [1](https://geminicli.com/docs/hooks/reference.md) |
+| opencode | yes | in some versions | blocks the call | none | opencode V2 shows the ask through its permission hook; V1 cannot ask, so openmorals blocks the call and tells the model to take the question to the person. opencode blocks the call when the plugin throws. | 2026-11-26: [1](https://opencode.ai/docs/build/plugins/server.md) [2](https://opencode.ai/docs/build/plugins/migrate-v1.md) |
+| OpenClaw | yes | yes | blocks the call | none | OpenClaw shows the ask as an approval. OpenClaw blocks the call when the plugin throws or times out. | 2026-11-26: [1](https://docs.openclaw.ai/plugins/hooks/reference) [2](https://docs.openclaw.ai/plugins/hooks/tool-policy) |
+| Grok Build | not yet | no: not enforced | runs the call | `"failClosed": true` | Only a deny blocks: an ask from a hook does not stop the call. openmorals has no Grok Build adapter, so it cannot turn an ask into a block there. Grok Build runs the call when the hook times out, crashes or prints output it cannot read, unless the hook has `"failClosed": true` (on `PreToolUse` and `UserPromptSubmit` only). | 2026-12-05: [1](https://docs.grok.com/build/features/hooks.md) |
+| Antigravity CLI | not yet | yes | not documented | none | Antigravity hooks can ask (`ask`, `force_ask`), but openmorals has no Antigravity adapter yet. Antigravity does not document what its CLI does when a hook fails; the Gemini API's agent hooks treat a crash or timeout as an approval. | 2026-12-04: [1](https://antigravity.google/docs/hooks.md) [2](https://ai.google.dev/gemini-api/docs/agent-hooks) |
+<!-- host-table:end -->
 
 ## How an answer from openmorals meets the agent's own rules
 
