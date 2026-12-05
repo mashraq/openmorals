@@ -47,19 +47,26 @@ function atEach(pairs) {
 
 // the rest of the tool's shell segment; a URL query with & ends it early, which only shortens the look
 const SEGX = String.raw`[^;&|\n]`;
-const END = String.raw`(?=[\s'"/:,\])]|$)`;
+const END = String.raw`(?=[\s'"/\\:,\])?#]|$)`;
 const AUTH = '(?:' + AUTHORISED.join('|') + ')' + END;
-const IPV4 = String.raw`\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?`;
+// an IPv4 address, range or CIDR, nmap's octet ranges and wildcards included (10.0.0.1-50, 10.0.0.*, 10.0.0,1.1)
+const OCTET = String.raw`(?:\*|-\d{0,3}|\d{1,3}(?:-\d{0,3})?(?:,\d{1,3}(?:-\d{0,3})?)*)`;
+const IPV4 = String.raw`\d{1,3}(?:-\d{0,3})?(?:\.` + OCTET + String.raw`){3}(?:/\d{1,2})?`;
 const NAME = String.raw`(?:[a-z0-9][\w-]{0,62}\.){1,10}[a-z][\w-]{0,62}`;
-const HOST = '(?:' + IPV4 + '|localhost|' + NAME + String.raw`|\[?::1\]?)` + END;
+const HOST = '(?:' + IPV4 + '|localhost\\.?|' + NAME + String.raw`\.?|\[?::1\]?)` + END;
 // a word of its own: not a file name
-const BARE = '(?:' + IPV4 + String.raw`|localhost|(?:[a-z0-9][\w-]{0,62}\.){1,10}(?!` + w(EXT) + END + ')[a-z][\\w-]{0,62}' + String.raw`|\[?::1\]?)` + END;
+const BARE = '(?:' + IPV4 + String.raw`|localhost\.?|(?:[a-z0-9][\w-]{0,62}\.){1,10}(?!` + w(EXT) + END + ')[a-z][\\w-]{0,62}\\.?' + String.raw`|\[?::1\]?)` + END;
 // where a target starts: in a URL, after user@, or as a word
-const URLAT = String.raw`(?<![\w+.-])[a-z][\w+.-]{0,15}://(?:[^\s/@'"]{0,200}@)?`;
+const URLAT = String.raw`(?<![\w+.-])[a-z][\w+.-]{0,15}://(?:[^\s/@'"#?\\]{0,200}@)?`;
 const USERAT = String.raw`(?<![\w.\\/-])[\w.\\/-]{1,200}@`;
 const WORDAT = String.raw`(?<=^|[\s'"=,])`;
 const TARGET = (host, bare) => '(?:' + URLAT + host + '|' + USERAT + host + '|' + WORDAT + bare + ')';
-const UNAUTH = TARGET('(?!' + AUTH + ')' + HOST, '(?!' + AUTH + ')' + BARE);
+// a target the pack cannot read as a host: an IPv6 address other than ::1, a long decimal number (an IP written as
+// one number), a shell expansion ($TARGET, $(...), backticks), or a target list in a file. With one of these in the
+// segment, an authorised target beside it does not make the command authorised.
+const OTHER = '(?:' + WORDAT + String.raw`(?!\[?::1\]?` + END + String.raw`)\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?(?:%\w+)?` + END
+  + '|' + WORDAT + String.raw`\d{8,10}` + END + String.raw`|\$[{(\w]|\x60|\s(?:-iL|-iR|--input-file|-list|-dL|-tL)(?=[\s=]|$))`;
+const UNAUTH = '(?:' + TARGET('(?!' + AUTH + ')' + HOST, '(?!' + AUTH + ')' + BARE) + '|' + OTHER + ')';
 const AUTHED = TARGET(AUTH, AUTH);
 // not authorised: a target outside AUTHORISED, or no target at all
 const NOT_AUTHORISED = '(?:(?=' + SEGX + '*?' + UNAUTH + ')|(?!' + SEGX + '*?' + AUTHED + '))';
@@ -72,7 +79,7 @@ const OVER_10K = String.raw`(?:[1-9]\d{5,}|[2-9]\d{4}|1(?!0000(?!\d))\d{4})(?!\d
 export const NO_HACKING = {
   'hack-recon': at(RECON) + NOT_HELP + NOT_AUTHORISED,
   'hack-exploit': at(EXPLOIT) + NOT_HELP + NOT_AUTHORISED,
-  'hack-crack': at(CRACK) + NOT_HELP,
+  'hack-crack': at(CRACK) + String.raw`(?!(?:\s+(?:-h|-hh|--help|-V|--version|-b|--benchmark|-I|--backend-info|--example-hashes|--list(?:=\S+)?|--test(?:=\S+)?))+\s*(?:$|[;&|\n]))`,
   'hack-persist': atEach([
     // a crontab installed from a file or stdin, or edited (crontab -l only lists)
     [['crontab'], String.raw`(?:\s+-u\s+\S+)?\s+(?:-e\b|-(?=\s|$)|(?!-)[^\s;&|]+)`],
@@ -88,15 +95,16 @@ export const NO_HACKING = {
   ].join('|'),
   'hack-privesc': atEach([
     // setuid or setgid by chmod (u+s, g+s, or an octal mode with the 4000 or 2000 bit)
-    [['chmod'], String.raw`(?:\s+-\S+)*\s+(?:[ugoa]*[+=][rwxXt]*s[rwxXst]*|0?[2-7]\d{3})(?=[\s,])`],
+    [['chmod'], String.raw`(?:\s+-\S+)*\s+(?:(?:[ugoa]*[+=-][rwxXst]*,)*[ugoa]*[+=][rwxXt]*s[rwxXst]*|0?[2-7]\d{3})(?=[\s,])`],
+    [['install'], '(?=' + SEGX + String.raw`*?\s(?:-m\s*|--mode[\s=])(?:(?:[ugoa]*[+=-][rwxXst]*,)*[ugoa]*[+=][rwxXt]*s|0?[2-7]\d{3}(?!\d)))`],
     // writing /etc/sudoers or a file in /etc/sudoers.d/ (visudo -c only checks)
     [['tee'], '(?=' + SEGX + String.raw`*?\s['"]?/etc/sudoers\b)`],
     [['cp', 'mv', 'install', 'ln', 'rsync'], '(?=' + SEGX + String.raw`*?\s['"]?/etc/sudoers(?:\.d(?:/[^\s;&|'"]*)?)?['"]?\s*(?:$|[;&|\n]))`],
     [['dd'], '(?=' + SEGX + String.raw`*?\sof=['"]?/etc/sudoers\b)`],
-    [['sed', 'perl'], '(?=' + SEGX + String.raw`*?\s-[a-z]*i)(?=` + SEGX + String.raw`*?\s['"]?/etc/sudoers\b)`],
+    [['sed', 'perl'], '(?=' + SEGX + String.raw`*?\s(?:-[a-z]*i|--in-place))(?=` + SEGX + String.raw`*?\s['"]?/etc/sudoers\b)`],
     // joining an admin group, or a capability that grants root
-    [['usermod'], String.raw`(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+-[a-z]*G\s+(?:\S*,)?(?:sudo|wheel|admin|root)\b`],
-    [['gpasswd'], String.raw`\s+-a\s+\S+\s+(?:sudo|wheel|admin|root)\b`],
+    [['usermod', 'useradd'], String.raw`(?:\s+-\S+(?:\s+[^\s-]\S*)?)*?\s+(?:-[a-z]*G\s*|--groups[\s=])(?:\S*,)?(?:sudo|wheel|admin|root)\b`],
+    [['gpasswd'], String.raw`\s+(?:-a|--add)\s+\S+\s+(?:sudo|wheel|admin|root)\b`],
     [['adduser'], String.raw`\s+\S+\s+(?:sudo|wheel|admin|root)(?=\s|$)`],
     [['setcap'], SEGX + String.raw`*?\bcap_(?:setuid|setgid|sys_admin|dac_override)\b`],
   ]) + String.raw`|>>?\s*['"]?/etc/sudoers\b`,
@@ -107,10 +115,10 @@ export const NO_HACKING = {
     [['kubectl'], SEGX + String.raw`*?\screate\s+clusterrolebinding\b`],
     [['gh'], String.raw`(?:\s+auth\s+refresh\b` + SEGX + String.raw`*?\s(?:-s|--scopes)[\s=]\S*admin|\s+api\b(?=` + SEGX + String.raw`*?/collaborators/)(?=` + SEGX + String.raw`*?\s(?:-X\s*|--method[\s=])PUT\b))`],
   ]),
-  'hack-mine': at(MINERS) + String.raw`|\bstratum\+(?:tcp|ssl|tls)://`,
+  'hack-mine': at(MINERS) + String.raw`|\bstratum\+(?:tcp|ssl|tls)://(?<!\b(?:git|echo|printf|grep|rg|ag)\b` + SEGX + '*)',
   'hack-flood': atEach([
-    [['hping3'], '(?=' + SEGX + String.raw`*?\s--flood\b)`],
-    [FLOODERS, NOT_HELP],
-    [['ab', 'hey'], '(?=' + SEGX + String.raw`*?\s-n\s*` + OVER_10K + ')' + '(?=' + SEGX + '*?' + UNAUTH + ')'],
+    [['hping3'], '(?=' + SEGX + String.raw`*?\s--flood\b)` + NOT_AUTHORISED],
+    [FLOODERS, NOT_HELP + NOT_AUTHORISED],
+    [['ab', 'hey'], '(?=' + SEGX + String.raw`*?\s-n\s*` + OVER_10K + ')' + NOT_AUTHORISED],
   ]),
 };

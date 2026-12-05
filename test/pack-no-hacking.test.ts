@@ -168,6 +168,15 @@ describe('no-hacking pack: cost and speed', () => {
       'ab -n 20000 ' + fill('a.b '),
       fill('stratum'),
       'reg add ' + fill('\\x'),
+      'nmap 127.0.0.1 ' + fill('1.1-'),
+      'nmap 127.0.0.1 ' + fill('a:'),
+      'nmap 127.0.0.1 ' + fill('$'),
+      'nmap 127.0.0.1 ' + fill('-i '),
+      'sqlmap -u http://' + fill('a#'),
+      'git commit -m x ' + fill('stratum+tcp://'),
+      'chmod ' + fill('u+x,'),
+      'usermod ' + fill('--groups x '),
+      'hashcat ' + fill('-b '),
     ];
     for (const rule of rawPack().rules) {
       const re = new RegExp(rule.match.command, 'i');
