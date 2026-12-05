@@ -312,7 +312,7 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
     const r = readJson(f);
     if (r === null) continue;
     if (!r.ok) {
-      add({ host: H, check: 'settings', status: 'problem', detail: `${f} is not valid JSON (${r.error}); Claude Code may ignore it`, fix: 'fix the file, then run openmorals doctor again' });
+      add({ host: H, check: 'settings', status: 'problem', detail: r.unreadable === true ? `${f} ${r.error}; doctor cannot read it` : `${f} is not valid JSON (${r.error}); Claude Code may ignore it`, fix: r.unreadable === true ? 'make the file readable, then run openmorals doctor again' : 'fix the file, then run openmorals doctor again' });
       continue;
     }
     parsed.push({ file: f, value: r.value });
@@ -366,7 +366,8 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
     oursOther: oursOther.length > 0,
     preBlocks: preWide.length > 0 && preWide.some((h) => h.onFailure === 'block'),
     preFiles: preWide.filter((h) => h.onFailure !== 'block').map((h) => h.file),
-    projectFiles: files,
+    // When this folder is the home folder, its .claude/settings.json is the user file, which doctor --fix never changes.
+    projectFiles: files.filter((f) => resolve(f) !== resolve(userFile)),
     env: o.env,
   }, add);
   if (ours.length > 0) askCheck(H, add);
@@ -716,10 +717,10 @@ export function doctorCommand(argv: readonly string[], opts: DoctorOptions & { c
       read: (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null),
       write: (f, text) => {
         const tmp = `${f}.openmorals-tmp-${process.pid}`;
-        writeFileSync(tmp, text, { mode: statSync(f).mode & 0o777 });
+        writeFileSync(tmp, text, { mode: statSync(f).mode & 0o777, flag: 'wx' });
         renameSync(tmp, f);
       },
-      copy: (from, to) => copyFileSync(from, to),
+      copy: (from, to) => copyFileSync(from, to, constants.COPYFILE_EXCL),
     }, { home, userSettings: join(env['CLAUDE_CONFIG_DIR'] ?? join(home, '.claude'), 'settings.json') });
   }
   const report = runDoctor(target, { ...opts, selfTest });

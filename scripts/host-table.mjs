@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const built = join(root, 'dist', 'src', 'hosts', 'table.js');
-const source = join(root, 'src', 'hosts', 'capabilities.ts');
-if (!existsSync(built) || statSync(built).mtimeMs < statSync(source).mtimeMs) {
-  console.error('host-table: dist is missing or older than src/hosts/capabilities.ts; run npm run build first');
+const sources = ['capabilities.ts', 'table.ts'].map((f) => join(root, 'src', 'hosts', f));
+if (!existsSync(built) || sources.some((s) => statSync(built).mtimeMs < statSync(s).mtimeMs)) {
+  console.error('host-table: dist is missing or older than src/hosts/capabilities.ts or table.ts; run npm run build first');
   process.exit(1);
 }
 const { withHostTable } = await import(built);

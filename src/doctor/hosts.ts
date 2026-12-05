@@ -158,7 +158,7 @@ export function askCheck(host: HostId, add: Add): void {
   add({ host, check: 'ask', status: c.ask === 'yes' ? 'ok' : c.ask === 'no' ? 'warn' : 'note', detail: c.askDetail });
 }
 
-/** True when `allow_managed_hooks_only = true` is at the top of requirements.toml or in its `[hooks]` table; the same key under any other table is not read by Codex. */
+/** True when `allow_managed_hooks_only = true` is at the top of requirements.toml (also as `hooks.allow_managed_hooks_only`) or in its `[hooks]` table, the key bare or quoted; the same key under any other table is not read by Codex. */
 export function managedOnlySet(toml: string): boolean {
   let table = '';
   for (const raw of toml.split(/\r?\n/)) {
@@ -168,7 +168,12 @@ export function managedOnlySet(toml: string): boolean {
       table = header[1] ?? '';
       continue;
     }
-    if ((table === '' || table === 'hooks') && /^allow_managed_hooks_only\s*=\s*true$/.test(line)) return true;
+    // Bare or quoted key; `hooks.allow_managed_hooks_only` (a dotted key) means the same at the top.
+    const m = /^(?:("?)hooks\1\s*\.\s*)?("?)allow_managed_hooks_only\2\s*=\s*true$/.exec(line);
+    if (m === null) continue;
+    const dotted = /^"?hooks"?\s*\./.test(line);
+    const where = table.replace(/"/g, '').replace(/\s+/g, '');
+    if (where === '' || (where === 'hooks' && !dotted)) return true;
   }
   return false;
 }
@@ -200,8 +205,8 @@ export function codexHostSafety(path: string | null, marker: RegExp, add: Add): 
     : { host: 'codex', check: 'managed hooks only', status: 'problem', detail: `allow_managed_hooks_only is true in ${path}: Codex runs only managed hooks, so the project's OpenMorals hook does not run`, fix: 'ask whoever manages Codex on this machine to add the OpenMorals hook to requirements.toml' });
 }
 
-/** A hook command that runs openmorals: any adapter's `hook`, or `guard`, with or without flags before the subcommand. */
-export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--?[\w-]+(?:=\S+)?)*\s+(hook|guard)\b/;
+/** A hook command that runs openmorals: any adapter's `hook`, or `guard`. The subcommand comes first, as init writes it and as the CLI reads a hook run; flags follow it. */
+export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+(hook|guard)\b/;
 const GROK_FAIL_EVENTS = ['PreToolUse', 'UserPromptSubmit'] as const;
 
 interface GrokHook {
@@ -254,7 +259,7 @@ export function grokHostSafety(dir: string, home: string, claudeProjectHook: boo
     const r = readJson(f);
     if (r === null) continue;
     if (!r.ok) {
-      add({ host: H, check: 'hook file', status: 'warn', detail: `${f} is not valid JSON (${r.error}); Grok Build may ignore it` });
+      add({ host: H, check: 'hook file', status: 'warn', detail: r.unreadable === true ? `${f} ${r.error}; doctor cannot check it` : `${f} is not valid JSON (${r.error}); Grok Build may ignore it` });
       continue;
     }
     ours.push(...grokHooksIn(f, r.value));
@@ -271,7 +276,7 @@ export function grokHostSafety(dir: string, home: string, claudeProjectHook: boo
       const open = hs.filter((h) => !h.failClosed).map((h) => h.file);
       add(closed
         ? { host: H, check: `${event} blocks on failure`, status: 'ok', detail: `"failClosed": true on the OpenMorals hook in ${[...new Set(hs.map((h) => h.file))].join(', ')}` }
-        : { host: H, check: `${event} blocks on failure`, status: 'problem', detail: `the OpenMorals hook in ${[...new Set(open)].join(', ')} has no "failClosed": true: if it crashes, times out or prints something Grok Build cannot read, Grok Build runs the call`, fix: open.every((f) => f.startsWith(join(dir, '.grok'))) ? 'run openmorals doctor --fix, or add "failClosed": true to that hook' : 'add "failClosed": true to that hook (doctor --fix changes only this project\'s files)' });
+        : { host: H, check: `${event} blocks on failure`, status: 'problem', detail: `the OpenMorals hook in ${[...new Set(open)].join(', ')} has no "failClosed": true: if it crashes, times out or prints something Grok Build cannot read, Grok Build runs the call`, fix: !same && open.every((f) => f.startsWith(join(dir, '.grok'))) ? 'run openmorals doctor --fix, or add "failClosed": true to that hook' : 'add "failClosed": true to that hook (doctor --fix changes only this project\'s files)' });
     }
     const pre = ours.filter((h) => h.event === 'PreToolUse');
     add(pre.length > 0 && pre.every((h) => h.unattended)
@@ -357,7 +362,9 @@ function outsideStrings(text: string): string {
 function inLayout(original: string, value: unknown): string {
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   const crlf = original.includes('\r\n');
-  const indent = /\n([ \t]+)\S/.exec(original.replace(/\r\n/g, '\n'))?.[1] ?? '  ';
+  const body = original.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  // A file on one line stays on one line; otherwise its first indent is kept.
+  const indent = body.includes('\n') ? /\n([ \t]+)\S/.exec(body)?.[1] ?? '  ' : undefined;
   let out = JSON.stringify(value, null, indent);
   if (/\n$/.test(original)) out += '\n';
   if (crlf) out = out.replace(/\n/g, '\r\n');
@@ -376,7 +383,7 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
   const realDir = realOrSelf(dir);
   const userSettings = realOrSelf(guard.userSettings);
   const userGrok = realOrSelf(join(guard.home, '.grok'));
-  const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--?[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
+  const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+hook\s+claude-code\b/;
   const targets: { file: string; set: (h: Record<string, unknown>) => boolean; match: RegExp }[] = [
     ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, match: claudeOurs, set: (h: Record<string, unknown>): boolean => (h['onFailure'] === 'block' ? false : ((h['onFailure'] = 'block'), true)) })),
     ...grokHookFiles(dir).map((file) => ({ file, match: OURS, set: (h: Record<string, unknown>): boolean => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)) })),
@@ -407,12 +414,12 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
       skipped.push({ file: t.file, why: 'it is not valid JSON' });
       continue;
     }
+    const changed = setOnOurs(value, GROK_FAIL_EVENTS, t.match, t.set);
+    if (changed.length === 0) continue;
     if (/\d{16,}/.test(outsideStrings(text))) {
       skipped.push({ file: t.file, why: 'it holds a number too long to write back exactly' });
       continue;
     }
-    const changed = setOnOurs(value, GROK_FAIL_EVENTS, t.match, t.set);
-    if (changed.length === 0) continue;
     const backup = `${t.file}.openmorals-backup-${now.toISOString().replace(/[:.]/g, '-')}`;
     try {
       deps.copy(t.file, backup);

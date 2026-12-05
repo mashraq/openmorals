@@ -134,6 +134,7 @@ describe('openmorals run (0.44.0)', () => {
     writeFileSync(f, readFileSync(f, 'utf8').replace(/openmorals hook claude-code/g, 'X=$Y openmorals hook claude-code'));
     assert.equal(await runCommand(['--', 'claude'], s.deps()), RUN_REFUSED_EXIT);
     assert.match(s.stderr(), /self-test: did not run/);
+    assert.match(s.stderr(), /is not installed or does not start/, 'a skipped self-test is not called a setting');
     assert.equal(s.calls.length, 0);
   });
 

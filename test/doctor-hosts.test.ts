@@ -273,10 +273,12 @@ describe('openmorals doctor: host safety (E1)', () => {
     }
   });
 
-  it('recognises an openmorals hook with flags before the subcommand', () => {
+  it('recognises an openmorals hook by its subcommand first, as init writes it and the CLI reads it', () => {
     assert.ok(OURS.test('openmorals guard --json'));
-    assert.ok(OURS.test('openmorals --unattended guard'));
-    assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" --json --budget=5 hook claude-code'));
+    assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" hook claude-code --json'));
+    // The CLI takes a hook run only when `hook` comes first, so a command with flags before it is not ours.
+    assert.ok(!OURS.test('openmorals --unattended guard'));
+    assert.ok(!OURS.test('node "/opt/x/dist/src/cli.js" --json hook claude-code'));
     assert.ok(!OURS.test('openmorals doctor'));
     assert.ok(!OURS.test('other-tool guard'));
   });
@@ -287,6 +289,13 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.ok(!managedOnlySet('# allow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('[features]\nallow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('allow_managed_hooks_only = false\n'));
+    // The same key written as a dotted key or quoted.
+    assert.ok(managedOnlySet('hooks.allow_managed_hooks_only = true\n'));
+    assert.ok(managedOnlySet('"hooks"."allow_managed_hooks_only" = true\n'));
+    assert.ok(managedOnlySet('[hooks]\n"allow_managed_hooks_only" = true\n'));
+    assert.ok(managedOnlySet('[ "hooks" ]\nallow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('[features]\nhooks.allow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('[hooks]\nhooks.allow_managed_hooks_only = true\n'));
   });
 
   // ---- review fixes: the hooks that actually run, managed precedence, --fix limits ----
@@ -384,6 +393,32 @@ describe('openmorals doctor: host safety (E1)', () => {
     r = run(empty, { home });
     assert.equal(check(r, 'grok-build', /^hook$/)[0]?.status, 'note');
     assert.ok(!r.failOpenHosts.includes('grok-build'));
+  });
+
+  it('from the home folder, the Grok Build and Code Mode fixes do not point at --fix, which leaves user files alone', () => {
+    const userHome = tempDir('om-dh-userhome');
+    writeJson(join(userHome, '.claude', 'settings.json'), { ...noBlock(projectSettings(project())), env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } });
+    const grok = noBlock(projectSettings(project()));
+    writeJson(join(userHome, '.grok', 'hooks', 'openmorals.json'), grok);
+    const r = run(userHome, { home: userHome });
+    const g = check(r, 'grok-build', /^PreToolUse blocks on failure$/)[0];
+    assert.equal(g?.status, 'problem');
+    assert.doesNotMatch(g?.fix ?? '', /run openmorals doctor --fix/);
+    const cm = check(r, 'claude-code', /^Code Mode$/)[0];
+    assert.equal(cm?.status, 'warn');
+    assert.doesNotMatch(cm?.fix ?? '', /--fix, or/);
+  });
+
+  it('--fix keeps a one-line file on one line', () => {
+    const dir = tempDir('om-dh-oneline');
+    mkdirSync(join(dir, '.claude'), { recursive: true });
+    writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify(noBlock(projectSettings(project()))));
+    const home = tempDir('om-dh-home');
+    const r = fixFailClosed(dir, new Date(), { read: (f) => readFileSync(f, 'utf8'), write: (f, t) => writeFileSync(f, t), copy: () => undefined }, { home, userSettings: join(home, '.claude', 'settings.json') });
+    assert.equal(r.changes.length, 1);
+    const text = readFileSync(join(dir, '.claude', 'settings.json'), 'utf8');
+    assert.ok(!text.includes('\n'), 'still one line');
+    assert.match(text, /"onFailure":"block"/);
   });
 
   it('Code Mode: the fix names the file when the hook is not in this project', () => {
