@@ -2,6 +2,18 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.58.2 (2026-12-05)
+
+A rule's reason is one line on every host. No decision changes.
+
+### Fixed
+- **A reason written over several lines** (`reason: |` or `reason: >` in `openmorals.yaml` or a pack) reached Claude Code, Codex CLI, Gemini CLI, opencode and OpenClaw with its line breaks, so the notice the person and the agent read was no longer `openmorals <decision> [<rule>]: <reason>` on one line (Codex printed the second line under the first). The bylaws loader now folds every run of whitespace or control characters in a rule's reason into one space and trims it; a reason that is blank after that becomes `matched your rule <id>`, as a missing one does. The shared notice (`reasonText`), Claude Code's `permissionDecisionReason`, OpenClaw's approval title and observe-error message, the hooks' could-not-scan notes and the held-for-approval line fold the rule and the reason the same way, zero-width and direction controls included.
+- **A held command is shown with its line breaks marked.** The held-for-approval, still-held, approved and waiting lines and `openmorals pending` show a line break in the command as `⏎` and any other invisible character as its code (`\u202e`), so `ls # list files` followed by `rm -rf ~/project` cannot read as one `ls`.
+
+### Added
+- `test/one-line-reasons.test.ts`: an ask rule with a `|` block reason and a deny rule with a `>-` reason over two paragraphs, through all five hooks: every string in each host's answer that names the rule is one line, and the one that gives the reason gives it whole. The held notice is one line and marks the line break in the command it holds.
+- The `rules` comment in the bylaws template says the reason is shown as one line.
+
 ## 0.58.1 (2026-12-05)
 
 Measured sheets: one page per pack, generated from the case rows, so the numbers a pack page states can no longer drift from what the rows measure. No decision changes.

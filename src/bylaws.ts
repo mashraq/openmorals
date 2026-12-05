@@ -10,6 +10,7 @@ import { globProblem } from './diffclass/glob.js';
 import { compileContentPattern } from './rules/pattern.js';
 import { defaultDeleteBylaws } from './guards/delete.js';
 import { defaultDocumentBylaws } from './guards/document.js';
+import { oneLine } from './oneline.js';
 import { DEFAULT_CODE_MINUTES, defaultOutboundBylaws } from './outbound/guard.js';
 import { normalHost, publicSuffix } from './outbound/domain.js';
 import { DETECTOR_NAMES, isDetectorName } from './rules/detectors.js';
@@ -275,6 +276,7 @@ guards:
 #   network: true matches only an action that reaches the network.
 # stop: true on a deny rule is a tripwire: when the rule refuses a call, the session
 # is stopped until you run openmorals stop --clear <session>.
+# reason is shown as one line: a reason written over several lines is joined with spaces.
 rules: []
 #  - id: no-production
 #    match: { command: "\\\\bprod(uction)?\\\\b" }
@@ -591,7 +593,8 @@ function readRules(v: unknown, e: Errors): Rule[] {
     const stop = item['stop'];
     if (stop !== undefined && stop !== false && stop !== true) e.add(`${p}.stop`, 'must be true or false');
     if (stop === true && decision !== 'deny') e.add(`${p}.stop`, 'is allowed only on a deny rule: the tripwire stops the session when this rule refuses a call');
-    out.push({ id, match, decision, reason: typeof reason === 'string' ? reason : `matched your rule ${id}`, hard, ...(stop === true ? { stop: true as const } : {}) });
+    const said = typeof reason === 'string' ? oneLine(reason) : '';
+    out.push({ id, match, decision, reason: said !== '' ? said : `matched your rule ${id}`, hard, ...(stop === true ? { stop: true as const } : {}) });
   });
   return out;
 }

@@ -12,6 +12,7 @@ import { parsePatchContent, patchChange, patchWrites } from '../codex/patch.js';
 import { argActions, auditFailure, errText, failVerdict, hostConfigVerdicts, hostShell, isRecord, judge, mcpDeleteVerdict, parseJsonObject, reasonText, strOf } from '../codex/pipeline.js';
 import type { JudgeOptions } from '../codex/pipeline.js';
 import { OPENCLAW_PLUGIN_DIR, OPENCLAW_PLUGIN_MARKER, openclawIndexSource, openclawManifest, openclawPackageJson } from './plugin.js';
+import { oneLine } from '../../oneline.js';
 
 export { OPENCLAW_PLUGIN_DIR, OPENCLAW_PLUGIN_MARKER, openclawIndexSource, openclawManifest, openclawPackageJson } from './plugin.js';
 
@@ -110,7 +111,7 @@ export interface OpenclawAnswer {
 export function toOpenclawAnswer(v: Verdict): OpenclawAnswer {
   if (v.decision === 'allow') return { decision: 'allow', rule: v.rule, block: false, approval: null, message: '' };
   if (v.decision === 'deny') return { decision: 'deny', rule: v.rule, block: true, approval: null, message: reasonText(v) };
-  return { decision: 'ask', rule: v.rule, block: false, approval: { title: `openmorals asks before this step [${v.rule}]`, description: reasonText(v), severity: v.rule.startsWith('secrets.') ? 'critical' : 'warning' }, message: reasonText(v) };
+  return { decision: 'ask', rule: v.rule, block: false, approval: { title: `openmorals asks before this step [${oneLine(v.rule)}]`, description: reasonText(v), severity: v.rule.startsWith('secrets.') ? 'critical' : 'warning' }, message: reasonText(v) };
 }
 
 export interface OpenclawHookRun {
@@ -133,7 +134,7 @@ function failClosed(reason: string, rule: string, opts: OpenclawHookOptions): Op
 }
 
 function observed(verdict: Verdict): OpenclawHookRun {
-  return { stdout: JSON.stringify(verdict.rule === 'hook.observe-error' ? { ...OBSERVED, rule: verdict.rule, message: verdict.reason } : OBSERVED), exitCode: 0, verdict };
+  return { stdout: JSON.stringify(verdict.rule === 'hook.observe-error' ? { ...OBSERVED, rule: verdict.rule, message: oneLine(verdict.reason) } : OBSERVED), exitCode: 0, verdict };
 }
 
 /** At most this many missed events are read from one before_tool_call; more are counted, not named. */

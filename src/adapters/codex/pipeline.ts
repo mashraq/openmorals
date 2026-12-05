@@ -10,6 +10,7 @@ import { makeWhere } from '../../guard.js';
 import { auditLogPath, configDir } from '../../paths.js';
 import { combineVerdict, isUnattended, outboundView, recordAction, sessionFindings, taintContext, unattendedVerdict, unreadableFindings } from '../../session.js';
 import { appendAuditForSession, countToolCall, loadSession, saveSession, settleBudget } from '../../state.js';
+import { oneLine } from '../../oneline.js';
 import type { Action, Bylaws, BylawsLoad, Decision, SessionState, ShellKind, Verdict } from '../../types.js';
 import type { SessionMemory } from '../../session.js';
 import type { TaintContext, TaintEvent } from '../../taint/index.js';
@@ -164,7 +165,7 @@ export function combineVerdicts(verdicts: readonly Verdict[]): Verdict {
 }
 
 export function reasonText(v: Verdict): string {
-  return `openmorals ${v.decision} [${v.rule}]: ${v.reason}`;
+  return `openmorals ${v.decision} [${oneLine(v.rule)}]: ${oneLine(v.reason)}`;
 }
 
 function bylawsOf(load: ReturnType<typeof resolveBylaws>): Bylaws {
@@ -364,7 +365,7 @@ export function inboundFailure(origin: 'tool-result' | 'prompt', reason: string,
     origin,
     verdict: { decision: deny ? 'deny' : 'ask', rule: 'inbound.error', reason },
     notice: null,
-    userNotice: deny ? 'openmorals blocked this message: it could not be scanned for hidden instructions (unattended run).' : `openmorals: ${subject} could not be scanned for hidden instructions (${reason.slice(0, 160)}).`,
+    userNotice: deny ? 'openmorals blocked this message: it could not be scanned for hidden instructions (unattended run).' : `openmorals: ${subject} could not be scanned for hidden instructions (${oneLine(reason).slice(0, 160)}).`,
     taint: null,
     scan: null,
     record: false,

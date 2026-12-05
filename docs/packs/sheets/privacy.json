@@ -1,6 +1,6 @@
 {
   "pack": "privacy",
-  "version": "0.58.1",
+  "version": "0.58.2",
   "date": "2026-12-05",
   "caseFile": "cases/privacy.cases.yaml",
   "packFile": "packs/privacy.yaml",

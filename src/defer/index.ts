@@ -5,6 +5,7 @@ import type { BindingInput } from './binding.js';
 import { bindCall, sameFiles } from './binding.js';
 import type { ItemView } from './store.js';
 import { DEFER_LIFETIME_MS, codeMatches, newSalt, queueRequest, readQueue, writeMarker } from './store.js';
+import { oneLine, visibleLine } from '../oneline.js';
 
 export { actionHash, bindCall, boundPaths, fileStates, sameFiles } from './binding.js';
 export type { BindingInput } from './binding.js';
@@ -43,7 +44,7 @@ function short(s: string, n: number): string {
 
 /** The line only the person sees when a call is held: what, why, and the code that approves it. */
 export function heldNotice(id: string, code: string, shown: string, rule: string, reason: string): string {
-  return `openmorals: held for your approval, not run: ${short(shown, 160)} [${rule}: ${short(reason, 160)}]. To let it run once in this session, type: approve ${code} (or run openmorals pending in a terminal). It lapses in ${hours(DEFER_LIFETIME_MS)}; ${id} is the agent's name for it.`;
+  return `openmorals: held for your approval, not run: ${short(visibleLine(shown), 160)} [${oneLine(rule)}: ${short(oneLine(reason), 160)}]. To let it run once in this session, type: approve ${code} (or run openmorals pending in a terminal). It lapses in ${hours(DEFER_LIFETIME_MS)}; ${id} is the agent's name for it.`;
 }
 
 export interface DeferStepInput {
@@ -103,7 +104,7 @@ export function deferStep(s: DeferStepInput): DeferStep {
   const same = q.error === undefined ? findWaiting(q.items, call) : null;
   if (same !== null) {
     const id = same.item.id;
-    return { kind: 'held', id, verdict: { decision: 'deny', rule: v.rule, reason: heldReason(id) }, userNotice: `openmorals: still held for your approval, not run: ${short(s.shown, 160)} as ${id}. Approve it with the code from the line that first held it, or run openmorals pending in a terminal.` };
+    return { kind: 'held', id, verdict: { decision: 'deny', rule: v.rule, reason: heldReason(id) }, userNotice: `openmorals: still held for your approval, not run: ${short(visibleLine(s.shown), 160)} as ${id}. Approve it with the code from the line that first held it, or run openmorals pending in a terminal.` };
   }
   const binding = bindCall(call, newSalt());
   if (typeof binding === 'string') return { kind: 'none', verdict: noted(v, [...notes, `not queued for approval: ${binding}`]) };
@@ -118,7 +119,7 @@ export function deferStep(s: DeferStepInput): DeferStep {
     kind: 'held',
     id,
     verdict: { decision: 'deny', rule: v.rule, reason: heldReason(id) },
-    userNotice: `${heldNotice(id, queued.code, s.shown, v.rule, v.reason)}${notes.length > 0 ? ` Note: ${notes.join('; ')}.` : ''}`,
+    userNotice: `${heldNotice(id, queued.code, s.shown, v.rule, v.reason)}${notes.length > 0 ? ` Note: ${oneLine(notes.join('; '))}.` : ''}`,
   };
 }
 
@@ -207,13 +208,13 @@ export function promptApprovals(prompt: string, session: string | null, configDi
       continue;
     }
     approvedNow.add(id);
-    out.user.push(`openmorals: approved ${id} (${short(view.item.shown, 120)}) to run once, unchanged, in its session`);
+    out.user.push(`openmorals: approved ${id} (${short(visibleLine(view.item.shown), 120)}) to run once, unchanged, in its session`);
     out.model.push(`openmorals: the user approved ${id}; you may retry that exact call once, unchanged.`);
   }
   if (session !== null && session !== '') {
     const waiting = q.items.filter((x) => x.state === 'waiting' && x.item.session === session && !x.reminded && !approvedNow.has(x.item.id));
     if (waiting.length > 0) {
-      const list = waiting.slice(0, 3).map((x) => `${x.item.id} (${short(x.item.shown, 60)})`).join(', ');
+      const list = waiting.slice(0, 3).map((x) => `${x.item.id} (${short(visibleLine(x.item.shown), 60)})`).join(', ');
       out.user.push(`openmorals: ${waiting.length} request${waiting.length === 1 ? '' : 's'} wait${waiting.length === 1 ? 's' : ''} for your approval: ${list}${waiting.length > 3 ? ', …' : ''}. Type approve with the code from the line that held it, or run openmorals pending in a terminal.`);
       for (const x of waiting) {
         try {

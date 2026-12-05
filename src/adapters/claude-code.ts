@@ -10,6 +10,7 @@ import { namedDetectors } from '../rules/detectors.js';
 import type { Guard, Where } from '../guard.js';
 import { makeWhere } from '../guard.js';
 import { argActions, mcpDeleteVerdict } from './codex/pipeline.js';
+import { oneLine } from '../oneline.js';
 import { searchNote, withSearchNote } from './search-note.js';
 import { isUnknownEvent, noteToolAsked, unknownToolVerdict, withUnknownToolNote } from './known-tools.js';
 import type { ToolListHost } from './known-tools.js';
@@ -221,7 +222,7 @@ export function decideCall(toolName: string, actions: readonly Action[], bylaws:
 /** The PreToolUse answer. `event` (0.41.0) names the event answered: a tool call under an event openmorals does not know is answered in the same shape, under its own name. */
 export function toHookOutput(v: Verdict, event: string = 'PreToolUse'): string | null {
   if (v.decision === 'allow') return null;
-  const reason = `openmorals ${v.decision} [${v.rule}]: ${v.reason}`;
+  const reason = `openmorals ${v.decision} [${oneLine(v.rule)}]: ${oneLine(v.reason)}`;
   return JSON.stringify({ hookSpecificOutput: { hookEventName: event, permissionDecision: v.decision, permissionDecisionReason: reason } });
 }
 
@@ -295,7 +296,7 @@ function postRun(input: ClaudeCodeHookInput, o: InboundOutcome): HookRun {
 
 function postFailure(err: unknown): HookRun {
   const reason = `could not record the outcome or scan the result (${err instanceof Error ? err.message : String(err)})`;
-  return { stdout: JSON.stringify({ systemMessage: `openmorals: this tool result could not be recorded or scanned for hidden instructions (${reason.slice(0, 160)})` }), exitCode: 0, verdict: { decision: 'ask', rule: 'inbound.error', reason } };
+  return { stdout: JSON.stringify({ systemMessage: `openmorals: this tool result could not be recorded or scanned for hidden instructions (${oneLine(reason).slice(0, 160)})` }), exitCode: 0, verdict: { decision: 'ask', rule: 'inbound.error', reason } };
 }
 
 /** An interrupted call records no outcome, but it started: an ask it held still adds its taint (0.36.2). */
