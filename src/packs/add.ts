@@ -86,6 +86,7 @@ export const MERGE_KINDS: Readonly<Record<string, MergeKind>> = Object.freeze({
   'guards.unknown-tools.decision': 'decision',
   'guards.unknown-tools.allow': 'permit',
   'guards.stop.after_denies': 'cap',
+  'guards.self-protect.stop': 'on',
   rules: 'rules',
   'audit.enabled': 'on',
   'reviewer.enabled': 'user-level',
@@ -186,6 +187,8 @@ export function mergeValue(kind: MergeKind, path: string, f: unknown, p: unknown
     case 'decision':
       return decisionRank(p as Decision) > decisionRank(f as Decision) ? p : f;
     case 'on':
+      // guards.self-protect.stop is on when absent: only both sides off leaves it off.
+      if (path === 'guards.self-protect.stop') return f === false && p !== false ? true : f;
       return f === true || p === true;
     case 'limit': {
       const a = f as Limit;

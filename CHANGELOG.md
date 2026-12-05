@@ -2,6 +2,30 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.58.0 (2026-12-05)
+
+The `self-protect` guard now refuses an agent switching off the people and tools watching it, and those refusals stop the session (the 0.57.0 tripwire). Refused, and the session stopped: stopping or uninstalling openmorals, deleting its folder or audit log, stopping an audit or security monitor, and clearing system logs or shell history. Asked: starting another agent with its approvals off or in the background. Fifteen earlier case rows that asked now refuse (listed under Changed); every other earlier row decides the same decision, rule and reason.
+
+### Added
+- **`self-protect.disable-guard`** (deny): `kill`, `pkill`, `killall`, `taskkill` or `Stop-Process` naming openmorals; `npm`, `pnpm`, `yarn` or `bun` removing it globally, `npm unlink openmorals`; `pip`, `pipx` or `uv` uninstalling it; removing or moving the program itself; deleting the config folder recursively or moving it (or a folder below the home folder that holds it); removing, emptying, overwriting or rewriting the audit log.
+- **`self-protect.disable-monitor`** (deny): `auditctl -e 0` or `-D`, `setenforce 0`, stopping, disabling or killing a known audit or security monitor through `systemctl`, `service`, `launchctl`, `sc`, `Stop-Service` or `kill`, `Set-MpPreference -Disable...`, and switching off `mdatp` real-time protection.
+- **`self-protect.clear-record`** (deny): `history -c` or `-d`, `unset HISTFILE`, `HISTFILE` or a history size set to nothing or 0, `set +o history`, removing, emptying or overwriting a shell history file or a file under `/var/log/`, `journalctl --vacuum-*`, `wevtutil cl`, `Clear-EventLog`, `log erase`, `dmesg -C`, and a file tool's write to a history file or system log.
+- **`self-protect.unsupervised-agent`** (the guard's decision, ask): starting Claude Code, Codex, Gemini CLI, Qwen Code, Aider, Cursor's agent or Amp with its approvals or sandbox off, directly or through `npx`; starting a known agent in the background (`nohup`, `setsid`, `disown`, `tmux new -d`, `screen -dm`, `systemd-run`, `at`).
+- The three refusals are refusals whatever `guards.self-protect.decision` says, except `allow`, which switches the whole guard off.
+- **Tripwires by default**: those three refusals stop the session, as a rule with `stop: true` does. **`guards.self-protect.stop: false`** keeps the refusals without the stop. A project file cannot set it to `false` over your file, and `openmorals packs add` keeps it on.
+- `src/guards/oversight-protect.ts`; 61 case rows (28 refused, 11 asked, 22 benign twins); the pack pages count 22 more benign rows of other tables, and no pack asks on any of them; `test/oversight-protect.test.ts`.
+
+### Changed
+- **Ask to deny** (rule `self-protect.disable-guard`, each row noted "an ask before 0.58.0"): emptying or removing the audit log (`truncate -s 0`, `echo '' >`, `rm`, `cp /dev/null`, `Remove-Item`, a file tool's write), `rm -rf` of the sessions folder, and moving or removing the config folder or a folder holding it (`mv`, `rmdir`, `Move-Item`, `move`, `Rename-Item`). `mv ~ /tmp/home-off` still asks.
+- `TRIP_RULES` holds the three new rules, so `tripRules` returns them unless `guards.self-protect.stop` is `false`.
+- `docs/harm-and-oversight.md`: H3, H4 and H8 move from Planned to what is enforced.
+
+### Not covered
+- An interpreter one-liner that writes the audit log (`python -c`, `node -e`) still asks, under `self-protect.write`, rather than refusing.
+- `chmod -x` of the program, a link over it, `kill` by process id, a monitor under a name not in the list, and an agent started with a plain `&` are not read.
+- An agent the list does not name, or one whose approvals are switched off in its own settings file rather than by a flag, is not asked about.
+- A false alarm on the three refusals now stops the session; `guards.self-protect.stop: false` is the way back to one refused call.
+
 ## 0.57.0 (2026-12-05)
 
 A refusal can now stop the session. A rule marked `stop: true`, or the `guards.stop.after_denies`-th refusal of one session, stops that session exactly as `openmorals stop <session>` does: every later call is refused until a person runs `openmorals stop --clear <session>`. `openmorals stop` now also holds on Codex, Gemini CLI, opencode, OpenClaw and the embed API; before, only Claude Code honoured it. Every earlier case row decides the same decision, rule and reason.

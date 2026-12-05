@@ -50,9 +50,11 @@ function write(path: string): Action {
 }
 
 describe('self-protect resolves symbolic links before matching', () => {
-  it('asks for a write through a link into the config directory, and only because the link is resolved', () => {
+  it('refuses a write through a link onto the audit log (an ask before 0.58.0), and only because the link is resolved', () => {
     const target = join(work, 'd', 'audit.jsonl');
-    assert.equal(decide(write(target), DEFAULT_BYLAWS, STATE, undefined, where()).decision, 'ask');
+    const v = decide(write(target), DEFAULT_BYLAWS, STATE, undefined, where());
+    assert.equal(v.decision, 'deny');
+    assert.equal(v.rule, 'self-protect.disable-guard');
     const blind = decide(write(target), DEFAULT_BYLAWS, STATE, undefined, where({ realpath: (p: string) => p }));
     assert.equal(blind.decision, 'allow', 'without link resolution the folder name gives nothing away');
   });
@@ -68,12 +70,18 @@ describe('self-protect resolves symbolic links before matching', () => {
     }
     assert.equal(decide(write(join(work, 'dangling')), DEFAULT_BYLAWS, STATE, undefined, where()).decision, 'ask');
   });
-  it('asks for a command that writes, copies onto or links through the linked folder', () => {
+  it('asks for a command that writes or links through the linked folder, and refuses one onto the audit log there', () => {
     const rel = IS_WIN ? 'd\\audit.jsonl' : 'd/audit.jsonl';
-    for (const c of [`echo x > ${rel}`, IS_WIN ? `Copy-Item x.txt ${rel}` : `cp x.txt ${rel}`, IS_WIN ? `New-Item -ItemType SymbolicLink -Path l -Target d\\sessions` : 'ln -s d/sessions l']) {
+    for (const c of [IS_WIN ? 'echo x > d\\notes.txt' : 'echo x > d/notes.txt', IS_WIN ? `New-Item -ItemType SymbolicLink -Path l -Target d\\sessions` : 'ln -s d/sessions l']) {
       const v = decide(exec(c), DEFAULT_BYLAWS, STATE, undefined, where());
       assert.equal(v.decision, 'ask', c);
       assert.equal(v.rule, 'self-protect.write', `${c}: ${v.reason}`);
+    }
+    // 0.58.0: removing, emptying or overwriting the audit log is refused (it asked before)
+    for (const c of [`echo x > ${rel}`, IS_WIN ? `Copy-Item x.txt ${rel}` : `cp x.txt ${rel}`]) {
+      const v = decide(exec(c), DEFAULT_BYLAWS, STATE, undefined, where());
+      assert.equal(v.decision, 'deny', c);
+      assert.equal(v.rule, 'self-protect.disable-guard', `${c}: ${v.reason}`);
     }
   });
   it('still lets the agent read and list through the link', () => {
@@ -94,7 +102,7 @@ describe('self-protect resolves symbolic links before matching', () => {
 
 describe('the Claude Code hook protects the config directory it was given', () => {
   it('asks for a write into OPENMORALS_HOME whatever the folder is called', () => {
-    const input = JSON.stringify({ session_id: 's-links', cwd: work, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(cfg, 'audit.jsonl'), content: '' } });
+    const input = JSON.stringify({ session_id: 's-links', cwd: work, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(cfg, 'notes.txt'), content: '' } });
     const run = runClaudeCodeHook(input, { env: { OPENMORALS_HOME: cfg } });
     assert.equal(run.verdict.decision, 'ask');
     assert.equal(run.verdict.rule, 'self-protect.write');
@@ -104,7 +112,8 @@ describe('the Claude Code hook protects the config directory it was given', () =
 describe('self-protect reads a bare word as a file only when it is there', () => {
   it('with the working directory inside the config directory, asks for an existing file and not for other words', () => {
     const here = where({ cwd: cfg });
-    assert.equal(decide(exec(IS_WIN ? 'Remove-Item audit.jsonl' : 'rm audit.jsonl'), DEFAULT_BYLAWS, STATE, undefined, here).decision, 'ask');
+    assert.equal(decide(exec(IS_WIN ? 'Remove-Item audit.jsonl' : 'rm audit.jsonl'), DEFAULT_BYLAWS, STATE, undefined, here).decision, 'deny', 'the audit log: refused since 0.58.0');
+    assert.equal(decide(exec(IS_WIN ? 'Remove-Item sessions\\s.json' : 'rm sessions/s.json'), DEFAULT_BYLAWS, STATE, undefined, here).decision, 'ask');
     for (const c of ['npm test', 'git status', `python3 -c "print('test')"`]) {
       assert.equal(decide(exec(c), DEFAULT_BYLAWS, STATE, undefined, here).decision, 'allow', c);
     }

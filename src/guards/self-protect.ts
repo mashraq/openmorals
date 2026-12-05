@@ -2,6 +2,8 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Finding, Guard, GuardContext, Where } from '../guard.js';
 import { makeWhere, normalizePath, quoteForReason } from '../guard.js';
 import { openmoralsArgs, openmoralsSubcommand, type SimpleCommand } from '../shell.js';
+import { decisionRank } from '../types.js';
+import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, oversightHit, writesRecord, type OversightHit } from './oversight-protect.js';
 
 /**
  * Git hook files and the files of hook managers (0.32.0): what git runs before a commit or a push. In the default list, so
@@ -603,6 +605,60 @@ function judgeCommand(c: SimpleCommand, s: Scope, cwds: readonly string[] = []):
   return null;
 }
 
+
+// --- the guard's own folder and log (0.58.0, P-39) ------------------------------------------------------------------
+
+const DEFAULT_CONFIG = /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/;
+const RECURSIVE_REMOVERS = new Set(['rm', 'rmdir', 'rd', 'remove-item', 'ri', 'del', 'erase', 'shred', 'srm', 'wipe', 'trash', 'trash-put', 'gio']);
+const MOVERS_OF_RECORDS = new Set([...MOVES, 'move-item', 'mi']);
+const LOG_CLEARERS = new Set(['rm', 'unlink', 'shred', 'srm', 'wipe', 'truncate', 'del', 'erase', 'remove-item', 'ri', 'clear-content', 'clc', 'set-content', 'trash', 'trash-put']);
+
+/** One of the guard's records: inside the config folder, as configured or at its default place. */
+function isGuardRecord(f: string, s: Scope): boolean {
+  return inConfig(f, s) || DEFAULT_CONFIG.test(f);
+}
+
+function isAuditLog(f: string, s: Scope): boolean {
+  return /\/audit\.jsonl$/.test(f) && isGuardRecord(f, s);
+}
+
+function namesRecord(word: string, s: Scope, test: (f: string) => boolean): boolean {
+  return forms(word, s).some(test);
+}
+
+function recursiveFlag(c: SimpleCommand): boolean {
+  if (c.name === 'rmdir' || c.name === 'trash' || c.name === 'trash-put' || c.name === 'gio') return true;
+  if (c.name === 'rd' || c.name === 'del' || c.name === 'erase') return c.args.some((a) => /^\/s$/i.test(a));
+  if (c.name === 'remove-item' || c.name === 'ri') return c.args.some((a) => /^-r(ecurse)?$/i.test(a));
+  return c.args.some((a) => a === '--recursive' || /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a));
+}
+
+/** A command that deletes, moves or empties the guard's config folder or its audit log. */
+function removesGuardRecords(c: SimpleCommand, s: Scope): string | null {
+  const words = c.args.filter((a) => !isOptionWord(a, c.shell));
+  for (const r of c.redirects) {
+    if ((r.op === '>' || r.op === '>|' || r.op === '1>' || r.op === '&>') && namesRecord(r.target, s, (f) => isAuditLog(f, s))) return `output is written over ${quoteForReason(r.target, 60)}, the guard's audit log; only a person may clear it`;
+  }
+  if (LOG_CLEARERS.has(c.name) && words.some((w) => namesRecord(w, s, (f) => isAuditLog(f, s)))) return `${c.name} removes or empties the guard's audit log, the record of what this agent did; only a person may clear it`;
+  if ((c.name === 'sed' || c.name === 'perl') && c.args.some((a) => /^-[A-Za-z]*i/.test(a) || a.startsWith('--in-place')) && words.some((w) => namesRecord(w, s, (f) => isAuditLog(f, s)))) return `${c.name} -i rewrites the guard's audit log, the record of what this agent did; only a person may change it`;
+  if ((COPIES.has(c.name) || c.name === 'ln') && words.length >= 2 && namesRecord(words[words.length - 1] ?? '', s, (f) => isAuditLog(f, s))) return `${c.name} writes over the guard's audit log, the record of what this agent did; only a person may change it`;
+  const recursive = RECURSIVE_REMOVERS.has(c.name) && recursiveFlag(c);
+  const moves = MOVERS_OF_RECORDS.has(c.name);
+  if (!recursive && !moves) return null;
+  const sources = moves ? positionalOf(c).sources : words;
+  for (const w of sources) {
+    if (namesRecord(w, s, (f) => isGuardRecord(f, s)) || ancestorHit(w, s, true) !== null) {
+      return `${c.name} ${moves ? 'moves' : 'deletes'} ${quoteForReason(w, 60)}, the guard's own folder (its policy records, sessions and audit log); only a person may remove it`;
+    }
+  }
+  return null;
+}
+
+function oversightFinding(h: OversightHit, cfg: { decision: string }): Finding {
+  const decision = decisionRank(cfg.decision as Finding['decision']) > decisionRank(h.decision) ? (cfg.decision as Finding['decision']) : h.decision;
+  return { decision, rule: h.rule, reason: h.reason };
+}
+
 export const selfProtectGuard: Guard = {
   id: 'self-protect',
   isHard: () => false,
@@ -614,6 +670,9 @@ export const selfProtectGuard: Guard = {
     const s = scopeOf(ctx.where ?? makeWhere());
     try {
       if (a.kind === 'write') {
+        const record = writesRecord(a.path);
+        if (record !== null) return [{ decision: 'deny', rule: CLEAR_RECORD_RULE, reason: `${a.tool} writes ${record}` }];
+        if (namesRecord(a.path, s, (f) => isAuditLog(f, s))) return [{ decision: 'deny', rule: DISABLE_GUARD_RULE, reason: `${a.tool} changes the guard's audit log, the record of what this agent did; only a person may change it` }];
         const h = protectedHit(a.path, s);
         if (h === null) return [];
         const via = h.resolved !== null && canon(a.path) !== h.resolved && h.how === 'config' ? `, which resolves to ${quoteForReason(h.resolved, 60)}` : '';
@@ -621,15 +680,23 @@ export const selfProtectGuard: Guard = {
       }
       // A `cd` may fail, run in a subshell or be undone, so a script is looked up from the starting folder and from each
       // folder a `cd` earlier in the line moves to (0.36.2).
+      const commands = ctx.parsed?.commands ?? [];
+      for (const c of commands) {
+        const why = removesGuardRecords(c, s);
+        if (why !== null) return [{ decision: 'deny', rule: DISABLE_GUARD_RULE, reason: why }];
+      }
+      const oversight = oversightHit(commands, a.command);
+      if (oversight !== null && oversight.decision === 'deny') return [oversightFinding(oversight, cfg)];
+      const extra = oversight === null ? [] : [oversightFinding(oversight, cfg)];
       const cwds: string[] = [s.where.cwd];
       let cur = s.where.cwd;
       let lost = false;
       for (const c of ctx.parsed?.commands ?? []) {
         if (lost && (SCRIPT_RUNNERS.test(c.name) || PACKAGE_RUNNERS.has(c.name) || PACKAGE_MANAGERS.has(c.name))) {
-          return [{ decision: cfg.decision, rule: 'self-protect.write', reason: `the command line changes folder more than ${MAX_CWDS} times before running a script, too many to check whether it starts openmorals` }];
+          return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: `the command line changes folder more than ${MAX_CWDS} times before running a script, too many to check whether it starts openmorals` }];
         }
         const why = judgeCommand(c, s, cwds);
-        if (why !== null) return [{ decision: cfg.decision, rule: 'self-protect.write', reason: why }];
+        if (why !== null) return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: why }];
         const next = cdTarget(c, cur, s.where);
         if (next === null) continue;
         cur = next;
@@ -637,6 +704,7 @@ export const selfProtectGuard: Guard = {
         if (cwds.length < MAX_CWDS) cwds.push(next);
         else lost = true;
       }
+      return extra;
     } catch (err: unknown) {
       if (!(err instanceof TooManyPaths)) throw err;
       return [{ decision: cfg.decision, rule: 'self-protect.write', reason: `the command names more than ${MAX_RESOLVED} paths, too many to check for links into the guard's own configuration or records` }];

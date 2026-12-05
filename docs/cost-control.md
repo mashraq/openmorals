@@ -76,11 +76,12 @@ A refusal can stop the session, not only the call. A rule with `stop: true` (a d
 | Setting | What it does | Default |
 |---|---|---|
 | `stop: true` on a rule | that rule's refusal stops the session | on for `hack-exploit`, `hack-privesc`, `hack-mine` and `hack-flood` in the `no-hacking` pack and `phys-safety-off` in `physical-world`; off for every other rule |
+| `guards.self-protect.stop` | since 0.58.0, the self-protect guard's refusals of the guard or a monitor being switched off, or of a log or shell history being cleared (`self-protect.disable-guard`, `self-protect.disable-monitor`, `self-protect.clear-record`), stop the session; `false` keeps those refusals without the stop | on |
 | `guards.stop.after_denies: N` | the Nth refusal in one session stops it (any rule; a refusal because the session is already stopped is not counted) | off (`0`) |
 
 - It only adds refusals; nothing already done is undone, it moves no money and touches no account.
 - Each trip writes one `stop.trip` record to the audit log beside the refusal; `openmorals audit oversight` counts it as a stop ("stops: 0 set, 1 tripped, 0 cleared") and lists the session under `still-stopped` until you clear it.
-- A project file can switch it on, lower `after_denies` or add `stop: true` to a rule; it cannot raise the count or drop `stop: true` from your own rule.
+- A project file can switch it on, lower `after_denies` or add `stop: true` to a rule; it cannot raise the count, drop `stop: true` from your own rule or set `guards.self-protect.stop: false` over yours.
 - Since 0.57.0 a stop (yours or a tripwire's) holds on Codex, Gemini CLI, opencode and OpenClaw too; before, only Claude Code and the embedded check refused a stopped session's calls.
 - Under `--unattended` every ask is a refusal, so `after_denies` counts those too, as it counts a held ask of `openmorals defer`; neither trips through a rule's `stop`.
 - The count starts again at 0 when the session is stopped, so after you clear it the session gets `after_denies` more refusals.

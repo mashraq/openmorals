@@ -58,6 +58,10 @@ guards:
   self-protect:
     # Changes to this file, to .claude/settings.json and to the audit log.
     decision: ask
+    # Since 0.58.0, switching the guard or a monitor off or clearing a log or
+    # history is refused (unless decision is allow) and stops the session.
+    # false keeps the refusal without the stop.
+    # stop: false
 
   budget:
     # Per session. "ask" when the count passes soft (and again every "step"
@@ -955,8 +959,9 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
     }
     const sp = section(g, 'self-protect', '.guards', e);
     if (sp !== null) {
-      checkKeys(sp, ['decision'], '.guards.self-protect', e);
+      checkKeys(sp, ['decision', 'stop'], '.guards.self-protect', e);
       b.guards['self-protect'].decision = readDecision(sp, 'decision', '.guards.self-protect', d['self-protect'].decision, e);
+      if (sp['stop'] !== undefined) b.guards['self-protect'].stop = readBool(sp, 'stop', '.guards.self-protect', true, e);
     }
     const bu = section(g, 'budget', '.guards', e);
     if (bu !== null) {
