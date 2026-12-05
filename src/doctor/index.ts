@@ -10,6 +10,7 @@ import { ALL_HOOK_EVENTS, FAIL_CLOSED_EVENTS } from '../init.js';
 import type { HookEvent } from '../init.js';
 import { configDir, sessionStatePath } from '../paths.js';
 import { antigravityHostSafety, askCheck, claudeHostSafety, claudeScope, codexHostSafety, defaultSystemPaths, fixFailClosed, grokHostSafety, readClaudeManaged, type FixChange, type FixSkip, type SettingsFile, type SystemPaths } from './hosts.js';
+import { hostCapability } from '../hosts/capabilities.js';
 import { isObj, readJson, safe, type Json } from './read.js';
 
 /**
@@ -552,19 +553,17 @@ function selfTest(dir: string, ours: OurHook[], o: Opts, add: (c: DoctorCheck) =
 }
 
 interface OtherHost {
-  host: string;
+  host: 'codex' | 'gemini-cli' | 'opencode' | 'openclaw';
   files: string[];
   marker: RegExp;
-  failMode: string;
-  failOpen: boolean;
   after: string;
 }
 
 const OTHER_HOSTS: readonly OtherHost[] = [
-  { host: 'codex', files: ['.codex/hooks.json', '.codex/config.toml'], marker: /\bopenmorals(\.js)?["']?\s+hook\s+codex\b/, failMode: 'Codex runs the call when a hook fails or times out', failOpen: true, after: 'trust the hook in Codex with /hooks; Codex loads project hooks only in a trusted project' },
-  { host: 'gemini-cli', files: ['.gemini/settings.json'], marker: /\bopenmorals(\.js)?["']?\s+hook\s+gemini-cli\b/, failMode: 'Gemini CLI runs the call when a hook times out', failOpen: true, after: 'accept the hook when Gemini CLI warns about it' },
-  { host: 'opencode', files: ['.opencode/plugins/openmorals.js'], marker: /openmorals/, failMode: 'opencode blocks the call when the plugin throws', failOpen: false, after: 'restart opencode so it loads the plugin' },
-  { host: 'openclaw', files: ['.openclaw/plugins/openmorals/index.js'], marker: /openmorals/, failMode: 'OpenClaw blocks the call when the plugin throws or times out', failOpen: false, after: 'install and enable the plugin in your OpenClaw Gateway; doctor cannot see whether the Gateway loaded it' },
+  { host: 'codex', files: ['.codex/hooks.json', '.codex/config.toml'], marker: /\bopenmorals(\.js)?["']?\s+hook\s+codex\b/, after: 'trust the hook in Codex with /hooks; Codex loads project hooks only in a trusted project' },
+  { host: 'gemini-cli', files: ['.gemini/settings.json'], marker: /\bopenmorals(\.js)?["']?\s+hook\s+gemini-cli\b/, after: 'accept the hook when Gemini CLI warns about it' },
+  { host: 'opencode', files: ['.opencode/plugins/openmorals.js'], marker: /openmorals/, after: 'restart opencode so it loads the plugin' },
+  { host: 'openclaw', files: ['.openclaw/plugins/openmorals/index.js'], marker: /openmorals/, after: 'install and enable the plugin in your OpenClaw Gateway; doctor cannot see whether the Gateway loaded it' },
 ];
 
 function otherChecks(dir: string, o: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; system: SystemPaths }, add: (c: DoctorCheck) => void): string[] {
@@ -586,8 +585,10 @@ function otherChecks(dir: string, o: { env: NodeJS.ProcessEnv; platform: NodeJS.
     }
     found.push(h.host);
     add({ host: h.host, check: 'hook installed', status: 'ok', detail: present.join(', ') });
-    add({ host: h.host, check: 'on failure', status: h.failOpen ? 'warn' : 'note', detail: h.failMode, ...(h.failOpen ? { fix: 'keep openmorals on PATH; doctor cannot change how this host treats a failed hook' } : {}) });
-    askCheck(h.host as 'codex' | 'gemini-cli' | 'opencode' | 'openclaw', add);
+    // How the host treats a failed hook comes from the one capability table, so doctor, the docs and the guidance say the same.
+    const cap = hostCapability(h.host);
+    add({ host: h.host, check: 'on failure', status: cap.failOpen === false ? 'note' : 'warn', detail: cap.failDetail, ...(cap.failOpen === false ? {} : { fix: 'keep openmorals on PATH; doctor cannot change how this host treats a failed hook' }) });
+    askCheck(h.host, add);
     if (h.host === 'codex') codexHostSafety(o.system.codexRequirements, h.marker, add);
     if (h.host === 'codex' || h.host === 'gemini-cli') {
       const usesBare = new RegExp(`(^|["'\\s])openmorals\\s+hook\\s+${h.host}\\b`).test(text);
@@ -632,7 +633,7 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   if (!existsSync(join(dir, 'openmorals.yaml'))) {
     add({ host: '-', check: 'bylaws', status: 'note', detail: 'no openmorals.yaml in this folder: the hook looks for the nearest one above it, else uses the built-in defaults' });
   }
-  const failOpenHosts = OTHER_HOSTS.filter((h) => h.failOpen && hosts.includes(h.host)).map((h) => h.host);
+  const failOpenHosts: string[] = OTHER_HOSTS.filter((h) => hostCapability(h.host).failOpen !== false && hosts.includes(h.host)).map((h) => h.host);
   const claudeOpen = checks.some((c) => c.host === 'claude-code' && c.check.endsWith('blocks on failure') && c.status === 'problem');
   if (claudeOpen) failOpenHosts.unshift('claude-code');
   if (grok.failOpen) failOpenHosts.push('grok-build');

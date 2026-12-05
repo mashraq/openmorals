@@ -36,7 +36,7 @@ openmorals run: run run-20261128T101500-3fa2c1, host claude-code. Checked: its h
 For Codex the second line reads, for example:
 
 ```
-openmorals run: doctor warns (codex, on failure): Codex runs the call when a hook fails or times out
+openmorals run: doctor warns (codex, on failure): Codex runs the call when the hook errors, times out or answers in a way it cannot read. It has no setting to change that.
 openmorals run: doctor notes (codex, next step): trust the hook in Codex with /hooks; Codex loads project hooks only in a trusted project
 openmorals run: run run-20261128T101500-3fa2c1, host codex. Checked: a codex hook entry was found in this project's settings in /path/to/project (a text check; it was not started, and whether Codex loads it is not checked). Not checked: that codex loads it.
 ```

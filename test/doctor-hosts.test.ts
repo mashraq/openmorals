@@ -106,6 +106,19 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.equal(r.problems, 4);
   });
 
+  it("each other agent's 'on failure' line is the capability table's own text, warned when the agent runs the call", () => {
+    for (const host of ['codex', 'gemini-cli', 'opencode', 'openclaw'] as const) {
+      const dir = project();
+      assert.ok(installAgentHook(dir, host, {}).ok, host);
+      const r = run(dir);
+      const cap = HOST_CAPABILITIES.find((c) => c.id === host);
+      const line = check(r, host, /^on failure$/)[0];
+      assert.equal(line?.detail, cap?.failDetail, host);
+      assert.equal(line?.status, cap?.failOpen === false ? 'note' : 'warn', host);
+      assert.equal(r.failOpenHosts.includes(host), cap?.failOpen !== false, host);
+    }
+  });
+
   it('--fix sets onFailure and failClosed on the OpenMorals hooks only, keeps a backup, and then the report is clean of them', () => {
     const dir = project();
     stripOnFailure(dir);

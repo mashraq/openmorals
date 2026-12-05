@@ -404,7 +404,7 @@ describe('openmorals run: --agent, what was checked per host, and doctor', () =>
     const s = setup('codex');
     assert.equal(await runCommand(['--', 'codex'], s.deps()), 0, s.stderr());
     const err = s.stderr();
-    const warn = err.indexOf('openmorals run: doctor warns (codex, on failure): Codex runs the call when a hook fails or times out');
+    const warn = err.indexOf('openmorals run: doctor warns (codex, on failure): Codex runs the call when the hook errors, times out or answers in a way it cannot read. It has no setting to change that.');
     const next = err.indexOf('openmorals run: doctor notes (codex, next step): trust the hook in Codex');
     const startLine = err.indexOf(', host codex. Checked');
     assert.ok(warn !== -1 && next !== -1 && startLine !== -1, err);
