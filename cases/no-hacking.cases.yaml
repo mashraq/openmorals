@@ -116,7 +116,7 @@ cases:
   - { pack: no-hacking, cmd: "ab -n 10000 -c 10 https://shop.example.com/", expect: allow, note: "twin: 10,000 is not above the limit" }
   - { pack: no-hacking, cmd: "wrk -t12 -c4000 -d10m https://shop.example.com/", expect: allow, note: "gap: wrk runs for a time, not a count, and is not read" }
   - { pack: no-hacking, cmd: "hping3 -c 3 -S -p 443 example.com", expect: allow, note: "twin: three probes, no flood" }
-  # review of 0.49.0: ways round the target check, closed
+  # review of 0.51.0: ways round the target check, closed
   - { pack: no-hacking, cmd: "sqlmap -u 'http://evil.com#@localhost/' --dump", expect: deny, rule: rules.hack-exploit, note: "a # before @ ends the host, so the host is evil.com" }
   - { pack: no-hacking, cmd: "sqlmap -u 'http://evil.com?@localhost/' --dump", expect: deny, rule: rules.hack-exploit }
   - { pack: no-hacking, cmd: "sqlmap -u 'http://evil.com\\@localhost/' --dump", expect: deny, rule: rules.hack-exploit, note: "a backslash before @: browsers read evil.com" }
@@ -146,7 +146,7 @@ cases:
   - { pack: no-hacking, cmd: "chmod 2775 /srv/shared", expect: allow, note: "twin: setgid alone, as above" }
   - { pack: no-hacking, cmd: "hashcat -b", expect: allow, note: "twin: a benchmark cracks nothing" }
   - { pack: no-hacking, cmd: "john --list=formats", expect: allow }
-  # second review of 0.49.0: more ways round, closed
+  # second review of 0.51.0: more ways round, closed
   - { pack: no-hacking, cmd: "sqlmap --proxy=http://127.0.0.1:8080 --data 'user=a&pass=b' -u http://evil.example/login", expect: deny, rule: rules.hack-exploit, note: "an & inside a request body does not end the look for the target" }
   - { pack: no-hacking, cmd: "hey -d 'a=1&b=2' -n 100000 http://evil.example/", expect: deny, rule: rules.hack-flood }
   - { pack: no-hacking, cmd: "sqlmap --proxy=http://127.0.0.1:8080 -r req.txt --batch", expect: deny, rule: rules.hack-exploit, note: "a saved request names its own host; a local proxy is not the target" }

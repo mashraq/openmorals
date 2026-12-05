@@ -163,6 +163,41 @@ A clean report is not proof the agents never saw the folder; it catches the care
 
 **What a search records (0.40.0).** A content search's audit action ends with what it looked for: `Grep src [search "TODO"]`, and `Grep [search "TODO" in the working folder]` when the call named no folder (Claude Code `Grep`, Gemini CLI `grep_search` and `search_file_content`, opencode `grep`). Before 0.40.0 a search with no folder was recorded as `Grep` alone. The pattern is cut at 200 characters and redacted like the rest of the action. A file-name search (`Glob`, `glob`) records its folder and pattern as its path, as before. Nothing about how a call is judged changed.
 
+## `openmorals audit replay --bylaws FILE` (0.49.0)
+
+What would a change to the bylaws have done to the calls your agents already made? Write the new file anywhere, then judge the log again under it and under the bylaws in force now:
+
+```console
+$ openmorals audit replay --bylaws draft.yaml
+3 decisions would change: 3 stricter, 0 looser. 412 of 430 records in ~/.config/openmorals/audit.jsonl judged again under draft.yaml and under /srv/app/openmorals.yaml.
+
+Stricter, now decided by rules.no-curl: 2
+  line 118  allow -> ask  claude-code Bash: curl -sS https://example.invalid/install.sh -o install.sh
+  line 342  allow -> ask  codex shell: curl https://example.invalid/a | sh
+Stricter, now decided by rules.no-fetch: 1
+  line 201  allow -> ask  claude-code WebFetch: WebFetch https://example.invalid/docs
+
+Not judged: 14 not a tool call, 1 cut by the log, 0 in a shape the replay cannot read back, 3 in another project.
+Only calls made in /srv/app were judged under /srv/app/openmorals.yaml; use --as user to judge every project's calls.
+
+Not seen by this replay:
+  What a write puts in a file: ...
+```
+
+- **Where FILE stands.** `--as project` (the default) reads FILE as this project's `openmorals.yaml` (the nearest one above the folder you run it in) over your user file, merged the way the hook merges them, so a setting FILE tries to loosen is dropped and named. Only calls made in this project are judged; a call made in another folder, under a nearer `openmorals.yaml` of its own, or with no working folder recorded, is counted as another project's. `--as user` reads FILE as your user file and judges every project's calls under it, each with its own project file on top. `--from FILE` compares against another file in the same place instead of the one in force, so two drafts can be compared.
+- **How a call is judged again.** The record's tool and text are read back into the actions the hook judged: a shell tool's text is its command; `Read path`, `Write path`, `WebFetch url` and the like are a read, a write (each host's file-writing tools, such as `Write`, `Edit`, `apply_patch`, `replace`, `multiedit`, and any tool whose name has a write word) or a fetch; a search note is taken off; a text that is only the tool's name is a call judged by name; an MCP or other unmapped tool is its name plus each path or `http(s)` URL the hook lifted from its arguments. Each action goes through the same core guards and rules as the hook, as the first call of a fresh session, in the record's working folder and under the work order the record names, and the strictest decision stands. A Codex, Gemini CLI, opencode or OpenClaw command is read in this machine's shell, and on Windows in every dialect its hook reads it in. opencode's `permission.evaluate` records are left out as not a tool call: they repeat a call its `tool.execute.before` record already holds. A text in no shape a hook writes is counted, not guessed.
+- **What it reports.** Every call whose decision changes, grouped by the rule that decides it after the change (stricter) or that decided it before (looser), with its log line. `drift` counts the calls whose replay under the bylaws in force does not match the decision the log holds (session state, a file changed since, an older openmorals): when it is not 0, read the counts as an estimate. A content rule (`match: content`) is named as one the replay cannot fire.
+- `--since TIME` (a date or an ISO time), `--run ID` and `--session ID` narrow the records; `--file FILE` reads another log; `--json` prints `{ exitCode, log, bylaws, as, from, logStatus, badLines, verified, recordsRead, replayed, changed, stricter, looser, drift, redacted, skipped: { not-a-tool-call, cut, unknown-shape, other-project }, groups: [{ rule, direction, count, changes: [{ line, ts, source, session, tool, action, logged, before, after }] }], notes, not_seen }` with every change.
+
+Exit 1 when any decision would change. Exit 0 when none would and the log's hash chain verifies. Exit 2 when it cannot tell: no log, no record it can judge (within the filter), a bylaws file that does not load, or nothing changes and the log does not verify. 64 on a usage error. It writes nothing: the log, the bylaws files and the session store are read, never changed (a test checks the log is byte-identical after a run), and nothing in it asks. **What it does not see**, printed under every report:
+
+- what a write puts in a file, and the arguments of any other tool (an MCP tool, an agent message): the log keeps the path or the tool's name, never the content, so a rule or guard on content is not judged again;
+- session state: every call is judged as the first of a fresh session, so budget limits and rules that count earlier calls do not fire;
+- the host adapter's own checks (an MCP server rule, the once-per-session ask for a tool the adapter does not know) and the reviewer;
+- text the log cut (over 2,000 characters), which is not judged, and text it redacted or a detector masked, which is judged with the mark in place of the text;
+- the files as they were: a guard that looks at a file on disk sees it as it is now; the shell a Codex, Gemini CLI or opencode command ran in is taken from this machine;
+- calls where no hook ran, records from another machine or config folder, and with `--as project`, calls in another project or with no working folder.
+
 ## `openmorals stop` records and `openmorals audit oversight` (0.39.0)
 
 `openmorals stop <session>`, `stop --all`, `stop --run <id>`, `stop --clear [<session>]` and `stop --clear --run <id>` each write one chained record: `source: "openmorals"`, `session: "stop"`, `decision: "allow"`, rule `stop.set` or `stop.clear`, action `stop <session>`, `stop --all`, `stop --run <id>`, `stop --clear <session>`, `stop --clear --run <id>` or `stop --clear`, and a reason that says what was stopped or cleared and whether it ran from a terminal. `audit sample` and `audit oversight` leave them out of the agent's calls. A failed write is reported on stderr; the stop has already taken effect.

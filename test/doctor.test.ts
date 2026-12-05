@@ -60,6 +60,7 @@ function run(dir: string, opts: { spawn?: Spawner; selfTest?: boolean; bin?: str
     platform: 'linux',
     spawn: opts.spawn ?? goodSpawn(),
     self: STUB_SELF,
+    system: { claudeManagedDir: null, codexRequirements: null },
     ...(opts.selfTest === undefined ? {} : { selfTest: opts.selfTest }),
   });
 }
@@ -80,7 +81,7 @@ describe('openmorals doctor', () => {
   it('finds no hook at all in an empty folder', () => {
     const r = run(tempDir('om-doctor-empty'));
     assert.ok(r.problems >= 1);
-    assert.ok(r.checks.some((c) => c.status === 'problem' && /no agent settings/.test(c.detail)));
+    assert.ok(r.checks.some((c) => c.status === 'problem' && /no OpenMorals hook found for an agent/.test(c.detail)));
   });
 
   it('names a missing PreToolUse hook as a problem and a missing prompt hook as a warning', () => {
@@ -249,7 +250,7 @@ describe('openmorals doctor', () => {
     };
     const home = tempDir('om-doctor-env');
     const dir = project('openmorals hook claude-code --unattended');
-    runDoctor(dir, { env: { PATH: STUB_BIN, HOME: home, OPENMORALS_HOME: join(home, 'om'), ANTHROPIC_API_KEY: 'sk-ant-secret', SOME_TOKEN: 'x' }, home, platform: 'linux', spawn: spy, self: STUB_SELF });
+    runDoctor(dir, { env: { PATH: STUB_BIN, HOME: home, OPENMORALS_HOME: join(home, 'om'), ANTHROPIC_API_KEY: 'sk-ant-secret', SOME_TOKEN: 'x' }, home, platform: 'linux', spawn: spy, self: STUB_SELF, system: { claudeManagedDir: null, codexRequirements: null } });
     assert.equal(seen.length, 3);
     for (const s of seen) {
       assert.equal(s.file, process.execPath);
@@ -282,7 +283,7 @@ describe('openmorals doctor', () => {
       });
       const home = tempDir('om-doctor-marker');
       // The real spawner and this package's own CLI: only the marker would show that something from the project ran.
-      const r = runDoctor(dir, { env: { PATH: `${dirname(process.execPath)}:${STUB_BIN}`, HOME: home, OPENMORALS_HOME: join(home, 'om') }, home, platform: 'linux' });
+      const r = runDoctor(dir, { env: { PATH: `${dirname(process.execPath)}:${STUB_BIN}`, HOME: home, OPENMORALS_HOME: join(home, 'om') }, home, platform: 'linux', system: { claudeManagedDir: null, codexRequirements: null } });
       assert.ok(!existsSync(marker), `${command} was run`);
       assert.equal(find(r, /^hook is this openmorals$/)[0]?.status, 'problem', command);
       assert.equal(find(r, /^self-test$/)[0]?.status, 'skipped', command);

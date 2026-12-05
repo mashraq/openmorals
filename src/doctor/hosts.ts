@@ -1,0 +1,437 @@
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { hostCapability, type HostId } from '../hosts/capabilities.js';
+import { isObj, readJson, readText, safe } from './read.js';
+import type { DoctorCheck } from './index.js';
+
+/**
+ * The host-safety checks of `openmorals doctor` (0.50.0): the settings that switch a host's hooks off or let a call run
+ * when the hook fails, on the hosts openmorals guards and on two it does not guard yet (Grok Build, Antigravity). All
+ * read-only; `fixFailClosed` is the one writer, run only by `openmorals doctor --fix`.
+ */
+
+type Add = (c: DoctorCheck) => void;
+
+/** Where this machine's administrator puts Claude Code's managed settings and Codex's requirements; null where none is documented. */
+export interface SystemPaths {
+  claudeManagedDir: string | null;
+  codexRequirements: string | null;
+}
+
+export function defaultSystemPaths(platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}): SystemPaths {
+  const programFiles = (env['ProgramFiles'] ?? 'C:\\Program Files').replace(/[\\/]+$/, '');
+  return {
+    claudeManagedDir: platform === 'linux' ? '/etc/claude-code' : platform === 'darwin' ? '/Library/Application Support/ClaudeCode' : platform === 'win32' ? `${programFiles}\\ClaudeCode` : null,
+    codexRequirements: platform === 'win32' ? null : '/etc/codex/requirements.toml',
+  };
+}
+
+export interface SettingsFile {
+  file: string;
+  value: unknown;
+}
+
+/** Claude Code's managed settings: managed-settings.json, then managed-settings.d/*.json in name order. */
+export function readClaudeManaged(dir: string | null, add: Add): SettingsFile[] {
+  if (dir === null) return [];
+  const files = [join(dir, 'managed-settings.json')];
+  const dropIn = join(dir, 'managed-settings.d');
+  try {
+    if (statSync(dropIn).isDirectory()) files.push(...readdirSync(dropIn).filter((f) => f.endsWith('.json')).sort().map((f) => join(dropIn, f)));
+  } catch {
+    // no drop-in folder
+  }
+  const out: SettingsFile[] = [];
+  for (const f of files) {
+    const r = readJson(f);
+    if (r === null) continue;
+    if (!r.ok) {
+      add({ host: 'claude-code', check: 'managed settings', status: 'warn', detail: r.unreadable === true ? `${f} ${r.error}; doctor cannot tell what it switches off` : `${f} is not valid JSON (${r.error}); doctor cannot tell what it switches off` });
+      continue;
+    }
+    out.push({ file: f, value: r.value });
+  }
+  return out;
+}
+
+/** The first file in `files` that sets `key`: pass the files most specific first. */
+function flag(files: readonly SettingsFile[], key: string): { file: string; value: unknown } | null {
+  for (const f of files) if (isObj(f.value) && key in f.value) return { file: f.file, value: f.value[key] };
+  return null;
+}
+
+/** Managed settings merge in read order (managed-settings.json, then the drop-ins by name), so the last file that sets a key wins. */
+function managedFlag(files: readonly SettingsFile[], key: string): { file: string; value: unknown } | null {
+  return flag([...files].reverse(), key);
+}
+
+function envValue(files: readonly SettingsFile[], name: string): { file: string; value: string }[] {
+  const out: { file: string; value: string }[] = [];
+  for (const f of files) {
+    if (!isObj(f.value) || !isObj(f.value['env'])) continue;
+    const v = f.value['env'][name];
+    if (typeof v === 'string' || typeof v === 'number') out.push({ file: f.file, value: String(v).trim() });
+  }
+  return out;
+}
+
+export interface ClaudeSafetyInput {
+  /** Project, local and user settings files that parsed, in that order (Claude Code's local file wins over the project file, the project file over the user file). */
+  project: SettingsFile | null;
+  local: SettingsFile | null;
+  user: SettingsFile | null;
+  managed: readonly SettingsFile[];
+  /** An OpenMorals hook in managed settings. */
+  oursManaged: boolean;
+  /** An OpenMorals hook in the project, local or user file. */
+  oursOther: boolean;
+  /** Among the OpenMorals hooks that run, a PreToolUse hook that covers every tool has `onFailure: "block"`. */
+  preBlocks: boolean;
+  /** Where those PreToolUse hooks are, so the fix can say whether doctor --fix reaches them. */
+  preFiles: readonly string[];
+  /** This project's .claude/settings.json and .claude/settings.local.json: the files doctor --fix changes. */
+  projectFiles: readonly string[];
+  env: NodeJS.ProcessEnv;
+}
+
+export const CODE_MODE_ENV = 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
+
+/** Whether Claude Code's Code Mode is switched on: `1` in the shell, the user file or managed settings, and `0` in none (Claude Code ignores the project's files here). */
+export function codeModeOn(input: Pick<ClaudeSafetyInput, 'user' | 'managed' | 'env'>): { on: boolean; where: string[] } {
+  const seen: { file: string; value: string }[] = [];
+  const shell = input.env[CODE_MODE_ENV];
+  if (shell !== undefined) seen.push({ file: 'the environment doctor runs in', value: shell.trim() });
+  seen.push(...envValue(input.user === null ? [] : [input.user], CODE_MODE_ENV), ...envValue(input.managed, CODE_MODE_ENV));
+  if (seen.some((s) => s.value === '0')) return { on: false, where: seen.filter((s) => s.value === '0').map((s) => s.file) };
+  const ones = seen.filter((s) => s.value === '1');
+  return { on: ones.length > 0, where: ones.map((s) => s.file) };
+}
+
+export type ClaudeScope = 'none' | 'managed' | 'all';
+
+/**
+ * Which Claude Code hooks run: none (managed `disableAllHooks`), only managed ones (managed `allowManagedHooksOnly`,
+ * or `disableAllHooks` in the local, project or user file, which does not reach managed hooks), or all. A managed
+ * `disableAllHooks` of either value decides on its own, since managed settings win over the other files.
+ */
+export function claudeScope(i: Pick<ClaudeSafetyInput, 'project' | 'local' | 'user' | 'managed'>): ClaudeScope {
+  const managedOff = managedFlag(i.managed, 'disableAllHooks');
+  if (managedOff !== null && managedOff.value === true) return 'none';
+  const managedOnly = managedFlag(i.managed, 'allowManagedHooksOnly');
+  if (managedOnly !== null && managedOnly.value === true) return 'managed';
+  if (managedOff !== null) return 'all';
+  const own = flag([i.local, i.project, i.user].filter((f): f is SettingsFile => f !== null), 'disableAllHooks');
+  return own !== null && own.value === true ? 'managed' : 'all';
+}
+
+export function claudeHostSafety(i: ClaudeSafetyInput, add: Add): void {
+  const H = 'claude-code';
+  const managedOff = managedFlag(i.managed, 'disableAllHooks');
+  const managedOnly = managedFlag(i.managed, 'allowManagedHooksOnly');
+  if (managedOff !== null && managedOff.value === true) {
+    add({ host: H, check: 'hooks switched off', status: 'problem', detail: `disableAllHooks is true in ${managedOff.file}: Claude Code runs no hook at all, managed ones included`, fix: 'ask whoever manages Claude Code on this machine; doctor cannot change managed settings' });
+  } else {
+    if (managedOnly !== null && managedOnly.value === true) {
+      add(i.oursManaged
+        ? { host: H, check: 'managed hooks only', status: 'ok', detail: `allowManagedHooksOnly is true in ${managedOnly.file}, and the OpenMorals hook is one of the managed hooks; the hook checks above are for the managed hooks alone` }
+        : i.oursOther
+          ? { host: H, check: 'managed hooks only', status: 'problem', detail: `allowManagedHooksOnly is true in ${managedOnly.file}: Claude Code skips user, project, local and plugin hooks, so the OpenMorals hook does not run`, fix: 'ask whoever manages Claude Code on this machine to add the OpenMorals hook to managed settings (openmorals init writes the entries to copy)' }
+          : { host: H, check: 'managed hooks only', status: 'note', detail: `allowManagedHooksOnly is true in ${managedOnly.file}: only managed hooks run here` });
+    }
+    // Local over project over user: the most specific file that sets disableAllHooks decides for those three, unless managed settings set it.
+    const own = managedOff !== null ? null : flag([i.local, i.project, i.user].filter((f): f is SettingsFile => f !== null), 'disableAllHooks');
+    if (own !== null && own.value === true) {
+      add(i.oursManaged
+        ? { host: H, check: 'hooks switched off', status: 'warn', detail: `disableAllHooks is true in ${own.file}: only managed hooks run, so the hook checks above are for the managed OpenMorals hook alone`, fix: 'remove disableAllHooks if you meant your other hooks to run' }
+        : { host: H, check: 'hooks switched off', status: 'problem', detail: `disableAllHooks is true in ${own.file}: Claude Code runs none of these hooks, so the OpenMorals hook does not run`, fix: `remove "disableAllHooks" from ${own.file}, or set it to false in .claude/settings.local.json` });
+    }
+  }
+  const cm = codeModeOn(i);
+  if (cm.on) {
+    const reachable = i.preFiles.length > 0 && i.preFiles.every((f) => i.projectFiles.includes(f));
+    add({ host: H, check: 'Code Mode', status: i.preBlocks ? 'ok' : 'warn', detail: `Code Mode is on (${CODE_MODE_ENV}=1 in ${cm.where.join(', ')}); ${i.preBlocks ? 'with onFailure: "block" a hook that fails or times out refuses the call' : 'without onFailure: "block" a hook that fails for a reason other than a timeout lets the call go on to the permission checks'}`, ...(i.preBlocks ? {} : { fix: reachable ? 'run openmorals doctor --fix, or openmorals init again' : `add "onFailure": "block" to the OpenMorals PreToolUse hook${i.preFiles.length > 0 ? ` in ${[...new Set(i.preFiles)].join(', ')}` : ''} (doctor --fix changes only this project's files)` }) });
+  }
+}
+
+export function askCheck(host: HostId, add: Add): void {
+  const c = hostCapability(host);
+  add({ host, check: 'ask', status: c.ask === 'yes' ? 'ok' : c.ask === 'no' ? 'warn' : 'note', detail: c.askDetail });
+}
+
+/** True when `allow_managed_hooks_only = true` is at the top of requirements.toml (also as `hooks.allow_managed_hooks_only`) or in its `[hooks]` table, the key bare or quoted; the same key under any other table is not read by Codex. */
+export function managedOnlySet(toml: string): boolean {
+  let table = '';
+  for (const raw of toml.split(/\r?\n/)) {
+    const line = withoutTomlComments(raw).trim();
+    // `[table]` or `[[array.of.tables]]`; the name's parts are bare or quoted, with spaces only around the dots.
+    const header = /^(\[\[?)\s*(.*?)\s*(\]\]?)$/.exec(line);
+    if (header !== null) {
+      const array = header[1] === '[[';
+      const parts = (header[2] ?? '').split(/\s*\.\s*/).map((p) => /^"[^"]*"$|^'[^']*'$/.test(p) ? p.slice(1, -1) : p);
+      // An array of tables is never the top or [hooks], so the key under it is not read.
+      table = array ? '\u0000array' : parts.join('.');
+      continue;
+    }
+    // Bare or quoted key; `hooks.allow_managed_hooks_only` (a dotted key) means the same at the top.
+    const m = /^(?:("|'|)hooks\1\s*\.\s*)?("|'|)allow_managed_hooks_only\2\s*=\s*true$/.exec(line);
+    if (m === null) continue;
+    const dotted = m[1] !== undefined;
+    if (table === '' || (table === 'hooks' && !dotted)) return true;
+  }
+  return false;
+}
+
+/** The TOML text with every `#` comment removed (a `#` inside a quoted string is kept). */
+export function withoutTomlComments(toml: string): string {
+  return toml.split(/\r?\n/).map((line) => {
+    let quote: string | null = null;
+    for (let k = 0; k < line.length; k++) {
+      const c = line[k];
+      if (quote !== null) {
+        if (c === '\\' && quote === '"') k++;
+        else if (c === quote) quote = null;
+      } else if (c === '"' || c === "'") quote = c;
+      else if (c === '#') return line.slice(0, k);
+    }
+    return line;
+  }).join('\n');
+}
+
+/** Codex's requirements.toml: `allow_managed_hooks_only = true` keeps the project's hook from running unless it is a managed one. */
+export function codexHostSafety(path: string | null, marker: RegExp, add: Add): void {
+  if (path === null) return;
+  const text = readText(path);
+  if (text === null) return;
+  if (!managedOnlySet(text)) return;
+  add(marker.test(withoutTomlComments(text))
+    ? { host: 'codex', check: 'managed hooks only', status: 'ok', detail: `allow_managed_hooks_only is true in ${path}, and the OpenMorals hook is one of the managed hooks` }
+    : { host: 'codex', check: 'managed hooks only', status: 'problem', detail: `allow_managed_hooks_only is true in ${path}: Codex runs only managed hooks, so the project's OpenMorals hook does not run`, fix: 'ask whoever manages Codex on this machine to add the OpenMorals hook to requirements.toml' });
+}
+
+/** A hook command that runs openmorals: any adapter's `hook`, or `guard`, after any `--flag` or `--flag=value` words (the CLI reads its command after such flags). */
+export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+(hook|guard)\b/;
+const GROK_FAIL_EVENTS = ['PreToolUse', 'UserPromptSubmit'] as const;
+
+interface GrokHook {
+  file: string;
+  event: string;
+  failClosed: boolean;
+  unattended: boolean;
+}
+
+function grokHooksIn(file: string, value: unknown): GrokHook[] {
+  const out: GrokHook[] = [];
+  if (!isObj(value) || !isObj(value['hooks'])) return out;
+  for (const [event, list] of Object.entries(value['hooks'])) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!isObj(entry) || !Array.isArray(entry['hooks'])) continue;
+      for (const h of entry['hooks']) {
+        if (isObj(h) && typeof h['command'] === 'string' && OURS.test(h['command'])) {
+          out.push({ file, event, failClosed: h['failClosed'] === true, unattended: /\s--unattended\b/.test(h['command']) });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function grokHookFiles(folder: string): string[] {
+  const hooks = join(folder, '.grok', 'hooks');
+  try {
+    return readdirSync(hooks).filter((f) => f.endsWith('.json')).sort().map((f) => join(hooks, f));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Grok Build: set up in the project (`.grok/`) or for this user (`~/.grok/`). It reads its own hook files and also
+ * Claude Code's and Cursor's. openmorals has no adapter for it, so this only reports; returns whether a Grok Build hook
+ * of ours runs a call when it fails.
+ */
+export function grokHostSafety(dir: string, home: string, claudeProjectHook: boolean, add: Add): { present: boolean; failOpen: boolean } {
+  const H = 'grok-build';
+  const same = realOrSelf(dir) === realOrSelf(home);
+  const inProject = existsSync(join(dir, '.grok'));
+  const forUser = !same && existsSync(join(home, '.grok'));
+  if (!inProject && !forUser) return { present: false, failOpen: false };
+  const files = [...grokHookFiles(dir), ...(same ? [] : grokHookFiles(home))];
+  const ours: GrokHook[] = [];
+  for (const f of files) {
+    const r = readJson(f);
+    if (r === null) continue;
+    if (!r.ok) {
+      add({ host: H, check: 'hook file', status: 'warn', detail: r.unreadable === true ? `${f} ${r.error}; doctor cannot check it` : `${f} is not valid JSON (${r.error}); Grok Build may ignore it` });
+      continue;
+    }
+    ours.push(...grokHooksIn(f, r.value));
+  }
+  const cap = hostCapability('grok-build');
+  add({ host: H, check: 'support', status: 'warn', detail: `Grok Build is set up ${inProject && forUser ? 'in this project and for this user' : inProject ? 'in this project' : 'for this user'}. openmorals has no Grok Build adapter and has not seen Grok Build's hook input, so it cannot say its answers are read as meant` });
+  let failOpen = false;
+  if (ours.length > 0) {
+    for (const event of GROK_FAIL_EVENTS) {
+      const hs = ours.filter((h) => h.event === event);
+      if (hs.length === 0) continue;
+      const closed = hs.every((h) => h.failClosed);
+      if (!closed) failOpen = true;
+      const open = hs.filter((h) => !h.failClosed).map((h) => h.file);
+      add(closed
+        ? { host: H, check: `${event} blocks on failure`, status: 'ok', detail: `"failClosed": true on the OpenMorals hook in ${[...new Set(hs.map((h) => h.file))].join(', ')}` }
+        : { host: H, check: `${event} blocks on failure`, status: 'problem', detail: `the OpenMorals hook in ${[...new Set(open)].join(', ')} has no "failClosed": true: if it crashes, times out or prints something Grok Build cannot read, Grok Build runs the call`, fix: !same && open.every((f) => f.startsWith(join(dir, '.grok'))) ? 'run openmorals doctor --fix, or add "failClosed": true to that hook' : 'add "failClosed": true to that hook (doctor --fix changes only this project\'s files)' });
+    }
+    const pre = ours.filter((h) => h.event === 'PreToolUse');
+    add(pre.length > 0 && pre.every((h) => h.unattended)
+      ? { host: H, check: 'ask', status: 'ok', detail: `${cap.askDetail} The hook runs with --unattended, so openmorals denies what it would ask about` }
+      : { host: H, check: 'ask', status: 'warn', detail: `${cap.askDetail} So what openmorals would ask about runs`, fix: 'add --unattended to the hook command, so openmorals denies what it would ask about' });
+  } else if (claudeProjectHook) {
+    // Grok Build's own switch is failClosed on its hook files; its docs do not say it reads onFailure from a Claude Code file, so this counts as failing open.
+    failOpen = true;
+    add({ host: H, check: 'hook', status: 'warn', detail: 'Grok Build reads this project\'s .claude/settings.json, which runs the OpenMorals hook. Its docs do not say it reads onFailure there, so a hook that fails lets the call run, and an ask is not enforced', fix: 'add the OpenMorals hook to .grok/hooks/ with "failClosed": true and --unattended, then check with /hooks in Grok Build' });
+  } else {
+    add({ host: H, check: 'hook', status: 'note', detail: 'no hook that Grok Build reads runs openmorals' });
+  }
+  add({ host: H, check: 'on failure', status: 'note', detail: cap.failDetail });
+  return { present: true, failOpen };
+}
+
+/** Antigravity CLI: a hooks file in the project or for this user. openmorals has no adapter for it yet. */
+export function antigravityHostSafety(dir: string, home: string, add: Add): boolean {
+  const H = 'antigravity';
+  const files = [join(dir, '.agents', 'hooks.json'), join(home, '.gemini', 'config', 'hooks.json')].filter((f) => existsSync(f));
+  if (files.length === 0) return false;
+  const cap = hostCapability('antigravity');
+  const mentions = files.filter((f) => /openmorals/.test(readText(f) ?? ''));
+  add(mentions.length > 0
+    ? { host: H, check: 'support', status: 'warn', detail: `${mentions.join(', ')} runs openmorals, but openmorals has no Antigravity adapter yet: its answers are in another host's shape, and Antigravity may read them as allow` }
+    : { host: H, check: 'support', status: 'note', detail: `Antigravity hooks are set up (${files.join(', ')}); openmorals does not guard Antigravity yet` });
+  add({ host: H, check: 'on failure', status: 'warn', detail: cap.failDetail, fix: 'until there is an adapter, guard Antigravity work with openmorals check, scan and ci' });
+  return true;
+}
+
+export interface FixChange {
+  file: string;
+  backup: string;
+  changed: string[];
+}
+
+export interface FixSkip {
+  file: string;
+  why: string;
+}
+
+export interface FixDeps {
+  read: (f: string) => string | null;
+  /** Writes the whole file at once (doctor writes a temporary file next to it, then renames it). */
+  write: (f: string, text: string) => void;
+  copy: (from: string, to: string) => void;
+}
+
+function realOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+function under(child: string, parent: string): boolean {
+  return child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+
+function setOnOurs(value: unknown, events: readonly string[], match: RegExp, set: (h: Record<string, unknown>) => boolean): string[] {
+  const changed: string[] = [];
+  if (!isObj(value) || !isObj(value['hooks'])) return changed;
+  for (const event of events) {
+    const list = value['hooks'][event];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!isObj(entry) || !Array.isArray(entry['hooks'])) continue;
+      for (const h of entry['hooks']) {
+        if (isObj(h) && typeof h['command'] === 'string' && match.test(h['command']) && set(h)) changed.push(`${event}: ${safe(h['command'])}`);
+      }
+    }
+  }
+  return changed;
+}
+
+/** The text with every JSON string taken out, so a check for long numbers does not look inside strings. */
+function outsideStrings(text: string): string {
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
+/** JSON.stringify in the file's own layout: its indent, line endings, byte-order mark and final newline. */
+function inLayout(original: string, value: unknown): string {
+  const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const crlf = original.includes('\r\n');
+  const body = original.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  // A file on one line stays on one line; otherwise its first indent is kept.
+  const indent = body.includes('\n') ? /\n([ \t]+)\S/.exec(body)?.[1] ?? '  ' : undefined;
+  let out = JSON.stringify(value, null, indent);
+  if (/\n$/.test(original)) out += '\n';
+  if (crlf) out = out.replace(/\n/g, '\r\n');
+  return bom + out;
+}
+
+/**
+ * `openmorals doctor --fix`: sets each host's own fail-closed switch on the OpenMorals hooks in this project's files
+ * (Claude Code `onFailure: "block"` on PreToolUse and UserPromptSubmit; Grok Build `failClosed: true` on the same two).
+ * Never touches another hook, a user file, managed settings or a file reached through a link. Each changed file is first
+ * copied to `<file>.openmorals-backup-<time>`; a file it leaves alone is named in `skipped` with the reason.
+ */
+export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { home: string; userSettings: string }): { changes: FixChange[]; skipped: FixSkip[] } {
+  const changes: FixChange[] = [];
+  const skipped: FixSkip[] = [];
+  const realDir = realOrSelf(dir);
+  const userSettings = realOrSelf(guard.userSettings);
+  const userGrok = realOrSelf(join(guard.home, '.grok'));
+  const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
+  const targets: { file: string; set: (h: Record<string, unknown>) => boolean; match: RegExp }[] = [
+    ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, match: claudeOurs, set: (h: Record<string, unknown>): boolean => (h['onFailure'] === 'block' ? false : ((h['onFailure'] = 'block'), true)) })),
+    ...grokHookFiles(dir).map((file) => ({ file, match: OURS, set: (h: Record<string, unknown>): boolean => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)) })),
+  ];
+  for (const t of targets) {
+    if (!existsSync(t.file)) continue;
+    const real = realOrSelf(t.file);
+    if (lstatSync(t.file).isSymbolicLink() || !under(real, realDir)) {
+      skipped.push({ file: t.file, why: 'it is reached through a link, and doctor --fix changes only files in this project' });
+      continue;
+    }
+    if (real === userSettings || under(real, userGrok)) {
+      skipped.push({ file: t.file, why: 'it is your user settings (this folder is your home folder), which doctor --fix never changes' });
+      continue;
+    }
+    let text: string | null;
+    try {
+      text = deps.read(t.file);
+    } catch (e) {
+      skipped.push({ file: t.file, why: `it could not be read (${isObj(e) && typeof e['code'] === 'string' ? e['code'] : 'error'})` });
+      continue;
+    }
+    if (text === null) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(text.replace(/^\uFEFF/, ''));
+    } catch {
+      skipped.push({ file: t.file, why: 'it is not valid JSON' });
+      continue;
+    }
+    const changed = setOnOurs(value, GROK_FAIL_EVENTS, t.match, t.set);
+    if (changed.length === 0) continue;
+    if (/\d{16,}/.test(outsideStrings(text))) {
+      skipped.push({ file: t.file, why: 'it holds a number too long to write back exactly' });
+      continue;
+    }
+    const backup = `${t.file}.openmorals-backup-${now.toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      deps.copy(t.file, backup);
+      deps.write(t.file, inLayout(text, value));
+    } catch (e) {
+      skipped.push({ file: t.file, why: `it could not be written (${isObj(e) && typeof e['code'] === 'string' ? e['code'] : 'error'})` });
+      continue;
+    }
+    changes.push({ file: t.file, backup, changed });
+  }
+  return { changes, skipped };
+}

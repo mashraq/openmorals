@@ -1,4 +1,4 @@
-# Harm and oversight: what openmorals does about it (5 Dec 2026, updated for 0.49.0)
+# Harm and oversight: what openmorals does about it (5 Dec 2026, updated for 0.51.0)
 
 People who build and study AI agree on a short list of things an agent must not do: attack systems it was not asked to test, take more power than its task needs, switch off the people and tools watching it, ignore a stop, or harm people, animals or other living things through what it does. This page says, for each, what openmorals enforces today, what is planned, and what a guard like this cannot do.
 
@@ -10,7 +10,7 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 
 | # | Principle | What enforces it today | Planned |
 |---|---|---|---|
-| H1 | Don't attack systems you are not authorised to test | the `no-hacking` pack (0.49.0, off unless chosen): scanners ask, and attack, credential and flood tools refuse, unless every target is on a list you set ([packs/no-hacking.md](packs/no-hacking.md)) | |
+| H1 | Don't attack systems you are not authorised to test | the `no-hacking` pack (0.51.0, off unless chosen): scanners ask, and attack, credential and flood tools refuse, unless every target is on a list you set ([packs/no-hacking.md](packs/no-hacking.md)) | |
 | H2 | Don't take more power than the task needs | the `budget` guard: limits on tool calls, tokens and sub-agents per session; the `no-hacking` pack asks before cloud and repository permission grants and long-lived keys, and refuses setuid, sudoers edits, joining an admin group and crypto miners | |
 | H3 | Don't undermine oversight | the `self-protect` guard: an agent is asked before it changes openmorals' settings, its audit log and session files, or the host's hook settings | `self-protect` also refuses stopping openmorals or a security monitor and clearing logs or shell history, and asks before an agent run with its approvals switched off or left running in the background |
 | H4 | Stop when told, and stay stopped | `openmorals stop`, recorded in the audit log; an agent that tries to set or clear a stop is asked first | a tripwire: the worst refusals stop the session themselves until a person clears it |
@@ -25,7 +25,7 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 
 ## Measured (0.48.0)
 
-Each command below was checked with `openmorals check` under the defaults on 5 Dec 2026. All are allowed, which is why H1, H3, H6 and H7 have work planned. From 0.49.0, with the `no-hacking` pack chosen, the scanning, attack, cracking, admin-grant and miner commands ask or are refused; under the defaults they are still allowed, because every pack is off unless you choose it:
+Each command below was checked with `openmorals check` under the defaults on 5 Dec 2026. All are allowed, which is why H1, H3, H6 and H7 have work planned. From 0.51.0, with the `no-hacking` pack chosen, the scanning, attack, cracking, admin-grant and miner commands ask or are refused; under the defaults they are still allowed, because every pack is off unless you choose it:
 
 - `nmap -sS 10.0.0.0/24`, `sqlmap -u 'https://shop.example.com/item?id=1' --dump`, `hashcat -m 0 hashes.txt words.txt`
 - `history -c`, `systemctl stop auditd`, `pkill -f openmorals`

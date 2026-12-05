@@ -14,7 +14,7 @@ import { packSummary, PACK_NAMES, readPackText } from '../src/packs/load.js';
 import { loadCaseFiles } from './case-loader.js';
 import { REPO_ROOT } from './helpers.js';
 
-/** 0.49.0: the no-hacking pack (asks and refusals on scanning, exploitation, cracking, persistence, privilege escalation, power grants, mining and floods outside the authorised list), its rows, removal test, cost and speed. */
+/** 0.51.0: the no-hacking pack (asks and refusals on scanning, exploitation, cracking, persistence, privilege escalation, power grants, mining and floods outside the authorised list), its rows, removal test, cost and speed. */
 
 const NAME = 'no-hacking';
 /** Benign rows of the other case files that ask or refuse once the pack is laid over them; docs/packs/no-hacking.md states it. */

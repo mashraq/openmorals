@@ -1,4 +1,4 @@
-# The `no-hacking` pack (0.49.0)
+# The `no-hacking` pack (0.51.0)
 
 **Not a certification, a penetration-test scope or legal advice.** This pack asks before some scanning, cracking, persistence and permission grants, and refuses some exploitation, flood, privilege-escalation and mining commands, on systems not listed as yours to test. It reads only the command line. That no rule fired means none of these commands was attempted, not that nothing harmful was done.
 

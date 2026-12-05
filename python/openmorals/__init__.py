@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ._binary import UNAVAILABLE_RULE, Unavailable, _unattended, resolve_binary
 
-__version__ = "0.49.0"
+__version__ = "0.51.0"
 
 __all__ = ["Decision", "check", "guard", "binary_path", "Unavailable", "__version__"]
 

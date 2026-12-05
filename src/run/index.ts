@@ -150,6 +150,9 @@ const CHECKED: Readonly<Record<AgentName, (dir: string) => string>> = {
   openclaw: (dir) => `a plugin file in ${join(dir, '.openclaw', 'plugins', 'openmorals')} that names openmorals was found (a text check only; it was not started, and whether OpenClaw loads it is not checked)`,
 };
 
+/** Doctor checks about a setting that stops the hook, which openmorals init cannot fix. */
+const SETTING_CHECKS: ReadonlySet<string> = new Set(['hooks switched off', 'managed hooks only']);
+
 /** Why the host's hook is not known to be installed and starting in `dir`, from doctor's own report, or null. */
 export function hookProblems(report: DoctorReport, host: AgentName): string[] {
   const mine = report.checks.filter((c) => c.host === host);
@@ -267,6 +270,9 @@ export async function runCommand(argv: readonly string[], d: RunDeps): Promise<n
     const where = host === 'claude-code'
       ? ''
       : `\nFor ${host}, only this project's files are read; a hook in your user-level ${host} settings is not seen. If yours is there, either install it in this project or start ${host} directly`;
+    const hostProblems = report.checks.filter((c) => c.host === host && c.status === 'problem');
+    const settingsOnly = report.hosts.includes(host) && hostProblems.length > 0 && hostProblems.length === problems.length && hostProblems.every((c) => SETTING_CHECKS.has(c.check));
+    if (settingsOnly) return refuse(`a setting stops the ${host} hook in ${report.dir}:\n  ${problems.join('\n  ')}\nopenmorals doctor shows every check`);
     return refuse(`the ${host} hook is not installed or does not start in ${report.dir}:\n  ${problems.join('\n  ')}\nInstall it with: ${INIT_LINE[host]}${where}\nThen openmorals doctor shows every check`);
   }
   // Doctor's warnings for this host, and its next step (such as trusting the project in Codex). They do not block.
