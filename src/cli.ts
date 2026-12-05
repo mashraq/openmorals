@@ -317,11 +317,27 @@ function flagStr(args: Args, name: string): string | null {
   return typeof v === 'string' ? v : null;
 }
 
+/**
+ * A reader that closes early (`openmorals check x | head -1`) makes the next write fail with EPIPE (0.55.0). Outside a hook
+ * that is not an error: later output is dropped and the command ends with its own exit code. A hook keeps Node's crash,
+ * so a host that closed the hook's output never reads a made-up answer.
+ */
+const closed = { stdout: false, stderr: false };
+
+function quietOnClosedPipe(name: 'stdout' | 'stderr'): void {
+  process[name].on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EPIPE' && !(closed[name] && e.code === 'ERR_STREAM_DESTROYED')) throw e;
+    closed[name] = true;
+  });
+}
+
 function out(s: string): void {
+  if (closed.stdout) return;
   process.stdout.write(s.endsWith('\n') ? s : `${s}\n`);
 }
 
 function err(s: string): void {
+  if (closed.stderr) return;
   process.stderr.write(s.endsWith('\n') ? s : `${s}\n`);
 }
 
@@ -1220,6 +1236,10 @@ const { positional: hookWords } = (() => {
   }
 })();
 const isHook = hookWords[0] === 'hook';
+if (!isHook) {
+  quietOnClosedPipe('stdout');
+  quietOnClosedPipe('stderr');
+}
 
 function crashed(e: unknown): void {
   const message = e instanceof Error ? e.message : String(e);

@@ -2,6 +2,13 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.55.0 (2026-12-05)
+
+A command whose output is read by something that stops early, such as `openmorals check "x" | head -1`, no longer crashes with an unhandled `EPIPE`.
+
+### Fixed
+- **Closed output**: when the reader closes the pipe, the CLI drops the rest of its output and ends with the exit code the command would have had (`check` still exits 1 for an ask). A hook (`openmorals hook ...`) keeps the old behaviour, so a host that closed the hook's output never gets a made-up answer.
+
 ## 0.54.0 (2026-12-05)
 
 The self-protect guard now asks before the agent changes the hook files of Grok Build, Cursor and Antigravity, as it already did for Claude Code, Codex, Gemini CLI, opencode and OpenClaw. openmorals installs no hook there, but a person who wires it into one by hand, or relies on another hook in one, keeps it. Every earlier self-protect case decides as in 0.53.0.
