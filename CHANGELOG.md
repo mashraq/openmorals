@@ -8,14 +8,15 @@ The self-protect guard now asks before the agent changes the hook files of Grok 
 
 ### Added
 - **Other agents' hook files** in the self-protect list: Grok Build's `.grok/hooks/` (in the project and in the home folder), Cursor's `.cursor/hooks.json` (project and home) and Antigravity's `.agents/hooks.json` and `~/.gemini/config/hooks.json`. A write, an edit, a redirect, `sed -i`, `mv`, `rm` and the other commands the guard reads ask with `self-protect.write`. Reading them is not asked about, and only the hook file is covered: `.cursor/rules/`, `.agents/skills/` and `.grok/settings.json` stay open.
-- **The sandbox** keeps `.grok/hooks`, `.cursor/hooks.json` and `.agents/hooks.json` in the project read-only, beside the other hosts' hook files.
+- **The sandbox** keeps `.grok/hooks`, `.cursor/hooks.json` and `.agents/hooks.json` in the project read-only, beside the other hosts' hook files. On Linux, as for the others, only the ones that exist when the command starts.
 - **The guidance** an agent reads names those files among the hook settings it should leave to the person.
 
 ### Changed
 - The reason for a change to an agent's hook or plugin settings now says so ("an agent's hook or plugin settings, which can switch openmorals off"); before, it said "the guard's own configuration or records". The rule and the decision are unchanged. `AGENT_HOOK_FILES` in `src/guards/self-protect.ts` lists the patterns.
 
 ### Not covered
-- Grok Build also reads `.claude/settings.json`, which was already covered. The Codex adapter's own host-config check (`adapter.host-config`) still lists only the Codex, Gemini CLI and opencode files; the core guard behind it covers the rest.
+- Grok Build also reads `.claude/settings.json`, which was already covered. The adapters' shared host-config check (`adapter.host-config`, used by the Codex, Gemini CLI, opencode and OpenClaw adapters) still lists only the Codex, Gemini CLI and opencode files; the core self-protect guard runs beside it in every adapter and covers the rest.
+- Moving or changing the permissions of the folder that holds a hook file (`mv .cursor /tmp/c`, `chmod 000 .grok`) is not asked about, as it already was not for `.claude`; `rm -rf` of the folder asks through the delete guard. The scripts a hook file runs (for example under `.cursor/hooks/` or `.claude/hooks/`) are not protected, except Grok Build's, which sit in the protected `.grok/hooks/` folder. Cursor's system-wide `/etc/cursor/hooks.json` is not covered.
 
 ## 0.52.0 (2026-12-05)
 
