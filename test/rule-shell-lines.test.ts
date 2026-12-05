@@ -117,4 +117,12 @@ describe('0.47.0 review: what the new lines and the watch reading must not lose'
     assert.ok(lines('sudo rm -rf ~').includes('rm -rf ~'));
     assert.ok(lines('sudo rm -rf *.log $HOME/x').includes('rm -rf *.log $HOME/x'));
   });
+  it('a command with a here-document is matched as typed only: its body is not read as commands', () => {
+    const stripe = withRule('(^|[;&|]\\s*)stripe\\s+charges\\s+create');
+    const msg = "git commit -m \"$(cat <<'EOF'\nfix: payouts\n\nIf stripe charges create fails, retry\nEOF\n)\"";
+    assert.equal(decide(exec(msg), stripe, ONE).decision, 'allow');
+    assert.equal(decide(exec("cat <<-END\n\tIf stripe charges create\nEND"), stripe, ONE).decision, 'allow');
+    assert.equal(decide(exec("'stripe' charges create <<< x"), stripe, ONE).decision, 'ask', 'a here-string is not a here-document');
+    assert.equal(decide(exec("'stripe' charges create"), stripe, ONE).decision, 'ask');
+  });
 });

@@ -42,6 +42,13 @@ function shellWord(w: string): string {
 
 const SHELL_LINES = new WeakMap<ParsedCommand, string[]>();
 
+/**
+ * A here-document (`<<EOF`, `<<-'END'`, not a `<<<` here-string). The parser does not read one: its body comes out as
+ * commands, so a line of a commit message (`If stripe charges create fails`) would read as a command. A command that
+ * holds one gets no shell-read lines; its rules see the text as typed, as before 0.47.0.
+ */
+const HERE_DOC = /(?<!<)<<-?[ \t]*(?:\\|['"])?[A-Za-z_][\w-]*/;
+
 /** Wrappers that only run the command after them: a rule that names one (`^sudo\s`) also gets a line with them kept. */
 const PREFIX_WRAPPERS = new Set(['sudo', 'doas', 'nice', 'nohup', 'command', 'exec', 'env', 'time', 'stdbuf', 'ionice']);
 
@@ -183,7 +190,8 @@ export function ruleCheck(rule: Rule, action: Action, parsed: ParsedCommand | nu
   if (m.command !== undefined) {
     if (action.kind !== 'exec') return none;
     const re = compileRuleRegex(m.command);
-    if (!re.test(action.command) && !shellLines(parsed).some((l) => l !== action.command && re.test(l))) return none;
+    const lines = HERE_DOC.test(action.command) ? [] : shellLines(parsed);
+    if (!re.test(action.command) && !lines.some((l) => l !== action.command && re.test(l))) return none;
   }
   if (m.path !== undefined) {
     const re = compileRuleRegex(m.path);

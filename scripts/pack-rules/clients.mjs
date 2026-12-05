@@ -34,6 +34,24 @@ const WRAP = String.raw`(?:ssh|(?:docker|podman)\s+exec)(?:\s+\S+){0,8}?\s+`;
 // repeats are capped so the look-behind has a bounded length and a long command stays linear
 export const CMDPOS = String.raw`(?<=(?:(?:^|[;&|(` + BT + String.raw`{]|\$\(|` + QSTART + String.raw`)\s*` + KW + String.raw`|(?:\n|\s--)\s*)(?:` + WRAP + String.raw`['"]?)?(?:` + PRE + String.raw`(?:\s+` + ARG + String.raw`){0,16}\s+){0,8}`
   + String.raw`(?:[A-Za-z_]\w*=\S*\s+){0,16}(?:[^\s;&|'"` + BT + String.raw`]*/)?)`;
+// Where a payment or filing CLI (stripe, paypal, edgar, efile) counts as the command (reviews of Team PR #72 and
+// public PR #41): CMDPOS widened by the wrappers those reviews named. A command also starts after a case arm's `)` (the
+// first arm after `case X in`, a later one after `;;`), after find's -exec, -execdir or -ok, and after a newline with
+// or without do, then or else (so a script's loop line counts; a message line that starts with the CLI, alone or after
+// do, then or else in any case, is a known false alarm; a newline then if, while or until is a gap);
+// a quote starts one after --command (doppler run), parallel or a tmux command; more wrappers (npx, pnpx, bunx, bun x, pnpm and yarn dlx,
+// npm, pnpm and bundle exec, yarn, dotenv and dotenv run, parallel, doppler, op and infisical run, aws-vault exec, direnv exec, docker compose exec and run); and a
+// VAR=value before the wrappers or as a wrapper's argument may hold a quoted value or $(...), nested once. An unquoted
+// value holds no ( or ), so a long run of VAR=$(...) is read one way only (second review of PR #41: 1 s down to ms). A word inside any other quote (a commit message, a PR body, a grep
+// pattern, an echo) and a path segment (src/edgar/submit.ts) are not the command.
+const PRE2 = PRE.slice(0, -1) + String.raw`|npx|pnpx|bunx|bun\s+x|(?:pnpm|yarn)\s+dlx|(?:npm|pnpm|bundle)\s+exec|yarn|dotenv(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,4}\s+run|dotenv|parallel|(?:doppler|op|infisical)\s+run|(?:aws-vault|direnv)\s+exec\s+\S+)`;
+const VAL = String.raw`(?:"[^"\n]*"|'[^'\n]*'|\$\((?:[^()\n]|\([^()\n]*\))*\)|[^\s;&|'"()` + BT + String.raw`]*)`;
+const ARG2 = String.raw`(?:-\S+(?:\s+(?:'[^']*'|"[^"]*"|(?!\d|[A-Za-z_]\w*=|` + PRE2 + String.raw`\s)[^\s;&|'"` + BT + String.raw`-]\S*))?`
+  + String.raw`|\d\S*|[A-Za-z_]\w*=` + VAL + ')';
+const QSTART2 = String.raw`(?:` + QSTART + String.raw`|\s--command(?:=|\s+)['"]|\bparallel(?:\s+-\S+){0,8}\s+['"]|\btmux\s+(?:new(?:-session|-window)?|send-keys|split-window|respawn-pane)(?:\s+\S+){0,8}?\s+['"])`;
+const WRAP2 = String.raw`(?:ssh|(?:docker|podman)(?:\s+|-)compose(?:\s+\S+){0,4}?\s+(?:exec|run)|(?:docker|podman)\s+exec)(?:\s+\S+){0,8}?\s+`;
+export const CLIPOS = String.raw`(?<=(?:(?:^|[;&|(` + BT + String.raw`{]|\$\(|\s-(?:exec|execdir|ok)\s|(?:\bcase\s+\S+\s+in|;)\s+\(?[^\s;&()]+\)|` + QSTART2 + String.raw`)\s*` + KW + String.raw`|\s--\s*` + KW + String.raw`|\n\s*(?:(?:do|then|else)\s+)?)(?:` + WRAP2 + String.raw`['"]?)?(?:[A-Za-z_]\w*=` + VAL + String.raw`\s+){0,16}(?:` + PRE2 + String.raw`(?:\s+` + ARG2 + String.raw`){0,16}\s+){0,8}`
+  + String.raw`(?:[^\s;&|'"` + BT + String.raw`]*/)?)`;
 const HTTPIE = String.raw`(?=(?:https?|xhs?)\s)` + CMDPOS + String.raw`(?:https?|xhs?)(?=\s)`;
 // SEG that stops at the next client word, so a host is looked for only up to the next curl, wget, http or xh
 const SEGH = '(?:(?!' + START + String.raw`(?:curl|wget|https?|xhs?)\s)` + SEG.slice(0, -1) + ')*';
