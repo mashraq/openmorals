@@ -12,10 +12,17 @@ export function safe(text: string): string {
   return redactSecrets(text);
 }
 
-export function readJson(path: string): { ok: true; value: unknown } | { ok: false; error: string } | null {
+export function readJson(path: string): { ok: true; value: unknown } | { ok: false; error: string; unreadable?: true } | null {
   if (!existsSync(path)) return null;
+  let text: string;
   try {
-    return { ok: true, value: JSON.parse(readFileSync(path, 'utf8').replace(/^﻿/, '')) };
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    const code = isObj(e) && typeof e['code'] === 'string' ? e['code'] : 'error';
+    return { ok: false, error: `cannot be read: ${code}`, unreadable: true };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text.replace(/^\uFEFF/, '')) };
   } catch (e) {
     // Only where the error is: a parser's message can quote the file's text.
     const m = /position (\d+)|line (\d+) column (\d+)/.exec(e instanceof Error ? e.message : String(e));

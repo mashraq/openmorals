@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { installAgentHook } from '../src/adapters/install.js';
-import { codeModeOn, defaultSystemPaths, managedOnlySet, OURS } from '../src/doctor/hosts.js';
+import { codeModeOn, defaultSystemPaths, fixFailClosed, managedOnlySet, OURS } from '../src/doctor/hosts.js';
 import { doctorCommand, runDoctor } from '../src/doctor/index.js';
 import type { DoctorReport, SelfCli, SpawnResult, Spawner } from '../src/doctor/index.js';
 import { HOST_CAPABILITIES } from '../src/hosts/capabilities.js';
@@ -258,6 +258,8 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.equal(defaultSystemPaths('linux').claudeManagedDir, '/etc/claude-code');
     assert.equal(defaultSystemPaths('darwin').claudeManagedDir, '/Library/Application Support/ClaudeCode');
     assert.equal(defaultSystemPaths('win32').codexRequirements, null);
+    assert.equal(defaultSystemPaths('win32').claudeManagedDir, 'C:\\Program Files\\ClaudeCode');
+    assert.equal(defaultSystemPaths('win32', { ProgramFiles: 'D:\\Apps\\' }).claudeManagedDir, 'D:\\Apps\\ClaudeCode');
     assert.equal(defaultSystemPaths('linux').codexRequirements, '/etc/codex/requirements.toml');
   });
 
@@ -285,5 +287,168 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.ok(!managedOnlySet('# allow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('[features]\nallow_managed_hooks_only = true\n'));
     assert.ok(!managedOnlySet('allow_managed_hooks_only = false\n'));
+  });
+
+  // ---- review fixes: the hooks that actually run, managed precedence, --fix limits ----
+
+  const projectSettings = (dir: string): Settings => JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8')) as Settings;
+  const onlyPrompt = (s: Settings): Settings => ({ hooks: { UserPromptSubmit: s.hooks['UserPromptSubmit'] ?? [] } });
+  const noBlock = (s: Settings): Settings => {
+    const c = JSON.parse(JSON.stringify(s)) as Settings;
+    for (const ev of Object.values(c.hooks)) for (const e of ev) for (const h of e.hooks) delete h['onFailure'];
+    return c;
+  };
+  const fixOpts = (home: string) => ({ env: { PATH: BIN, OPENMORALS_HOME: join(home, 'om') }, home, platform: 'linux' as const, self: SELF, system: { claudeManagedDir: null, codexRequirements: null } });
+
+  it('allowManagedHooksOnly with only a managed prompt hook: no PreToolUse hook runs, so it is a problem', () => {
+    const dir = project();
+    const managed = tempDir('om-dh-managed');
+    writeJson(join(managed, 'managed-settings.json'), { allowManagedHooksOnly: true, ...onlyPrompt(projectSettings(dir)) });
+    const r = run(dir, { managed });
+    assert.equal(check(r, 'claude-code', /^PreToolUse hook$/)[0]?.status, 'problem');
+    assert.equal(check(r, 'claude-code', /^hooks that run$/)[0]?.status, 'note');
+    assert.ok(r.problems > 0);
+  });
+
+  it('allowManagedHooksOnly: the managed hooks decide whether a failure blocks, not the project ones', () => {
+    const dir = project();
+    const managed = tempDir('om-dh-managed');
+    writeJson(join(managed, 'managed-settings.json'), { allowManagedHooksOnly: true, ...noBlock(projectSettings(dir)) });
+    const r = run(dir, { managed });
+    assert.equal(check(r, 'claude-code', /^PreToolUse blocks on failure$/)[0]?.status, 'problem');
+    assert.ok(r.failOpenHosts.includes('claude-code'));
+  });
+
+  it('disableAllHooks in the user file with a partial managed hook: the managed hook alone is checked', () => {
+    const dir = project();
+    const home = tempDir('om-dh-home');
+    writeJson(join(home, '.claude', 'settings.json'), { disableAllHooks: true });
+    const managed = tempDir('om-dh-managed');
+    writeJson(join(managed, 'managed-settings.json'), onlyPrompt(projectSettings(dir)));
+    const r = run(dir, { home, managed });
+    assert.equal(check(r, 'claude-code', /^hooks switched off$/)[0]?.status, 'warn');
+    assert.equal(check(r, 'claude-code', /^PreToolUse hook$/)[0]?.status, 'problem');
+  });
+
+  it('managed drop-ins: the last file that sets a key wins', () => {
+    const dir = project();
+    const managed = tempDir('om-dh-managed');
+    writeJson(join(managed, 'managed-settings.json'), { disableAllHooks: false });
+    writeJson(join(managed, 'managed-settings.d', '50-lock.json'), { disableAllHooks: true });
+    let r = run(dir, { managed });
+    assert.equal(check(r, 'claude-code', /^hooks switched off$/)[0]?.status, 'problem');
+    writeJson(join(managed, 'managed-settings.d', '90-open.json'), { disableAllHooks: false });
+    r = run(dir, { managed });
+    assert.equal(check(r, 'claude-code', /^hooks switched off$/).length, 0);
+  });
+
+  it('a managed disableAllHooks false wins over a user true', () => {
+    const dir = project();
+    const home = tempDir('om-dh-home');
+    writeJson(join(home, '.claude', 'settings.json'), { disableAllHooks: true });
+    const managed = tempDir('om-dh-managed');
+    writeJson(join(managed, 'managed-settings.json'), { disableAllHooks: false });
+    const r = run(dir, { home, managed });
+    assert.equal(check(r, 'claude-code', /^hooks switched off$/).length, 0);
+    assert.equal(check(r, 'claude-code', /^PreToolUse blocks on failure$/)[0]?.status, 'ok');
+  });
+
+  it('Codex: a comment that names the hook does not count as a managed hook', () => {
+    const dir = tempDir('om-dh-codex2');
+    assert.ok(installAgentHook(dir, 'codex', {}).ok);
+    const req = join(tempDir('om-dh-req2'), 'requirements.toml');
+    writeFileSync(req, 'allow_managed_hooks_only = true\n# TODO: add openmorals hook codex as a managed hook\n');
+    const r = run(dir, { requirements: req });
+    assert.equal(check(r, 'codex', /^managed hooks only$/)[0]?.status, 'problem');
+  });
+
+  it('Grok Build reading the OpenMorals hook in .claude/settings.json counts as failing open; a hook only in the user file does not', () => {
+    const dir = project();
+    mkdirSync(join(dir, '.grok'), { recursive: true });
+    let r = run(dir);
+    const c = check(r, 'grok-build', /^hook$/)[0];
+    assert.equal(c?.status, 'warn');
+    assert.match(c?.detail ?? '', /\.claude\/settings\.json/);
+    assert.ok(r.failOpenHosts.includes('grok-build'));
+    // Only a prompt hook in the project file still counts.
+    const only = tempDir('om-dh-prompt');
+    writeJson(join(only, '.claude', 'settings.json'), onlyPrompt(projectSettings(dir)));
+    mkdirSync(join(only, '.grok'), { recursive: true });
+    r = run(only);
+    assert.equal(check(r, 'grok-build', /^hook$/)[0]?.status, 'warn');
+    // The hook only in the user file: Grok Build is not said to read it.
+    const empty = tempDir('om-dh-empty');
+    mkdirSync(join(empty, '.grok'), { recursive: true });
+    const home = tempDir('om-dh-home');
+    writeJson(join(home, '.claude', 'settings.json'), projectSettings(dir));
+    r = run(empty, { home });
+    assert.equal(check(r, 'grok-build', /^hook$/)[0]?.status, 'note');
+    assert.ok(!r.failOpenHosts.includes('grok-build'));
+  });
+
+  it('Code Mode: the fix names the file when the hook is not in this project', () => {
+    const dir = tempDir('om-dh-cm');
+    mkdirSync(join(dir, '.claude'), { recursive: true });
+    writeJson(join(dir, '.claude', 'settings.json'), {});
+    const home = tempDir('om-dh-home');
+    writeJson(join(home, '.claude', 'settings.json'), { ...noBlock(projectSettings(project())), env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } });
+    const r = run(dir, { home });
+    const c = check(r, 'claude-code', /^Code Mode$/)[0];
+    assert.equal(c?.status, 'warn');
+    assert.doesNotMatch(c?.fix ?? '', /--fix, or/);
+    assert.match(c?.fix ?? '', /settings\.json/);
+  });
+
+  it('--fix leaves a linked file alone and never changes the user settings from the home folder', () => {
+    const dir = project();
+    stripOnFailure(dir);
+    const outside = join(tempDir('om-dh-dotfiles'), 'settings.json');
+    writeFileSync(outside, readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'));
+    const linked = tempDir('om-dh-linked');
+    mkdirSync(join(linked, '.claude'));
+    symlinkSync(outside, join(linked, '.claude', 'settings.json'));
+    const before = readFileSync(outside, 'utf8');
+    const home = tempDir('om-dh-home');
+    let res = doctorCommand(['--fix', '--no-run'], { cwd: linked, ...fixOpts(home) });
+    assert.match(res.stdout, /left .*settings\.json alone: it is reached through a link/);
+    assert.equal(readFileSync(outside, 'utf8'), before);
+    // Run from the home folder: ~/.claude/settings.json is the user file.
+    const userHome = tempDir('om-dh-userhome');
+    mkdirSync(join(userHome, '.claude'));
+    writeFileSync(join(userHome, '.claude', 'settings.json'), before);
+    res = doctorCommand(['--fix', '--no-run'], { cwd: userHome, ...fixOpts(userHome) });
+    assert.match(res.stdout, /left .*settings\.json alone: it is your user settings/);
+    assert.equal(readFileSync(join(userHome, '.claude', 'settings.json'), 'utf8'), before);
+  });
+
+  it('--fix keeps the layout, refuses long numbers, sets a "continue" hook to block, fixes settings.local.json, and reports a write error', () => {
+    const dir = tempDir('om-dh-layout');
+    const settings = noBlock(projectSettings(project()));
+    const pre = first(settings, 'PreToolUse');
+    if (pre !== undefined) pre['onFailure'] = 'continue';
+    const bom = '﻿' + JSON.stringify(settings, null, '\t').replace(/\n/g, '\r\n') + '\r\n';
+    mkdirSync(join(dir, '.claude'), { recursive: true });
+    writeFileSync(join(dir, '.claude', 'settings.local.json'), bom);
+    writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({ ...settings, big: 12345678901234567890 }).replace('12345678901234567000', '12345678901234567890'));
+    const home = tempDir('om-dh-home');
+    const res = doctorCommand(['--fix', '--no-run', '--json'], { cwd: dir, ...fixOpts(home) });
+    const out = JSON.parse(res.stdout) as { fixed: { changes: { file: string; backup: string; changed: string[] }[]; skipped: { file: string; why: string }[] } };
+    assert.equal(out.fixed.changes.length, 1);
+    assert.match(out.fixed.changes[0]?.file ?? '', /settings\.local\.json$/);
+    assert.ok((out.fixed.changes[0]?.changed ?? []).some((c) => c.startsWith('PreToolUse: ')));
+    assert.deepEqual(out.fixed.skipped.map((x) => x.why), ['it holds a number too long to write back exactly']);
+    const local = readFileSync(join(dir, '.claude', 'settings.local.json'), 'utf8');
+    assert.ok(local.startsWith('﻿{\r\n\t"hooks"'), 'keeps the BOM, CRLF and tabs');
+    assert.ok(local.endsWith('}\r\n'));
+    assert.equal(first(JSON.parse(local.slice(1)) as Settings, 'PreToolUse')?.['onFailure'], 'block');
+    // A write that throws is reported, and the other files go on.
+    writeFileSync(join(dir, '.claude', 'settings.local.json'), bom);
+    const thrown = fixFailClosed(dir, new Date(), { read: (f) => readFileSync(f, 'utf8'), write: () => { throw Object.assign(new Error('no'), { code: 'EACCES' }); }, copy: () => undefined }, { home, userSettings: join(home, '.claude', 'settings.json') });
+    assert.ok(thrown.skipped.some((x) => /could not be written \(EACCES\)/.test(x.why)));
+    // settings.json is a folder: reported, no crash.
+    const odd = tempDir('om-dh-odd');
+    mkdirSync(join(odd, '.claude', 'settings.json'), { recursive: true });
+    const r2 = doctorCommand(['--fix', '--no-run'], { cwd: odd, ...fixOpts(home) });
+    assert.match(r2.stdout, /left .*settings\.json alone: it could not be read \(EISDIR\)/);
   });
 });
