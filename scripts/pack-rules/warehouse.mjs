@@ -3,10 +3,10 @@
 //
 // A database client counts only where a command starts (CLIPOS, as for the payment CLIs). A target is production
 // when one of PROD_NAMES stands as a whole segment (no letter or digit right before or after it) in the client's own
-// arguments, unquoted or in a quoted argument with no space in it (a host, a URL, a profile name), or in one of
-// ENV_VARS set just before the client. A statement is read inside the client's quoted arguments, or in a heredoc body
-// after it, up to WIN characters, stopping at a line that starts with another client or at a git, gh or glab command
-// after && || or ;.
+// arguments, unquoted or in a quoted argument with no space in it (a host, a URL, a profile name), in one of
+// ENV_VARS set just before the client, or in a backticked table reference inside a single-quoted statement. A
+// statement is read inside the client's quoted arguments, or in a heredoc body after it, up to WIN characters,
+// stopping at a line that starts with another client or at a git, gh or glab command after && || or ;.
 import { CLIPOS } from './clients.mjs';
 
 const BT = '`';
@@ -21,6 +21,9 @@ const PW = String.raw`(?<![a-z0-9])(?:` + PROD_NAMES.join('|') + String.raw`)(?!
 const SEGQ = String.raw`(?:\\[\s\S]|[^;&|\n\\'"]|'[^']*'|"(?:\\[\s\S]|[^"\\])*")`;
 // a production name as an unquoted word, or inside a quoted argument with no space in it (a host, a URL, a profile)
 const PWQ = '(?:' + PW + String.raw`|['"][^'"\s;&|]*?` + PW + String.raw`[^'"\s;&|]*['"])`;
+// a table reference in backticks, inside a single-quoted statement, whose project or database is a production name
+// (BigQuery's `analytics-prod.sales.orders`, MySQL's `prod_db`.`orders`)
+const PWBT = String.raw`'[^']*?` + BT + String.raw`[\w.:$-]*?` + PW + String.raw`[\w.:$-]*` + BT;
 
 const SQL_WORDS = String.raw`psql|mysql|mariadb|sqlcmd|clickhouse-client|clickhouse|trino|snowsql|snow|dbsqlcli|bq`;
 const CLIENTS = SQL_WORDS + String.raw`|databricks|dbt`;
@@ -35,7 +38,7 @@ function at(words, prod) {
   const w = '(?:' + words + ')';
   const head = '(?=' + w + String.raw`\s)` + CLIPOS;
   if (!prod) return head + w + String.raw`(?=\s)`;
-  return head + '(?:' + ENVPROD + '|(?=' + w + String.raw`\s` + SEGQ + '*?' + PWQ + '))' + w + String.raw`(?=\s)`;
+  return head + '(?:' + ENVPROD + '|(?=' + w + String.raw`\s` + SEGQ + '*?(?:' + PWQ + '|' + PWBT + ')))' + w + String.raw`(?=\s)`;
 }
 
 // a SQL client, with its statement-taking subcommand where it has one

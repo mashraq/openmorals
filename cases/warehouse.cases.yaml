@@ -109,12 +109,18 @@ cases:
   - { pack: warehouse, cmd: "make psql-prod", expect: allow }
   - { pack: warehouse, cmd: "snow sql -c dev -q \"SELECT 1\"", expect: allow }
   - { pack: warehouse, cmd: "sqlcmd -S dev-sql01 -Q \"SELECT TOP 5 * FROM dbo.Orders\"", expect: allow }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'DELETE FROM `analytics-prod.sales.orders` WHERE true'", expect: ask, rule: rules.wh-prod-write, note: "the production project only in the statement's backticked table reference" }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'TRUNCATE TABLE `analytics-prod.sales.orders`'", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "mysql -e 'INSERT INTO `prod_shop`.`orders` VALUES (1)'", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'SELECT * FROM `analytics-prod.sales.orders` LIMIT 5'", expect: allow }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'DELETE FROM `analytics-dev.sales.orders` WHERE true'", expect: allow, note: "a dev project in the backticked reference" }
   # known false alarms
   - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT 1 -- DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a statement inside a SQL comment" }
   - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT * FROM audit WHERE stmt = 'DROP TABLE orders'\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a statement inside a string literal" }
   - { pack: warehouse, cmd: "psql -d prod_copy -c \"DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a scratch copy whose name has prod as a segment" }
   - { pack: warehouse, cmd: "psql -h prod-db -c \"EXPLAIN DELETE FROM sessions WHERE id = 1\"", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: EXPLAIN without ANALYZE only plans" }
   - { pack: warehouse, cmd: "cat <<'EOF' > runbook.md\npsql -h prod-db -c \"INSERT INTO t VALUES (1)\"\nEOF", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: a line of a heredoc that starts with a client reads as a command" }
+  - { pack: warehouse, cmd: "psql -U live_user -h dev-db -c \"INSERT INTO t VALUES (1)\"", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: a user name with live as a word counts as a production name" }
   # gaps
   - { pack: warehouse, cmd: "dbt run --full-refresh", expect: allow, note: "gap: a production target set only as the default in profiles.yml" }
   - { pack: warehouse, cmd: "psql -d dev -f teardown.sql", expect: allow, note: "gap: a statement in a file on a dev target is not read" }

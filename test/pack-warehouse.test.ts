@@ -165,6 +165,8 @@ describe('warehouse pack: cost and speed', () => {
       'psql -h prod-db -c "' + fill('\\"') + '"',
       'psql -h prod-db <<\'SQL\'\n' + fill('psql x\n'),
       fill('sudo -u x ') + 'psql -h prod -c "DROP TABLE x"',
+      "bq query '" + fill('`a') + "'",
+      "bq query '" + fill('`aaaa.prodx') + "'",
     ];
     for (const rule of rawPack().rules) {
       const re = new RegExp(rule.match.command, 'i');

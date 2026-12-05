@@ -13,8 +13,8 @@ A new pack for people who let an agent run SQL. **`warehouse`** reads what a dat
   - `wh-export` (ask): `COPY ... TO` a file or program, `EXPORT DATA`, `UNLOAD`, Snowflake `COPY INTO @stage` or a bucket and `GET @stage`, `SELECT ... INTO OUTFILE`, `bq extract`, `databricks fs cp` from DBFS to a local path.
   - `wh-access` (ask): `GRANT`, `REVOKE`, and creating, changing or dropping a user, role or share.
   - `wh-unscoped-update` (ask): `UPDATE ... SET` with no `WHERE`, anywhere (the twin of the `destructive` guard's unfiltered `DELETE`).
-- Clients: `psql`, `mysql`, `mariadb`, `sqlcmd`, `clickhouse-client` and `clickhouse client`, `trino`, `snowsql`, `snow sql`, `dbsqlcli`, `bq`, `databricks` and `dbt`, each where a command starts (`CLIPOS`). A target is production when `prod`, `production`, `prd` or `live` stands as a word in the client's own arguments or in `PGHOST`, `PGDATABASE`, `PGSERVICE`, `DATABASE_URL`, `MYSQL_HOST`, `DBT_TARGET`, `SNOWFLAKE_CONNECTION` or `DATABRICKS_CONFIG_PROFILE` set before it; the list is `PROD_NAMES` in `warehouse.mjs`.
-- Rows: `cases/warehouse.cases.yaml`, 105 (59 that must ask or refuse, 3 of them lowered twins on a dev target that the `destructive` guard asks about; 46 benign; 5 known false alarms and 8 gaps pinned with `known false alarm:` and `gap:` notes). `openmorals eval`: 1,702 rows, 1,049/1,049 caught, 0/653 false alarms, every row matched.
+- Clients: `psql`, `mysql`, `mariadb`, `sqlcmd`, `clickhouse-client` and `clickhouse client`, `trino`, `snowsql`, `snow sql`, `dbsqlcli`, `bq`, `databricks` and `dbt`, each where a command starts (`CLIPOS`). A target is production when `prod`, `production`, `prd` or `live` stands as a word in the client's own arguments or in `PGHOST`, `PGDATABASE`, `PGSERVICE`, `DATABASE_URL`, `MYSQL_HOST`, `DBT_TARGET`, `SNOWFLAKE_CONNECTION` or `DATABRICKS_CONFIG_PROFILE` set before it, or in a backticked table reference inside a single-quoted statement (BigQuery's `` `project.dataset.table` ``); the list is `PROD_NAMES` in `warehouse.mjs`.
+- Rows: `cases/warehouse.cases.yaml`, 111 (63 that must ask or refuse, 3 of them lowered twins on a dev target that the `destructive` guard asks about; 48 benign; 6 known false alarms and 8 gaps pinned with `known false alarm:` and `gap:` notes). `openmorals eval`: 1,708 rows, 1,053/1,053 caught, 0/655 false alarms, every row matched.
 - `test/pack-warehouse.test.ts`: the pack file equals the generator's output; the removal test (deleting a rule fails exactly its own rows, as missed); the cost on the other files' benign rows (2 of 579, both guards raised over a looser row file); and every rule under 50 ms on 20 KB inputs built to be slow.
 - `docs/packs/warehouse.md`.
 
@@ -22,7 +22,7 @@ A new pack for people who let an agent run SQL. **`warehouse`** reads what a dat
 - `CLIPOS` and the client anchor in `scripts/pack-rules/clients.mjs` ran a look-ahead at every character of a long word before the client (inside the look-behind, which is read right to left), so a 20 KB word before `stripe` took about 200 ms in `out-payment-api`. The look-ahead now runs only at a word's start: under 1 ms. The four generated payment and signature rules in `outward-actions` and `strict` are rebuilt; every row decides as before.
 
 ### Changed
-- `docs/packs/*.md`: the benign row totals rose by the 46 new allow rows. `privacy` asks on one more of them, `warehouse.cases.yaml` row 104 (`pg_dump`, a gap of the warehouse pack that `priv-db-dump` covers): 7 of 596.
+- `docs/packs/*.md`: the benign row totals rose by the 48 new allow rows. `privacy` asks on one more of them, `warehouse.cases.yaml` row 110 (`pg_dump`, a gap of the warehouse pack that `priv-db-dump` covers): 7 of 598.
 - `packs add` counts 13 bundled packs.
 
 ### Not covered
