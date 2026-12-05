@@ -14,7 +14,7 @@ function write(path: string): Action {
   return { kind: 'write', path, tool: 'Write' };
 }
 
-describe('self-protect: the hook files of agents without an adapter (0.53.0)', () => {
+describe('self-protect: the hook files of agents without an adapter (0.54.0)', () => {
   const hooked = [
     '/work/app/.grok/hooks/guard.json',
     '/home/u/.grok/hooks/openmorals.json',

@@ -41,7 +41,7 @@ through `opts`: `home`, `tmpDirs`, `sandbox`, `probe`, `projectSecretFiles`;
   and paths listed in `sandbox.write.allow`. Inside the project, `.git/hooks`, `.git/config`,
   `openmorals.yaml`/`.yml`, `.claude/settings*.json` and the other agents' hook and plugin files
   (`.codex/hooks.json`, `.codex/config.toml`, `.gemini/settings.json`, `.opencode/plugins`,
-  `opencode.json(c)`, `.openclaw/plugins`, `openclaw.json`, and since 0.53.0 `.grok/hooks`,
+  `opencode.json(c)`, `.openclaw/plugins`, `openclaw.json`, and since 0.54.0 `.grok/hooks`,
   `.cursor/hooks.json` and `.agents/hooks.json`) stay read-only, so a sandboxed command cannot
   plant a hook or loosen its own rules. On Linux this covers only the ones that exist when the
   command starts.

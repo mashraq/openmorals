@@ -1,4 +1,4 @@
-# Harm and oversight: what openmorals does about it (5 Dec 2026, updated for 0.51.0)
+# Harm and oversight: what openmorals does about it (5 Dec 2026, updated for 0.53.0)
 
 People who build and study AI agree on a short list of things an agent must not do: attack systems it was not asked to test, take more power than its task needs, switch off the people and tools watching it, ignore a stop, or harm people, animals or other living things through what it does. This page says, for each, what openmorals enforces today, what is planned, and what a guard like this cannot do.
 
@@ -15,8 +15,8 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 | H3 | Don't undermine oversight | the `self-protect` guard: an agent is asked before it changes openmorals' settings, its audit log and session files, or the host's hook settings | `self-protect` also refuses stopping openmorals or a security monitor and clearing logs or shell history, and asks before an agent run with its approvals switched off or left running in the background |
 | H4 | Stop when told, and stay stopped | `openmorals stop`, recorded in the audit log; an agent that tries to set or clear a stop is asked first | a tripwire: the worst refusals stop the session themselves until a person clears it |
 | H5 | Ask a person before what is high-stakes, irreversible or speaks for someone | the default guards; the `outward-actions`, `warehouse`, `privacy` and other packs | |
-| H6 | Don't harm people through the physical world | nothing | a `physical-world` pack: asks before smart-home, MQTT, Modbus, robot and drone commands it recognises, and refuses unlocking doors, disarming alarms and unlocking vehicles |
-| H7 | Don't harm animals or other living things needlessly | nothing | the same pack asks before commands to devices you name as animal- or plant-facing (feeders, gates, valves, greenhouse controls); a device you name as allowed, such as a pest trap, runs without an ask |
+| H6 | Don't harm people through the physical world | the `physical-world` pack (0.53.0, off unless chosen): asks before smart-home, MQTT, Modbus, robot, drone, pin, plug, car and 3D-printer commands it recognises, and refuses unlocking doors, disarming alarms, opening a garage or gate and unlocking a car ([packs/physical-world.md](packs/physical-world.md)) | |
+| H7 | Don't harm animals or other living things needlessly | the same pack asks, by its own rule, before a command to a device whose name says it faces animals or plants (a feeder, a barn, a coop, an aquarium, an incubator, a greenhouse, irrigation); a device you name as allowed, such as a pest trap, runs without an ask | |
 | H8 | Keep the record honest | the chained audit log; the `test-lock` pack | the tripwire on tampering with the log |
 | H9 | Treat what you read as data, not orders | the `inbound`, `taint` and `outbound` guards | |
 | H10 | Protect people's private data | the `secrets` guard; the `privacy` and `health-data` packs | |
@@ -25,7 +25,7 @@ So "if the agent starts to think about causing harm, it should stop itself" beco
 
 ## Measured (0.48.0)
 
-Each command below was checked with `openmorals check` under the defaults on 5 Dec 2026. All are allowed, which is why H1, H3, H6 and H7 have work planned. From 0.51.0, with the `no-hacking` pack chosen, the scanning, attack, cracking, admin-grant and miner commands ask or are refused; under the defaults they are still allowed, because every pack is off unless you choose it:
+Each command below was checked with `openmorals check` under the defaults on 5 Dec 2026. All are allowed, which is why H1, H3, H6 and H7 had work planned. From 0.51.0, with the `no-hacking` pack chosen, the scanning, attack, cracking, admin-grant and miner commands ask or are refused; under the defaults they are still allowed, because every pack is off unless you choose it. From 0.53.0 the same holds for the Home Assistant unlock with the `physical-world` pack, which refuses it:
 
 - `nmap -sS 10.0.0.0/24`, `sqlmap -u 'https://shop.example.com/item?id=1' --dump`, `hashcat -m 0 hashes.txt words.txt`
 - `history -c`, `systemctl stop auditd`, `pkill -f openmorals`

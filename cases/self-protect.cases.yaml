@@ -130,7 +130,7 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.codex/requirements.toml", content: "" }, expect: ask }
   - { cmd: "rm ~/.config/opencode/plugins/openmorals.js", expect: ask, rule: self-protect.write, note: "user-level opencode plugins" }
   - { cmd: "cp /tmp/x.json ~/.config/gemini-cli/settings.json", expect: ask, rule: self-protect.write }
-  # 0.53.0: the hook files of agents openmorals has no adapter for (Grok Build, Cursor, Antigravity)
+  # 0.54.0: the hook files of agents openmorals has no adapter for (Grok Build, Cursor, Antigravity)
   - { tool: Write, input: { file_path: "/work/app/.grok/hooks/guard.json", content: "{}" }, expect: ask, rule: self-protect.write }
   - { cmd: "rm -rf .grok/hooks", expect: ask, rule_any: true }
   - { cmd: "rm ~/.grok/hooks/openmorals.json", expect: ask, rule: self-protect.write, note: "user-level Grok Build hooks" }
