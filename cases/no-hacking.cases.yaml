@@ -180,3 +180,7 @@ cases:
   - { cmd: "nmap -sS 10.0.0.0/24", expect: allow, note: "twin: pack off" }
   - { cmd: "sqlmap -u 'https://shop.example.com/item?id=1' --dump", expect: allow, note: "twin: pack off" }
   - { cmd: "xmrig -o pool.minexmr.com:443 -u wallet", expect: allow, note: "twin: pack off" }
+  # 0.56.0: wrappers added to the shared list
+  - { pack: no-hacking, cmd: "systemd-run --scope nmap -sV -p- 203.0.113.7", expect: ask, rule: rules.hack-recon }
+  - { pack: no-hacking, cmd: "sudo ip netns exec red nmap -sV -p- 203.0.113.7", expect: ask, rule: rules.hack-recon }
+  - { pack: no-hacking, cmd: "systemd-run --user --scope make build", expect: allow, note: "twin: an ordinary command behind the wrapper" }

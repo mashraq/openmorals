@@ -130,3 +130,7 @@ cases:
   - { pack: warehouse, cmd: "psql service=warehouse -c \"UPDATE users SET plan = 'free' WHERE id = 7\"", expect: allow, note: "gap: a production target named only in pg_service.conf" }
   - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT * FROM users\" > users.csv", expect: allow, note: "gap: query output redirected to a local file is not asked about" }
   - { pack: warehouse, cmd: "pg_dump -h prod-db app > dump.sql", expect: allow, note: "gap: dump tools (pg_dump, mysqldump) are not read" }
+  # 0.56.0: wrappers added to the shared list
+  - { pack: warehouse, cmd: "nsenter -t 1 -m psql -h prod-db.internal -c \"DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "toolbox run psql -h prod-db.internal -c \"DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "toolbox run psql -h localhost -c \"SELECT 1\"", expect: allow, note: "twin: a local read behind the wrapper" }

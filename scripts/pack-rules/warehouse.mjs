@@ -48,7 +48,7 @@ function sqlAt(prod) {
 
 /** The statement, read in the client's quoted arguments or in a heredoc body after it. */
 function stmt(kw) {
-  return '(?=' + SEGQ + String.raw`*?(?:'[^']*?|"(?:\\[\\"]|[^"])*?)(?:` + kw + ')|' + SEGQ + String.raw`*?<<[^\n]*\n` + WANY + '{0,' + WIN + '}?(?:' + kw + '))';
+  return '(?=' + SEGQ + String.raw`*?(?:'[^']*?|"(?:\\[\\"]|[^"])*?)(?:` + kw + ')|' + SEGQ + String.raw`*?(?<!<)<<(?!<)[^\n]*\n` + WANY + '{0,' + WIN + '}?(?:' + kw + '))';
 }
 // the rest of the client's own command segment holds this
 function seg(s) {
@@ -82,11 +82,11 @@ export const WAREHOUSE = {
     at('databricks', true) + String.raw`(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:fs\s+rm\b` + seg(String.raw`\s(?:-r|--recursive)(?=\s|$)`) + String.raw`|(?:tables|schemas|catalogs)\s+delete\b)`,
     at('dbt', true) + String.raw`(?:\s+-\S+)*\s+(?:run|build|seed)\b` + seg(String.raw`\s--full-refresh(?=\s|$)`),
   ].join('|'),
+  // Each client's alternatives share one CLIPOS: V8 stops optimising a pattern over 20 KB (kRegExpTooLargeToOptimize),
+  // and with one CLIPOS per alternative this rule passed it in 0.56.0 and ran three times slower on long input.
   'wh-prod-write': [
-    sqlAt(true) + stmt(WRITE_SQL),
-    sqlAt(true) + seg(UNREAD),
-    at('bq', true) + String.raw`(?:\s+-\S+)*\s+(?:load|cp|insert|mk|update)\b`,
-    at('bq', true) + String.raw`(?:\s+-\S+)*\s+query\b` + seg(String.raw`\s--destination_table\b`),
+    sqlAt(true) + '(?:' + stmt(WRITE_SQL) + '|' + seg(UNREAD) + ')',
+    at('bq', true) + String.raw`(?:\s+-\S+)*\s+(?:(?:load|cp|insert|mk|update)\b|query\b` + seg(String.raw`\s--destination_table\b`) + ')',
     at('dbt', true) + String.raw`(?:\s+-\S+)*\s+(?:run|build|seed|snapshot|run-operation)\b`,
     at('databricks', true) + String.raw`(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+jobs\s+(?:run-now|submit)\b`,
   ].join('|'),
