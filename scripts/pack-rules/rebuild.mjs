@@ -1,11 +1,12 @@
 // Rebuilds the generated `command:` of the payment and signature rules in packs/outward-actions.yaml and
-// packs/strict.yaml from clients.mjs. Usage: node scripts/pack-rules/rebuild.mjs [--print]
+// packs/strict.yaml from clients.mjs, and every rule of packs/warehouse.yaml from warehouse.mjs. Usage: node scripts/pack-rules/rebuild.mjs [--print]
 // --print writes the generated sources as JSON instead of changing the packs (for review).
 // Never edit these rules' `command:` by hand; change a list here, rebuild, then run the case rows (cases/).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cw, CLIPOS } from './clients.mjs';
+import { WAREHOUSE } from './warehouse.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -26,6 +27,7 @@ const SIGN = cw(String.raw`docusign\.(?:net|com)/restapi/v2(?:\.1)?/accounts/[^/
 export const RULES = {
   'outward-actions': { 'out-payment-api': PAYMENT, 'out-send-for-signature': SIGN },
   strict: { 'deny-payment-api': PAYMENT, 'ask-send-for-signature': SIGN },
+  warehouse: WAREHOUSE,
 };
 
 function setCommand(text, id, src) {
