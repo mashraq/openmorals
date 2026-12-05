@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.48.0
+  npm install -g openmorals@0.48.1
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -175,6 +175,8 @@ $ openmorals audit --tail 2
 Since 0.8.0 each line is numbered within its session and carries the hash of the line before it. `openmorals audit verify` reports an edited, deleted or cut-off line and a session whose state was reset, and `openmorals audit --run <id>` summarises the records of one run (set `OPENMORALS_RUN=<id>` for the agents). This finds careless loss and edits; it does not stop a program running as you from rewriting the log and recomputing every hash. Details and limits: [docs/audit.md](docs/audit.md).
 
 `openmorals audit oversight` (0.39.0) reads the log as a record of your oversight: how often you were asked, how often the asked call then ran, which rules you approve almost every time (candidates for an allow, if you choose; no rule changes on its own), calls refused because you stopped the session, and your stops and clears, which `openmorals stop` now records. It prints reasons to look, never a pass: evidence, not compliance. Details: [docs/oversight.md](docs/oversight.md).
+
+What openmorals does, and does not do, about the harms AI safety frameworks agree on (attacks on systems, power grabs, switching off oversight, ignoring a stop, harm through the physical world or to animals), with what was measured and what is only planned: [docs/harm-and-oversight.md](docs/harm-and-oversight.md). It judges actions, not thoughts.
 
 `openmorals audit --run <id>` also prints a run card (0.40.0): the run's tool calls, tokens and sub-agent runs from its run folder, the files and test files it wrote, its `git commit`s, and a "no check recorded" line when it wrote files with no test run, order check or diff-class in its records (a line to read, never a failure). `openmorals audit touched <glob>` lists every record that named a path under the glob, such as held-out scenarios, grouped by run, and says what the hook cannot see. A recipe for an agent loop on an existing product: [docs/brownfield.md](docs/brownfield.md).
 
