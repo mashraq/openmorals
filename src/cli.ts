@@ -1211,13 +1211,21 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-const isHook = process.argv[2] === 'hook';
+// The command and its adapter as parseArgs reads them, so a hook run with options before `hook` also fails closed.
+const { positional: hookWords } = (() => {
+  try {
+    return parseArgs(process.argv.slice(2));
+  } catch {
+    return { positional: [] as string[] };
+  }
+})();
+const isHook = hookWords[0] === 'hook';
 
 function crashed(e: unknown): void {
   const message = e instanceof Error ? e.message : String(e);
   if (isHook) {
     const base: Verdict = { decision: 'ask', rule: 'engine.error', reason: `openmorals crashed (${message}) and fails closed` };
-    const r = hookFailOutput(process.argv[3], process.argv.includes('--unattended') || isUnattended(process.env) ? unattendedVerdict(base) : base);
+    const r = hookFailOutput(hookWords[1], process.argv.includes('--unattended') || isUnattended(process.env) ? unattendedVerdict(base) : base);
     if (r !== null) out(r);
     process.exitCode = 0;
   } else {

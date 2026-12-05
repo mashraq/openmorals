@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.49.0
+  npm install -g openmorals@0.50.0
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -83,7 +83,7 @@ This does two things:
 
 `init` refuses to install a hook it cannot find (0.41.2). Before it writes anything it looks up the hook command's program the way a non-interactive shell does: on PATH, or by its full path. Folders a package runner such as `npx` adds to PATH for one run do not count, and a hook run through a package runner is refused. If the program is not found, `init` writes nothing, exits 1 and prints the full command to use instead, for example `openmorals init --hook-command "/usr/local/bin/node /path/to/openmorals/dist/src/cli.js hook claude-code"`. A command whose words depend on the shell (a variable, `&&`) cannot be checked without running it, so `init` writes it and warns. When `init` finds the program on PATH it prints the full path it found: an agent started from a desktop launcher may see a different PATH from your terminal, and the full path works for both. `openmorals doctor` checks the PATH it is run with. On Windows this check has not been run.
 
-To check that the guard is really live (hook installed, blocks on failure, command found, and a self-test on three made-up calls), run `openmorals doctor`. How openmorals fits Claude Code's own permission modes and sandbox: [docs/host-settings.md](docs/host-settings.md).
+To check that the guard is really live (hook installed, blocks on failure, command found, and a self-test on three made-up calls), run `openmorals doctor`. It also reports settings that switch the hook off or let a call run when the hook fails, on each agent it finds (0.50.0), and `openmorals doctor --fix` sets the agent's own fail-closed switch on the OpenMorals hooks in this project. How openmorals fits Claude Code's own permission modes and sandbox: [docs/host-settings.md](docs/host-settings.md).
 
 ### How the hook works
 

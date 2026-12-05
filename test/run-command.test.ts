@@ -61,7 +61,7 @@ function setup(kind: 'claude' | 'codex' | 'none' = 'claude') {
       calls.push({ file, args, options });
       return answer;
     },
-    doctor: { home, spawn: goodHook, self: SELF },
+    doctor: { home, spawn: goodHook, self: SELF, system: { claudeManagedDir: null, codexRequirements: null } },
     ...over,
   });
   return {
@@ -107,9 +107,18 @@ describe('openmorals run (0.44.0)', () => {
     assert.ok(!existsSync(join(s.dir, 'runs')), 'no run was set up');
   });
 
+  it('says a setting stops the hook, not to run init, when that is the only problem', async () => {
+    const s = setup();
+    mkdirSync(join(s.home, 'claude'), { recursive: true });
+    writeFileSync(join(s.home, 'claude', 'settings.json'), JSON.stringify({ disableAllHooks: true }));
+    assert.equal(await runCommand(['--', 'claude'], s.deps()), RUN_REFUSED_EXIT);
+    assert.match(s.stderr(), /a setting stops the claude-code hook in .*:\n  hooks switched off: disableAllHooks is true/);
+    assert.doesNotMatch(s.stderr(), /Install it with/);
+  });
+
   it('refuses when the Claude Code hook is installed but does not start or does not block on failure', async () => {
     const s = setup();
-    assert.equal(await runCommand(['--', 'claude'], s.deps({ doctor: { home: s.home, spawn: deadHook, self: SELF } })), RUN_REFUSED_EXIT);
+    assert.equal(await runCommand(['--', 'claude'], s.deps({ doctor: { home: s.home, spawn: deadHook, self: SELF, system: { claudeManagedDir: null, codexRequirements: null } } })), RUN_REFUSED_EXIT);
     assert.match(s.stderr(), /self-test: harmless tool call \(ls\): exited 1/);
     const t = setup();
     const f = join(t.proj, '.claude', 'settings.json');
@@ -125,6 +134,7 @@ describe('openmorals run (0.44.0)', () => {
     writeFileSync(f, readFileSync(f, 'utf8').replace(/openmorals hook claude-code/g, 'X=$Y openmorals hook claude-code'));
     assert.equal(await runCommand(['--', 'claude'], s.deps()), RUN_REFUSED_EXIT);
     assert.match(s.stderr(), /self-test: did not run/);
+    assert.match(s.stderr(), /is not installed or does not start/, 'a skipped self-test is not called a setting');
     assert.equal(s.calls.length, 0);
   });
 
