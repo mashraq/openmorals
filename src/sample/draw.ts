@@ -14,7 +14,7 @@ import { parseAuditLine } from '../audit.js';
 import type { VerifyFinding, VerifyProblemKind, VerifyResult } from '../audit-verify.js';
 import { chainKey } from '../audit-verify.js';
 import { STOP_SESSION } from '../tokens/stop.js';
-import { STOP_TRIP_RULE } from '../tokens/trip.js';
+import { STOP_TRIP_FAILED_RULE, STOP_TRIP_RULE } from '../tokens/trip.js';
 import type { Decision } from '../types.js';
 
 export type SampleBy = 'run' | 'session';
@@ -244,7 +244,7 @@ export function scanLog(text: string, by: SampleBy): LogScan {
     // The person's own stops and clears (0.39.0) are not agent calls to sample.
     if (session === SAMPLE_SESSION || (session === STOP_SESSION && r.source === 'openmorals')) return;
     // Nor is a tripwire's stop record (0.57.0), written beside the refusal that tripped it.
-    if (r.rule === STOP_TRIP_RULE && r.tool === 'stop') return;
+    if ((r.rule === STOP_TRIP_RULE || r.rule === STOP_TRIP_FAILED_RULE) && r.tool === 'stop') return;
     let id: string;
     if (by === 'run') {
       if (r.v !== 2 || r.run === undefined) {

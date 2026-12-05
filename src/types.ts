@@ -6,6 +6,17 @@ export function decisionRank(d: Decision): number {
   return d === 'deny' ? 2 : d === 'ask' ? 1 : 0;
 }
 
+/**
+ * The winner of several verdicts on one call, carrying every tripwire rule any of their refusals named (0.57.0): a stop
+ * rule on a second action, path or shell reading trips the session even when another refusal is the one reported.
+ */
+export function withAllTrips(winner: Verdict, all: readonly Verdict[]): Verdict {
+  if (winner.decision !== 'deny') return winner;
+  const trips = [...new Set(all.filter((v) => v.decision === 'deny').flatMap((v) => v.trips ?? []))];
+  if (trips.length === 0 || (winner.trips !== undefined && trips.length === winner.trips.length)) return winner;
+  return { ...winner, trips };
+}
+
 export function strictest(a: Decision, b: Decision): Decision {
   return decisionRank(b) > decisionRank(a) ? b : a;
 }
@@ -100,6 +111,11 @@ export interface Verdict {
   decision: Decision;
   rule: string;
   reason: string;
+  /**
+   * The tripwire rules among this verdict's refusals (0.57.0), present only when one refused: a stop rule trips even
+   * when another refusal is the one the verdict names. An ask that a host later turns into a refusal carries none.
+   */
+  trips?: string[];
 }
 
 export interface SessionState {

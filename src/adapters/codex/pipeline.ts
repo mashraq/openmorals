@@ -15,7 +15,7 @@ import type { SessionMemory } from '../../session.js';
 import type { TaintContext, TaintEvent } from '../../taint/index.js';
 import type { InboundOutcome } from '../../inbound/index.js';
 import type { Outcome } from '../../loop/index.js';
-import { decisionRank, strictest } from '../../types.js';
+import { decisionRank, strictest, withAllTrips } from '../../types.js';
 import { scanOutbound } from '../../inbound/outbound.js';
 import { handoffOf } from '../../inbound/handoff.js';
 import { UNKNOWN_TOOL_RULE, noteToolAsked, withUnknownToolNote } from '../known-tools.js';
@@ -92,15 +92,18 @@ function judgeReadings(action: Action, platform: NodeJS.Platform, load: BylawsLo
   const readings = readingsOf(action, platform);
   let best: Verdict | null = null;
   let from: Action = action;
+  const all: Verdict[] = [];
   for (const r of readings) {
     const d = decide(r, load, state, BUILTIN_GUARDS, where);
     const v = session === null ? d : combineVerdict(d, sessionFindings(r, session.memory, session.bylaws, session.ctx));
+    all.push(v);
     if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) {
       best = v;
       from = r;
     }
   }
   if (best === null) return NO_OBJECTION;
+  best = withAllTrips(best, all);
   if (from === action || from.kind !== 'exec') return best;
   return { ...best, reason: `${best.reason} (read as a command for ${DIALECT_LABEL[from.shell]}: on Windows openmorals reads a command in every shell the host may use and keeps the strictest answer)` };
 }
@@ -157,7 +160,7 @@ export function combineVerdicts(verdicts: readonly Verdict[]): Verdict {
   for (const v of verdicts) {
     if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
   }
-  return best ?? NO_OBJECTION;
+  return best === null ? NO_OBJECTION : withAllTrips(best, verdicts);
 }
 
 export function reasonText(v: Verdict): string {

@@ -82,11 +82,14 @@ A refusal can stop the session, not only the call. A rule with `stop: true` (a d
 - Each trip writes one `stop.trip` record to the audit log beside the refusal; `openmorals audit oversight` counts it as a stop ("stops: 0 set, 1 tripped, 0 cleared") and lists the session under `still-stopped` until you clear it.
 - A project file can switch it on, lower `after_denies` or add `stop: true` to a rule; it cannot raise the count or drop `stop: true` from your own rule.
 - Since 0.57.0 a stop (yours or a tripwire's) holds on Codex, Gemini CLI, opencode and OpenClaw too; before, only Claude Code and the embedded check refused a stopped session's calls.
-- Under `--unattended` every ask is a refusal, so `after_denies` counts those too.
+- Under `--unattended` every ask is a refusal, so `after_denies` counts those too, as it counts a held ask of `openmorals defer`; neither trips through a rule's `stop`.
+- The count starts again at 0 when the session is stopped, so after you clear it the session gets `after_denies` more refusals.
+- A stop rule trips even when another refusal on the same call is the one the reason names (`rm README.md; xmrig ...` names the first refusal and still stops), including on another path, file or shell reading of the same call, and while a bylaws file is invalid.
+- The stop file is changed under a lock (`stop.json.lock`), so a trip and your own `openmorals stop` or `--clear` cannot drop each other's change. If the file cannot be written, the refusal says so and the audit record is `stop.trip-failed`, which oversight reports as a reason to look.
 
 Its cost: a false alarm on a tripwire rule stops the session instead of refusing one call. The pack docs name the known false alarms of their tripwire rules ([no-hacking](packs/no-hacking.md#known-false-alarms), [physical-world](packs/physical-world.md#known-false-alarms)). To keep a pack's refusal without the stop, remove `stop: true` from that rule in your copy.
 
-**Not covered.** A session the host gives no id is counted but never stopped (openmorals could not name it). When two refusals tie on one call, only the one the guard reports can trip. The tripwire stops one session, not a run; `openmorals stop --run` still stops a whole run.
+**Not covered.** A session the host gives no id is counted but never stopped (openmorals could not name it). The tripwire stops one session, not a run; `openmorals stop --run` still stops a whole run.
 
 **Not built: a separate allowance for monitoring loops.** An agent that polls (checks a build, waits on a reply) spends a model turn on each poll, so its polls are ordinary tool calls and tokens and belong in the same budget. Where polling is the job, use the host's own background tasks or monitor tools, which wait without model turns, and raise `tool_calls` if you need to.
 

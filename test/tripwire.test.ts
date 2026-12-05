@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runClaudeCodeHook } from '../src/adapters/claude-code.js';
 import { runCodexHook } from '../src/adapters/codex/index.js';
+import { runGeminiHook } from '../src/adapters/gemini-cli/index.js';
+import { runOpenclawHook } from '../src/adapters/openclaw/index.js';
+import { runOpencodeHook } from '../src/adapters/opencode/index.js';
 import { parseAuditLine } from '../src/audit.js';
+import { replaySkip } from '../src/audit-replay.js';
 import { verifyAuditText } from '../src/audit-verify.js';
 import { DEFAULT_BYLAWS, parseBylaws as validateBylaws } from '../src/bylaws.js';
 import { guardCall } from '../src/embed.js';
@@ -12,8 +16,8 @@ import { summarizeOversightText } from '../src/oversight.js';
 import { loosenings, tighten } from '../src/packs/compare.js';
 import { loadSession } from '../src/state.js';
 import { stopCommand } from '../src/tokens/command.js';
-import { readStop, stopVerdict } from '../src/tokens/stop.js';
-import { STOP_TRIP_RULE, tripLine, tripwire } from '../src/tokens/trip.js';
+import { clearStop, readStop, stopPath, stopSessions, stopVerdict } from '../src/tokens/stop.js';
+import { STOP_TRIP_FAILED_RULE, STOP_TRIP_RULE, tripLine, tripwire } from '../src/tokens/trip.js';
 import type { Bylaws } from '../src/types.js';
 import { EMPTY_STATE } from '../src/types.js';
 import { REPO_ROOT, tempDir } from './helpers.js';
@@ -168,6 +172,143 @@ describe('the tripwire (0.57.0, P-42)', () => {
     assert.equal(g('ls').decision, 'allow');
     assert.match(g('psql prod-db').reason, /This session is stopped: rules\.no-prod/);
     assert.equal(g('ls').rule, 'budget.stopped');
+  });
+
+  it('a stop rule trips even when another refusal is the one the verdict names', () => {
+    const home = tempDir('trip-home');
+    const proj = project(`version: 1
+rules:
+  - id: no-readme
+    match: { command: "README" }
+    decision: deny
+    reason: Leave the readme alone.
+  - id: no-prod
+    match: { command: "prod-db" }
+    decision: deny
+    reason: Production is off limits.
+    stop: true
+`);
+    const env = { OPENMORALS_HOME: home };
+    const r = runClaudeCodeHook(JSON.stringify({ session_id: 'h1', cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'cat README; psql prod-db' } }), { env, cwd: proj });
+    assert.equal(r.verdict.rule, 'rules.no-readme', 'the first refusal is still the one named');
+    assert.match(r.verdict.reason, /This session is stopped: rules\.no-prod\./);
+    assert.equal(stopVerdict(home, 'h1')?.rule, 'budget.stopped');
+  });
+
+  it('a refusal built outside the engine trips only by a built-in rule, never by a stop rule of the same name', () => {
+    const dir = tempDir('trip-unit');
+    const b = bylaws(RULE(true));
+    // an ask of a rule named like the stop rule, turned into a refusal by an unattended session, carries no trips
+    const r = tripwire({ dir, session: 'u1', verdict: { decision: 'deny', rule: 'rules.no-prod', reason: 'unattended' }, bylaws: b, state: EMPTY_STATE });
+    assert.equal(r.trip, null);
+    assert.equal(stopVerdict(dir, 'u1'), null);
+    const t = tripwire({ dir, session: 'u1', verdict: { decision: 'deny', rule: 'rules.no-prod', reason: 'no', trips: ['rules.no-prod'] }, bylaws: b, state: EMPTY_STATE });
+    assert.equal(t.trip?.rule, STOP_TRIP_RULE);
+    assert.equal(t.trip?.written, true);
+  });
+
+  it('the count starts again after a trip, so a cleared session gets after_denies refusals more', () => {
+    const home = tempDir('trip-home');
+    const proj = project(`${RULE(false)}guards:\n  stop:\n    after_denies: 2\n`);
+    const env = { OPENMORALS_HOME: home };
+    const call = (command: string): ReturnType<typeof runClaudeCodeHook> => runClaudeCodeHook(JSON.stringify({ session_id: 'r1', cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), { env, cwd: proj });
+    call('psql prod-db');
+    assert.match(call('psql prod-db').verdict.reason, /This session is stopped/);
+    assert.equal(loadSession('r1', home).state.denies ?? 0, 0);
+    assert.equal(stopCommand(['--clear', 'r1'], { env }).exitCode, 0);
+    assert.doesNotMatch(call('psql prod-db').verdict.reason, /This session is stopped/, 'one refusal after a clear does not trip again');
+    assert.equal(call('ls').verdict.decision, 'allow');
+  });
+
+  it('when the stop file cannot be written the record says so, oversight does not count it as stopped, and the turn still ends', () => {
+    const home = tempDir('trip-home');
+    // the stop file is written through a temporary file named by this process; a folder in its place fails the write
+    mkdirSync(join(home, `stop.json.${process.pid}.tmp`), { recursive: true });
+    const proj = project(RULE(true));
+    const env = { OPENMORALS_HOME: home };
+    const r = runClaudeCodeHook(JSON.stringify({ session_id: 'w1', cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'psql prod-db' } }), { env, cwd: proj });
+    assert.equal(r.verdict.decision, 'deny');
+    assert.match(r.verdict.reason, /could not stop this session/);
+    const out = JSON.parse(r.stdout) as Record<string, unknown>;
+    assert.equal(out['continue'], false);
+    assert.match(String(out['stopReason']), /could not be saved/);
+    const text = readFileSync(join(home, 'audit.jsonl'), 'utf8');
+    const recs = text.split('\n').filter((l) => l.trim() !== '').map((l) => parseAuditLine(l)).filter((x): x is Exclude<ReturnType<typeof parseAuditLine>, { error: string }> => !('error' in x));
+    assert.deepEqual(recs.filter((x) => x.tool === 'stop').map((x) => x.rule), [STOP_TRIP_FAILED_RULE]);
+    const s = summarizeOversightText(text, verifyAuditText(text));
+    assert.equal(s.stops_tripped, 0);
+    assert.ok(s.notes.some((n) => n.kind === 'trip-not-written' && n.detail.includes('w1')));
+    assert.ok(!s.notes.some((n) => n.kind === 'still-stopped'));
+  });
+
+  it('a replay skips the trip records: they are the guard\'s act, not calls', () => {
+    const home = tempDir('trip-home');
+    const proj = project(RULE(true));
+    runClaudeCodeHook(JSON.stringify({ session_id: 'p1', cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'psql prod-db' } }), { env: { OPENMORALS_HOME: home }, cwd: proj });
+    const recs = auditLines(home).filter((x): x is Exclude<typeof x, { error: string }> => !('error' in x));
+    const trip = recs.find((x) => x.rule === STOP_TRIP_RULE);
+    assert.ok(trip !== undefined);
+    assert.equal(replaySkip(trip), 'not-a-tool-call');
+    assert.equal(replaySkip(recs.find((x) => x.rule === 'rules.no-prod')!), null, 'the refusal itself is still replayed');
+  });
+
+  it('the stop file changes under a lock: a stale lock is taken over and no lock is left behind', () => {
+    const dir = tempDir('trip-lock');
+    stopSessions(dir, 'a');
+    const lock = `${stopPath(dir)}.lock`;
+    writeFileSync(lock, '');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lock, old, old);
+    stopSessions(dir, 'b');
+    assert.equal(existsSync(lock), false);
+    const f = readStop(dir) as { sessions: Record<string, string> };
+    assert.deepEqual(Object.keys(f.sessions).sort(), ['a', 'b'], 'the second stop kept the first');
+    clearStop(dir, 'a');
+    assert.deepEqual(Object.keys((readStop(dir) as { sessions: Record<string, string> }).sessions), ['b']);
+    assert.equal(existsSync(lock), false);
+  });
+
+  it('Gemini CLI, opencode and OpenClaw trip and honour the stop too', () => {
+    const home = tempDir('trip-home');
+    const proj = project(RULE(true));
+    const env = { OPENMORALS_HOME: home };
+    const gm = (command: string): string => runGeminiHook(JSON.stringify({ session_id: 'gm-1', cwd: proj, hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command } }), { env }).verdict.rule;
+    assert.equal(gm('psql prod-db'), 'rules.no-prod');
+    assert.equal(gm('ls'), 'budget.stopped');
+    const oc = (command: string): string => runOpencodeHook(JSON.stringify({ event: 'tool.execute.before', sessionID: 'oc-1', callID: 'c1', tool: 'bash', args: { command }, cwd: proj }), { env }).verdict.rule;
+    assert.equal(oc('psql prod-db'), 'rules.no-prod');
+    assert.equal(oc('ls'), 'budget.stopped');
+    const cl = (command: string): string => runOpenclawHook(JSON.stringify({ event: 'before_tool_call', sessionId: 'cl-1', cwd: proj, toolName: 'exec', toolCallId: 'x1', params: { command } }), { env }).verdict.rule;
+    assert.equal(cl('psql prod-db'), 'rules.no-prod');
+    assert.equal(cl('ls'), 'budget.stopped');
+    const f = readStop(home) as { sessions: Record<string, string> };
+    assert.deepEqual(Object.keys(f.sessions).sort(), ['cl-1', 'gm-1', 'oc-1']);
+  });
+
+  it('a stop rule on a second path of one call trips, and so does a stop rule while a bylaws file is invalid', () => {
+    const home = tempDir('trip-home');
+    const proj = project(`version: 1
+rules:
+  - id: no-notes
+    match: { path: "notes.txt" }
+    decision: deny
+    reason: No notes.
+  - id: no-keys
+    match: { path: "prodkey.pem" }
+    decision: deny
+    reason: No keys.
+    stop: true
+`);
+    const env = { OPENMORALS_HOME: home };
+    const r = runGeminiHook(JSON.stringify({ session_id: 'mp-1', cwd: proj, hook_event_name: 'BeforeTool', tool_name: 'read_many_files', tool_input: { paths: ['notes.txt', 'prodkey.pem'] } }), { env });
+    assert.equal(r.verdict.rule, 'rules.no-notes', 'the first path is still the one named');
+    assert.equal(stopVerdict(home, 'mp-1')?.rule, 'budget.stopped');
+    const home2 = tempDir('trip-home');
+    writeFileSync(join(home2, 'openmorals.yaml'), RULE(true));
+    const broken = project('version: 1\nbogus_key: 1\n');
+    const b = runClaudeCodeHook(JSON.stringify({ session_id: 'ib-1', cwd: broken, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'psql prod-db' } }), { env: { OPENMORALS_HOME: home2 }, cwd: broken });
+    assert.equal(b.verdict.rule, 'rules.no-prod');
+    assert.equal(stopVerdict(home2, 'ib-1')?.rule, 'budget.stopped', 'a broken project file does not switch the stop rules off');
   });
 
   it('the shipped packs mark their tripwire rules, and only deny rules', () => {

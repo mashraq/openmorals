@@ -33,7 +33,7 @@ import { reviewVerdict } from '../reviewer/wire.js';
 import type { SessionMemory } from '../session.js';
 import type { TaintContext } from '../taint/index.js';
 import type { Action, Bylaws, BylawsLoad, SessionState, Verdict } from '../types.js';
-import { decisionRank, strictest } from '../types.js';
+import { decisionRank, strictest, withAllTrips } from '../types.js';
 
 /** `OPENMORALS_RUN` as set, unchanged (0.37.0): the run budget and `stop --run` must see the same id. Empty or unset is no run. */
 function runFromEnv(v: string | undefined): string | null {
@@ -203,7 +203,7 @@ export interface UnknownToolCheck {
 function strictestOf(verdicts: readonly Verdict[], fallback: Verdict): Verdict {
   let best: Verdict | null = null;
   for (const v of verdicts) if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
-  return best ?? fallback;
+  return best === null ? fallback : withAllTrips(best, verdicts);
 }
 
 /**
@@ -229,12 +229,12 @@ export function toHookOutput(v: Verdict, event: string = 'PreToolUse'): string |
  * A call of a session the person stopped (0.36.0): besides the refusal, `continue: false` ends the agent's turn (the
  * hooks reference's common output field), so it stops instead of trying other tools.
  */
-export function withStop(stdout: string, v: Verdict, tripped = false): string {
+export function withStop(stdout: string, v: Verdict, tripped = false, written = true): string {
   if ((v.rule !== STOPPED_RULE && !tripped) || stdout === '') return stdout;
   try {
     const o: unknown = JSON.parse(stdout);
     if (typeof o !== 'object' || o === null || Array.isArray(o)) return stdout;
-    return JSON.stringify({ ...(o as Record<string, unknown>), continue: false, stopReason: tripped ? 'openmorals: a refusal stopped this session (the tripwire); a person must run openmorals stop --clear' : v.reason.startsWith('the person stopped this run') ? 'openmorals: the person stopped this run (openmorals stop --run)' : 'openmorals: the person stopped this session (openmorals stop)' });
+    return JSON.stringify({ ...(o as Record<string, unknown>), continue: false, stopReason: tripped ? (written ? 'openmorals: a refusal stopped this session (the tripwire); a person must run openmorals stop --clear' : 'openmorals: a refusal should have stopped this session (the tripwire), but the stop could not be saved; ending this turn') : v.reason.startsWith('the person stopped this run') ? 'openmorals: the person stopped this run (openmorals stop --run)' : 'openmorals: the person stopped this session (openmorals stop)' });
   } catch {
     return stdout;
   }
@@ -595,7 +595,7 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
       verdict = { decision: d, rule: verdict.decision === 'allow' ? 'audit.unwritable' : verdict.rule, reason: `${verdict.decision === 'allow' ? '' : `${verdict.reason}; `}the audit log could not be written (${err instanceof Error ? err.message : String(err)})` };
     }
   }
-  const stdout = withStop(withUserNotice(toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse'), j.userNotice), verdict, tripped.trip !== null);
+  const stdout = withStop(withUserNotice(toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse'), j.userNotice), verdict, tripped.trip !== null, tripped.trip?.written !== false);
   const context = verdict.decision === 'allow' ? [...(guide !== null ? [guide.text] : []), ...(j.runNotice !== undefined ? [j.runNotice] : [])] : [];
   return { stdout: context.length > 0 ? withActivityContext(stdout, context.join('\n\n')) : stdout, exitCode: 0, verdict };
 }

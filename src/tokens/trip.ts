@@ -9,6 +9,8 @@ import { STOPPED_RULE, stopSessions } from './stop.js';
  * `openmorals stop --clear <session>`. It only adds refusals; nothing already done is undone.
  */
 export const STOP_TRIP_RULE = 'stop.trip';
+/** The record of a trip whose stop file could not be written: the session was not stopped. */
+export const STOP_TRIP_FAILED_RULE = 'stop.trip-failed';
 
 /**
  * Built-in refusals that are tripwires by default (rule names as the verdict carries them). Empty until the
@@ -37,7 +39,7 @@ export interface TripResult {
   /** The counts with this call's refusal counted. */
   state: SessionState;
   /** The `stop.trip` audit fields (without the host's source, tool and cwd), or null when nothing tripped. */
-  trip: { rule: string; reason: string } | null;
+  trip: { rule: string; reason: string; written: boolean } | null;
 }
 
 /** The one line the agent reads when its call stopped the session. */
@@ -48,14 +50,17 @@ export function tripLine(rule: string, session: string): string {
 /** Counts a refusal and, when it is a tripwire, stops the session. Never throws: a stop that cannot be written is said in the reason. */
 export function tripwire(i: TripInput): TripResult {
   const v = i.verdict;
-  if (v.decision !== 'deny' || v.rule === STOPPED_RULE || v.rule === STOP_TRIP_RULE) return { verdict: v, state: i.state, trip: null };
+  if (v.decision !== 'deny' || v.rule === STOPPED_RULE || v.rule === STOP_TRIP_RULE || v.rule === STOP_TRIP_FAILED_RULE) return { verdict: v, state: i.state, trip: null };
   const denies = (i.state.denies ?? 0) + 1;
   const state: SessionState = { ...i.state, denies };
   const session = i.session === null || i.session === '' || i.session === 'unknown' ? null : i.session;
   if (session === null) return { verdict: v, state, trip: null };
   let by: string | null = null;
   try {
-    if (tripRules(i.bylaws).includes(v.rule)) by = v.rule;
+    // decide names every tripwire among its refusals; a verdict built elsewhere is read by its own rule, built-ins only,
+    // so an ask that a host turned into a refusal never trips through a stop rule of the same id
+    const named = v.trips ?? (!v.rule.startsWith('rules.') && tripRules(i.bylaws).includes(v.rule) ? [v.rule] : []);
+    if (named.length > 0) by = named[0] === v.rule || named.length === 1 ? (named[0] as string) : named.join(', ');
     else {
       const n = i.bylaws.guards.stop?.after_denies ?? 0;
       if (n > 0 && denies >= n) by = `${denies} refusal${denies === 1 ? '' : 's'} in this session (guards.stop.after_denies: ${n}, last ${v.rule})`;
@@ -68,9 +73,10 @@ export function tripwire(i: TripInput): TripResult {
     stopSessions(i.dir, session, i.now ?? new Date());
   } catch (err: unknown) {
     const why = err instanceof Error ? err.message : String(err);
-    return { verdict: { ...v, reason: `${v.reason}. The tripwire (${by}) could not stop this session (${why}); finish now without calling more tools` }, state, trip: { rule: STOP_TRIP_RULE, reason: `${by} tripped the stop, but the stop file could not be written (${why})` } };
+    return { verdict: { ...v, reason: `${v.reason}. The tripwire (${by}) could not stop this session (${why}); finish now without calling more tools` }, state, trip: { rule: STOP_TRIP_FAILED_RULE, reason: `${by} tripped the stop, but the stop file could not be written (${why}), so the session is not stopped`, written: false } };
   }
-  return { verdict: { ...v, reason: `${v.reason}. ${tripLine(by, session)}` }, state, trip: { rule: STOP_TRIP_RULE, reason: `${by} stopped session ${session}; only a person can clear it with openmorals stop --clear ${session}` } };
+  // the count starts again once the session is stopped, so a person's clear gives it after_denies refusals more
+  return { verdict: { ...v, reason: `${v.reason}. ${tripLine(by, session)}` }, state: { ...state, denies: 0 }, trip: { rule: STOP_TRIP_RULE, reason: `${by} stopped session ${session}; only a person can clear it with openmorals stop --clear ${session}`, written: true } };
 }
 
 /** The `stop.trip` audit record of a trip, for the host's chain. A record of the guard's own act, not a call: `audit oversight` counts it as a stop. */

@@ -12,7 +12,7 @@ import { parseAuditLine, type AuditRecord } from './audit.js';
 import { ORDER_SESSION, type VerifyResult } from './audit-verify.js';
 import { SAMPLE_SESSION } from './sample/draw.js';
 import { STOP_CLEAR_RULE, STOP_SESSION, STOP_SET_RULE, STOPPED_RULE } from './tokens/stop.js';
-import { STOP_TRIP_RULE } from './tokens/trip.js';
+import { STOP_TRIP_FAILED_RULE, STOP_TRIP_RULE } from './tokens/trip.js';
 /** The outcome line of an ask whose call ran. */
 export const APPROVED_RULE = 'ask.approved';
 /** Post-tool events by host: a session with none of them can record no outcome for an ask. */
@@ -39,7 +39,7 @@ export interface OversightRule {
   approval_rate: number | null;
 }
 
-export type OversightNoteKind = 'record-not-verified' | 'unchained-records' | 'asks-without-outcome' | 'mostly-approved-rule' | 'over-friction-mark' | 'still-stopped' | 'stops-not-recorded' | 'no-records';
+export type OversightNoteKind = 'record-not-verified' | 'unchained-records' | 'asks-without-outcome' | 'mostly-approved-rule' | 'over-friction-mark' | 'still-stopped' | 'stops-not-recorded' | 'trip-not-written' | 'no-records';
 
 export interface OversightNote {
   kind: OversightNoteKind;
@@ -111,6 +111,7 @@ export function summarizeOversightText(text: string, verified: VerifyResult, w: 
   }
   recs.sort((a, b) => a.ts.localeCompare(b.ts));
   const stopped = new Set<string>();
+  const unwritten = new Set<string>();
   const asksBySession = new Map<string, number>();
   const postSessions = new Set<string>();
   const byRule = new Map<string, { asks: number; approved: number }>();
@@ -140,6 +141,11 @@ export function summarizeOversightText(text: string, verified: VerifyResult, w: 
     if (r.rule === STOP_TRIP_RULE && r.tool === 'stop') {
       s.stops_tripped++;
       stopped.add(r.session ?? '--all');
+      continue;
+    }
+    // a trip whose stop file could not be written: the session went on, so it is a reason to look, not a stop
+    if (r.rule === STOP_TRIP_FAILED_RULE && r.tool === 'stop') {
+      unwritten.add(r.session ?? '--all');
       continue;
     }
     if (isPersonRecord(r)) {
@@ -186,6 +192,7 @@ export function summarizeOversightText(text: string, verified: VerifyResult, w: 
     if (r.asks >= MIN_ASKS_FOR_RATE && r.approval_rate !== null && r.approval_rate >= MOSTLY_APPROVED) n.push({ kind: 'mostly-approved-rule', detail: `${r.rule}: ${r.approved} of ${r.asks} asks approved (${pct(r.approval_rate)}); a candidate for an allow, if you choose to make it one; nothing changes on its own, and a high approval rate is no reason to refuse` });
   }
   if (s.calls >= MIN_CALLS_FOR_MARK && s.asks_per_100 !== null && s.asks_per_100 > ASKS_PER_100_MARK) n.push({ kind: 'over-friction-mark', detail: `${Math.round(s.asks_per_100 * 10) / 10} asks per 100 calls, above ${ASKS_PER_100_MARK}` });
+  if (unwritten.size > 0) n.push({ kind: 'trip-not-written', detail: `the tripwire fired but the stop file could not be written, so these sessions were not stopped: ${[...unwritten].sort().join(', ')}` });
   if (stopped.size > 0) n.push({ kind: 'still-stopped', detail: `still stopped at the end of the period: ${[...stopped].sort().join(', ')}` });
   if (s.stopped_refusals > 0 && s.stops_set === 0 && s.stops_tripped === 0) n.push({ kind: 'stops-not-recorded', detail: `${s.stopped_refusals} call${s.stopped_refusals === 1 ? ' was' : 's were'} refused as stopped but no stop is recorded in the period: set before it, or by an openmorals older than 0.39.0` });
   if (recs.length === 0) n.push({ kind: 'no-records', detail: 'no records in the period' });

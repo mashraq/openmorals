@@ -132,6 +132,8 @@ export function replaySkip(r: AuditRecord): ReplaySkip | null {
   if (r.v === 2 && r.event !== undefined && !PRE_TOOL_EVENTS.has(r.event)) return 'not-a-tool-call';
   if (NOT_A_CALL.test(r.action)) return 'not-a-tool-call';
   if (r.tool === '') return 'not-a-tool-call';
+  // the tripwire's own record (0.57.0) is the guard's act beside the refusal, not a call
+  if (r.tool === 'stop' && (r.rule === 'stop.trip' || r.rule === 'stop.trip-failed')) return 'not-a-tool-call';
   if (CUT.test(r.action)) return 'cut';
   return null;
 }
