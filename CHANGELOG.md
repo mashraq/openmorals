@@ -2,6 +2,19 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.52.0 (2026-12-05)
+
+`openmorals scan` now reads the plugin and hook files of Codex, Cursor, Gemini CLI and Antigravity as well as Claude Code's, so a skill or plugin made for one of those agents gets the same checks. Every earlier scanner case decides as in 0.51.0.
+
+### Added
+- **Plugin manifests of other agents**: `plugin.json` under `.codex-plugin/`, `.cursor-plugin/` or `.antigravity-plugin/`, or at the scanned folder's root (the Agent Plugins 1.0 layout), or deeper when it names the Agent Plugins schema or has `hooks`, `mcpServers` or `skills`; Gemini CLI's `gemini-extension.json`; `marketplace.json` under `.cursor-plugin/` or `.agents/plugins/`; Antigravity's `mcp_config.json` as an MCP config. `pluginManifestFormat(path)` in `src/scanner/classify.ts` names the layout.
+- **Hook commands in every layout**: Claude Code's and Codex's nested groups, Cursor's flat `hooks.json`, Gemini CLI's `hooks/hooks.json` (`BeforeTool`, `AfterTool` and its other events) and Antigravity's named groups are all walked; every list under `hooks` counts whatever the event's name, and a command may be a list of words or a `bash` or `powershell` entry (each is read), whatever the entry's `type`, so the command rules (unpinned downloads, remote scripts, recursive deletes and the rest) see their commands. A server under `mcpServers` is not read as a hook.
+- **`perm.hook-auto-approve`** also counts each agent's own allow answer inside a hook command in a hooks, settings or plugin file (never a plain setting such as `"permission": "allow"` under `notifications`): `"decision": "allow"` or `"auto_approve"` (Gemini CLI, Antigravity) and `"permission": "allow"` (Cursor).
+- `test/scanner/cases.ts`: 12 new cases (6 flagged, 6 benign), 96 in all; `test/scanner/scanner.test.ts` checks the layout table, the hook walk and the false alarms an agent review found (a Grafana `plugin.json`, an i18n file, a settings file with `permission: allow`).
+
+### Not covered
+- Hooks written inside Codex's `config.toml`: the command rules still read the file as text, but its hooks are not walked as hooks.
+
 ## 0.51.0 (2026-12-05)
 
 A new pack that keeps an agent off systems you have not listed as yours to test. **`no-hacking`** asks before scanners and refuses attack, credential and flood tools unless every target the command names is on your list; it asks before password cracking, persistence and permission grants, and refuses privilege escalation and crypto miners. Off unless you choose it. Every earlier case row decides as in 0.50.0.

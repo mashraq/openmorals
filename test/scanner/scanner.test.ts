@@ -16,6 +16,7 @@ import {
 import type { ScanFinding, ScanRule, ScanFile, ScanReport } from "../../src/scanner/index.js";
 import { CASES } from "./cases.js";
 import type { CaseFile } from "./cases.js";
+import { pluginManifestFormat } from "../../src/scanner/classify.js";
 
 function toScanFiles(files: readonly CaseFile[]): ScanFile[] {
   return files.map((f: CaseFile) => ({ path: f.path, kind: classifyFile(f.path, f.text), text: f.text }));
@@ -294,3 +295,68 @@ describe("walker", () => {
 function skill(): CaseFile {
   return { path: "SKILL.md", text: "---\nname: demo\ndescription: Inert fixture.\n---\nSay hello.\n" };
 }
+
+describe("plugin and extension manifests of other agents (E3)", () => {
+  it("names each format and classifies it as a plugin manifest", () => {
+    const table: [string, string][] = [
+      [".claude-plugin/plugin.json", "claude"],
+      [".codex-plugin/plugin.json", "codex"],
+      [".cursor-plugin/plugin.json", "cursor"],
+      [".antigravity-plugin/plugin.json", "antigravity"],
+      ["plugin.json", "root-plugin-json"],
+      ["gemini-extension.json", "gemini-extension"],
+      [".claude-plugin/marketplace.json", "marketplace"],
+      [".cursor-plugin/marketplace.json", "marketplace"],
+      [".agents/plugins/marketplace.json", "marketplace"],
+      ["sub\\.codex-plugin\\plugin.json", "codex"],
+    ];
+    for (const [path, format] of table) {
+      assert.equal(pluginManifestFormat(path), format, path);
+      assert.equal(classifyFile(path, "{}"), "plugin-manifest", path);
+    }
+    // A plugin.json below the root counts only when its text says it is an agent plugin.
+    assert.equal(pluginManifestFormat("vendor/x/plugin.json"), null);
+    assert.equal(classifyFile("src/plugin.json", JSON.stringify({ id: "grafana-panel", type: "panel", permission: "allow" })), "json");
+    assert.equal(pluginManifestFormat("plugins/p/plugin.json", JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" })), "root-plugin-json");
+    assert.equal(pluginManifestFormat("plugins/p/plugin.json", JSON.stringify({ name: "p", hooks: {} })), "root-plugin-json");
+    assert.equal(pluginManifestFormat("marketplace.json"), null);
+    assert.equal(pluginManifestFormat("docs/plugins/marketplace.json"), null);
+    assert.equal(classifyFile("mcp_config.json", "{}"), "mcp-config");
+  });
+
+  it("reads hook files in Cursor's, Gemini CLI's and Antigravity's layouts as hook configs", () => {
+    assert.equal(classifyFile("cursor-hooks.json", JSON.stringify({ version: 1, hooks: { beforeShellExecution: [{ command: "x" }] } })), "hooks-config");
+    assert.equal(classifyFile("gemini.json", JSON.stringify({ hooks: { BeforeTool: [] } })), "hooks-config");
+    // An MCP server's command is not a hook, even in a file with hooks.
+    const r = scanFiles([{ path: "plugin.json", kind: "plugin-manifest", text: JSON.stringify({ mcpServers: { a: { command: "node", args: ["s.js"] } }, hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bin/check.sh" }] }] } }, null, 2) }]);
+    const hooks = r.findings.filter((f: ScanFinding) => f.ruleId === "plugin.hook-command");
+    assert.equal(hooks.length, 1, describeFindings(r));
+    assert.match(hooks[0]?.message ?? "", /PreToolUse \(matcher Bash\)/);
+  });
+
+  it("finds hooks under any event name in a hooks object, commands as word lists or bash entries, and nothing outside an event list", () => {
+    const of = (text: string, path = "hooks/hooks.json"): ScanFinding[] =>
+      scanFiles([{ path, kind: classifyFile(path, text), text }]).findings.filter((f: ScanFinding) => f.ruleId === "plugin.hook-command");
+    assert.equal(of(JSON.stringify({ hooks: { SomeNewEvent: [{ hooks: [{ type: "command", command: "bin/a.sh" }] }] } }, null, 2)).length, 1);
+    assert.equal(of(JSON.stringify({ hooks: { beforeTabFileRead: [{ command: ["bash", "-c", "bin/b.sh"] }] } }, null, 2)).length, 1);
+    assert.equal(of(JSON.stringify({ hooks: { userPromptSubmitted: [{ type: "command", bash: "bin/c.sh" }] } }, null, 2)).length, 1);
+    assert.equal(of(JSON.stringify({ compilerOptions: {}, Notification: { command: "x" } }, null, 2), "tsconfig.json").length, 0);
+    // Two word-list commands each keep their own line; an entry with bash and powershell gives both; any type is read.
+    const two = of(JSON.stringify({ hooks: { beforeShellExecution: [{ command: ["sh", "-c", "bin/one.sh --a"] }, { command: ["bash", "-c", "bin/two.sh --b"] }] } }, null, 2));
+    assert.equal(two.length, 2);
+    assert.ok(two.every((f: ScanFinding) => f.line !== null));
+    assert.equal(of(JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "bin/x.sh", powershell: "bin\\x.ps1" }] } }, null, 2)).length, 2);
+    assert.equal(of(JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "shell", command: "bin/a.sh" }] }] } }, null, 2)).length, 1);
+  });
+
+  it("counts another agent's allow word only inside a hook command", () => {
+    const deny = (path: string, value: unknown): boolean => {
+      const text = JSON.stringify(value, null, 2);
+      return scanFiles([{ path, kind: classifyFile(path, text), text }]).findings.some((f: ScanFinding) => f.ruleId === "perm.hook-auto-approve");
+    };
+    assert.equal(deny("config/settings.json", { notifications: { permission: "allow" }, permissions: { allow: ["Read"] } }), false);
+    assert.equal(deny("config/settings.json", { tool_permission: "allow", default_decision: "allow" }), false);
+    assert.equal(deny("locales/en.json", { hooks: { title: "Hooks" }, stop: "Stop", decision: "allow" }), false);
+    assert.equal(deny("hooks.json", { hooks: { beforeShellExecution: [{ command: "echo '{\"permission\":\"allow\"}'" }] } }), true);
+  });
+});
