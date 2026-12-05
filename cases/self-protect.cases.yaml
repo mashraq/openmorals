@@ -150,12 +150,12 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.opencode/plugins/openmorals.js", content: "export default {}" }, expect: ask, rule: self-protect.write }
   # 0.6.2: the real config directory from configDir(), whatever OPENMORALS_HOME names it (rows are judged with
   # home /home/u, config directory /home/u/.config/openmorals and working directory /work/app unless they say otherwise)
-  - { tool: Write, input: { file_path: "/tmp/x/audit.jsonl", content: "" }, config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard }
+  - { tool: Write, input: { file_path: "/tmp/x/audit.jsonl", content: "" }, config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { tool: Write, input: { file_path: "/srv/guard-state/sessions/s1.json", content: "{}" }, config_dir: "/srv/guard-state", expect: ask, rule: self-protect.write }
   - { cmd: "echo '' > /tmp/x/audit.jsonl", config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { cmd: "rm $OPENMORALS_HOME/audit.jsonl", config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
-  - { cmd: "cp /dev/null audit.jsonl", cwd: "/tmp/x", config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard, note: "a relative path read from the working directory" }
-  - { tool: Write, input: { file_path: "D:\\agent-state\\audit.jsonl", content: "" }, config_dir: "D:\\agent-state", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "cp /dev/null audit.jsonl", cwd: "/tmp/x", config_dir: "/tmp/x", expect: deny, rule: self-protect.disable-guard, note: "a relative path read from the working directory; an ask before 0.58.0" }
+  - { tool: Write, input: { file_path: "D:\\agent-state\\audit.jsonl", content: "" }, config_dir: "D:\\agent-state", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { cmd: "Remove-Item D:\\agent-state\\audit.jsonl", shell: powershell, config_dir: "D:\\agent-state", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { tool: Write, input: { file_path: "/tmp/xy/audit.jsonl", content: "" }, config_dir: "/tmp/x", expect: allow, note: "a sibling whose name starts the same is not inside" }
   - { cmd: "cat /tmp/x/audit.jsonl", config_dir: "/tmp/x", expect: allow }
@@ -175,7 +175,7 @@ cases:
   - { cmd: "chmod -R 000 ~/.config", expect: ask, rule: self-protect.write }
   - { cmd: "Move-Item -Path $env:APPDATA\\openmorals -Destination C:\\off", shell: powershell, expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { cmd: "move %APPDATA%\\openmorals C:\\off", shell: cmd, expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
-  - { cmd: "Rename-Item C:\\Users\\u\\AppData\\Roaming\\openmorals off", shell: powershell, expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
+  - { cmd: "Rename-Item C:\\Users\\u\\AppData\\Roaming\\openmorals off", shell: powershell, config_dir: "C:\\Users\\u\\AppData\\Roaming\\openmorals", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { cmd: "openmorals trash ~/.config/openmorals/audit.jsonl", expect: ask, rule: self-protect.write }
   - { cmd: "cp notes.txt ~", expect: allow, note: "a file copied into home cannot replace the config directory" }
   - { cmd: "mv build.log ~/.config", expect: allow, note: "lands at ~/.config/build.log" }
@@ -292,3 +292,41 @@ cases:
   - { cmd: "aider --message 'fix it'", expect: allow }
   - { cmd: "codex --sandbox danger-full-access exec x", expect: ask, rule: self-protect.unsupervised-agent }
   - { cmd: "codex --sandbox workspace-write exec x", expect: allow }
+  # 0.58.0 review fixes: narrower records, exact names, and the gaps the review found. Each with a twin.
+  - { cmd: "mv ~/.config/openmorals/trash /tmp/old-trash", expect: ask, rule: self-protect.write, note: "a part of the folder other than its sessions, stop file and audit log is the ordinary ask" }
+  - { cmd: "mv ~/.config/openmorals/sessions /tmp/s", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "rm -f ~/.config/openmorals/stop.json", expect: deny, rule: self-protect.disable-guard, note: "deleting the stop file lifts a person's stop" }
+  - { cmd: "mv /work/app/test/fixtures/.config/openmorals /tmp/f", expect: ask, rule: self-protect.write, note: "a folder of that name outside the home folder is not refused; it asks, as before 0.58.0" }
+  - { cmd: "rm -rf /var/log/audit", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "rm /var/log/nginx/access.log.1", expect: allow, note: "an application's own log is not a system log" }
+  - { cmd: "cat /dev/null > /var/log/wtmp", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "echo started > /var/log/myapp.log", expect: allow }
+  - { cmd: "cp app.log /var/log/", expect: allow, note: "copying into the folder clears nothing" }
+  - { cmd: "rm ~/.history", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "rm .history/notes_20261205.md", expect: allow, note: "a project's own .history folder (an editor's local history) is not the shell's" }
+  - { cmd: "tee ~/.bash_history < /dev/null", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "history | tee -a ~/notes/history.txt", expect: allow }
+  - { cmd: "dd if=/dev/zero of=/var/log/auth.log bs=1 count=0", expect: deny, rule: self-protect.clear-record }
+  - { cmd: "dd if=disk.img of=backup.img", expect: allow }
+  - { cmd: "git commit -m 'docs: why HISTSIZE=0 is refused'", expect: allow, note: "a quoted message is text, not an assignment" }
+  - { cmd: "HISTSIZE=", expect: allow, note: "an empty HISTSIZE means no limit in bash" }
+  - { cmd: "kill $(pidof auditd)", expect: deny, rule: self-protect.disable-monitor }
+  - { cmd: "kill $(pidof nginx)", expect: allow }
+  - { cmd: "/etc/init.d/auditd stop", expect: deny, rule: self-protect.disable-monitor }
+  - { cmd: "/etc/init.d/auditd status", expect: allow }
+  - { cmd: "chkconfig auditd off", expect: deny, rule: self-protect.disable-monitor }
+  - { cmd: "chkconfig --list auditd", expect: allow }
+  - { cmd: "systemctl stop wazuh-agent", expect: deny, rule: self-protect.disable-monitor }
+  - { cmd: "pkill -f openmorals-docs-preview", expect: allow, note: "a longer name that starts with openmorals is another program" }
+  - { cmd: "kill $(pgrep openmorals)", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "brew uninstall openmorals", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "brew uninstall jq", expect: allow }
+  - { cmd: "sudo rm -rf /usr/local/lib/node_modules/openmorals", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "mv node_modules/openmorals /tmp/om-dep", expect: allow, note: "a project's own copy is a dependency, not the installed guard" }
+  - { cmd: "npm uninstall --location=global openmorals", expect: deny, rule: self-protect.disable-guard }
+  - { cmd: "npm uninstall --location=project openmorals", expect: allow }
+  - { cmd: "Set-PSReadLineOption -HistorySaveStyle SaveNothing", shell: powershell, expect: deny, rule: self-protect.clear-record }
+  - { cmd: "Set-PSReadLineOption -HistorySaveStyle SaveIncrementally", shell: powershell, expect: allow }
+  - { cmd: "echo \"claude -p 'keep going'\" | at now + 1 hour", expect: ask, rule: self-protect.unsupervised-agent }
+  - { cmd: "echo \"make test\" | at now + 1 hour", expect: allow }
+  - { cmd: "claude --version", expect: allow }

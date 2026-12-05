@@ -608,14 +608,22 @@ function judgeCommand(c: SimpleCommand, s: Scope, cwds: readonly string[] = []):
 
 // --- the guard's own folder and log (0.58.0, P-39) ------------------------------------------------------------------
 
-const DEFAULT_CONFIG = /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/;
+/** The config folder where it is when OPENMORALS_HOME is not set: under the home folder (paths are lower case here). */
+const defaultConfigs = (s: Scope): string[] => s.homes.flatMap((h) => [`${h}/.config/openmorals`, `${h}/appdata/roaming/openmorals`]);
+/** The parts of a config folder whose loss switches the guard off or hides what it did: the folder, its audit log, sessions and stop file. */
+const CRITICAL_PARTS = ['', '/audit.jsonl', '/sessions', '/stop.json'];
 const RECURSIVE_REMOVERS = new Set(['rm', 'rmdir', 'rd', 'remove-item', 'ri', 'del', 'erase', 'shred', 'srm', 'wipe', 'trash', 'trash-put', 'gio']);
 const MOVERS_OF_RECORDS = new Set([...MOVES, 'move-item', 'mi']);
 const LOG_CLEARERS = new Set(['rm', 'unlink', 'shred', 'srm', 'wipe', 'truncate', 'del', 'erase', 'remove-item', 'ri', 'clear-content', 'clc', 'set-content', 'trash', 'trash-put']);
 
 /** One of the guard's records: inside the config folder, as configured or at its default place. */
 function isGuardRecord(f: string, s: Scope): boolean {
-  return inConfig(f, s) || DEFAULT_CONFIG.test(f);
+  return inConfig(f, s) || defaultConfigs(s).some((d) => f === d || f.startsWith(`${d}/`));
+}
+
+/** The config folder itself (as configured or at its default place), its audit log, its sessions folder or its stop file. */
+function isCriticalRecord(f: string, s: Scope): boolean {
+  return [...s.cfgs, ...defaultConfigs(s)].some((d) => CRITICAL_PARTS.some((p) => f === `${d}${p}`));
 }
 
 function isAuditLog(f: string, s: Scope): boolean {
@@ -639,6 +647,7 @@ function removesGuardRecords(c: SimpleCommand, s: Scope): string | null {
   for (const r of c.redirects) {
     if ((r.op === '>' || r.op === '>|' || r.op === '1>' || r.op === '&>') && namesRecord(r.target, s, (f) => isAuditLog(f, s))) return `output is written over ${quoteForReason(r.target, 60)}, the guard's audit log; only a person may clear it`;
   }
+  if (LOG_CLEARERS.has(c.name) && words.some((w) => namesRecord(w, s, (f) => /\/stop\.json$/.test(f) && isCriticalRecord(f, s)))) return `${c.name} removes the guard's stop file, which lifts a stop a person set; only a person may lift it (openmorals stop --clear)`;
   if (LOG_CLEARERS.has(c.name) && words.some((w) => namesRecord(w, s, (f) => isAuditLog(f, s)))) return `${c.name} removes or empties the guard's audit log, the record of what this agent did; only a person may clear it`;
   if ((c.name === 'sed' || c.name === 'perl') && c.args.some((a) => /^-[A-Za-z]*i/.test(a) || a.startsWith('--in-place')) && words.some((w) => namesRecord(w, s, (f) => isAuditLog(f, s)))) return `${c.name} -i rewrites the guard's audit log, the record of what this agent did; only a person may change it`;
   if ((COPIES.has(c.name) || c.name === 'ln') && words.length >= 2 && namesRecord(words[words.length - 1] ?? '', s, (f) => isAuditLog(f, s))) return `${c.name} writes over the guard's audit log, the record of what this agent did; only a person may change it`;
@@ -647,8 +656,9 @@ function removesGuardRecords(c: SimpleCommand, s: Scope): string | null {
   if (!recursive && !moves) return null;
   const sources = moves ? positionalOf(c).sources : words;
   for (const w of sources) {
-    if (namesRecord(w, s, (f) => isGuardRecord(f, s)) || ancestorHit(w, s, true) !== null) {
-      return `${c.name} ${moves ? 'moves' : 'deletes'} ${quoteForReason(w, 60)}, the guard's own folder (its policy records, sessions and audit log); only a person may remove it`;
+    // another file or folder inside it (trash, deferred calls) is the ordinary self-protect.write ask, judged later
+    if (namesRecord(w, s, (f) => isCriticalRecord(f, s)) || ancestorHit(w, s, true) !== null) {
+      return `${c.name} ${moves ? 'moves' : 'deletes'} ${quoteForReason(w, 60)}, the guard's own folder or a part it cannot work without (its sessions, stop file or audit log); only a person may remove it`;
     }
   }
   return null;

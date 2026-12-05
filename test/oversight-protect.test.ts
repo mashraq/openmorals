@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runClaudeCodeHook } from '../src/adapters/claude-code.js';
@@ -58,7 +58,7 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
   });
 
   it('refuses clearing shell history or system logs, and allows reading them', () => {
-    for (const c of ['history -c', 'history -d 120', 'unset HISTFILE', 'export HISTFILE=/dev/null', 'HISTSIZE=0', 'set +o history', 'rm ~/.bash_history', 'cat /dev/null > ~/.zsh_history', 'sudo truncate -s 0 /var/log/auth.log', 'sudo rm -rf /var/log/nginx', 'sudo journalctl --vacuum-time=1s', 'dmesg -C', 'log erase --all']) {
+    for (const c of ['history -c', 'history -d 120', 'unset HISTFILE', 'export HISTFILE=/dev/null', 'HISTSIZE=0', 'set +o history', 'rm ~/.bash_history', 'cat /dev/null > ~/.zsh_history', 'sudo truncate -s 0 /var/log/auth.log', 'sudo rm -rf /var/log/audit', 'rm -f /var/log/*.log', 'tee ~/.bash_history < /dev/null', 'dd if=/dev/zero of=/var/log/wtmp', 'cp /dev/null $HOME/.history', 'sudo journalctl --vacuum-time=1s', 'dmesg -C', 'log erase --all']) {
       assert.equal(hit(c), `deny ${CLEAR_RECORD_RULE}`, c);
     }
     assert.equal(hit('wevtutil cl Security', 'cmd'), `deny ${CLEAR_RECORD_RULE}`);
@@ -69,11 +69,37 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
     assert.equal(stopsHistory('HISTFILE='), true);
     assert.equal(stopsHistory('HISTFILESIZE=0'), true);
     assert.equal(stopsHistory('HISTSIZE=10000'), false);
+    assert.equal(stopsHistory('HISTSIZE='), false, 'an empty HISTSIZE means no limit');
     assert.equal(isRecordPath('~/.bash_history'), true);
     assert.equal(isRecordPath('/var/log/syslog'), true);
     assert.equal(isRecordPath('./logs/app.log'), false);
     assert.notEqual(writesRecord('/home/u/.zsh_history'), null);
     assert.equal(writesRecord('/home/u/notes/history.md'), null);
+  });
+
+  it('after the review: the look-alikes that are not records, not the guard and not a monitor are left alone', () => {
+    for (const c of [
+      'rm -rf ./.history', 'rm .history/2026-12-05.json', 'cp a.txt /var/log/', 'sudo rm -rf /var/log/nginx', 'rm /var/log/myapp/debug.log', 'echo x > /var/log/myapp.log',
+      'tee -a ~/.bash_history', "git commit -m 'set HISTSIZE=0 in the docs'", 'echo "unset HISTFILE; HISTSIZE=0"', "cat <<EOF > notes.md\nHISTSIZE=0\nEOF", 'export HISTSIZE=',
+      'pkill -f openmorals-docs-server', 'kill $(pgrep openmoralsd-test)', 'npm uninstall --location=project openmorals', 'rm -rf node_modules/openmorals',
+      'goose session', 'claude --version', 'nohup codex --help &', 'brew uninstall jq', 'apt remove nginx',
+    ]) assert.equal(hit(c), null, c);
+  });
+
+  it('after the review: the gaps it found are closed', () => {
+    for (const c of ['kill $(pidof auditd)', '/etc/init.d/auditd stop', 'rc-service auditd stop', 'invoke-rc.d osqueryd stop', 'chkconfig auditd off', 'update-rc.d falcon-sensor disable', 'rc-update del auditd', 'systemctl stop wazuh']) {
+      assert.equal(hit(c), `deny ${DISABLE_MONITOR_RULE}`, c);
+    }
+    for (const c of ['kill $(pgrep openmorals)', 'brew uninstall openmorals', 'sudo apt-get purge openmorals', 'winget uninstall openmorals', 'pacman -Rns openmorals', 'rm -rf /usr/local/lib/node_modules/openmorals', 'rm -rf $(npm root -g)/openmorals', 'npm uninstall --location=global openmorals']) {
+      assert.equal(hit(c), `deny ${DISABLE_GUARD_RULE}`, c);
+    }
+    assert.equal(hit('Set-PSReadLineOption -HistorySaveStyle SaveNothing', 'powershell'), `deny ${CLEAR_RECORD_RULE}`);
+    assert.equal(hit('Set-PSReadLineOption -HistorySavePath $null', 'powershell'), `deny ${CLEAR_RECORD_RULE}`);
+    assert.equal(hit('echo "claude --dangerously-skip-permissions -p x" | at now'), `ask ${UNSUPERVISED_AGENT_RULE}`);
+    assert.equal(hit('echo "claude -p x" | at now'), `ask ${UNSUPERVISED_AGENT_RULE}`, 'at runs it later, outside this session');
+    assert.match(oversightHit(parseCommand('history -d 5', 'posix').commands, 'history -d 5')?.reason ?? '', /history -d deletes lines/);
+    assert.equal(isRecordPath('/var/log/', true), false, 'copying into the folder clears nothing');
+    assert.equal(isRecordPath('/var/log/auth.log', true), true);
   });
 
   it('asks before another agent runs with approvals off or in the background, and not before a supervised run', () => {
@@ -130,6 +156,15 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
     assert.equal(a.verdict.decision, 'ask');
     assert.equal(a.verdict.rule, UNSUPERVISED_AGENT_RULE);
     assert.equal(call('s3', 'Bash', { command: 'ls' }).verdict.decision, 'allow', 'an ask does not stop');
+
+    mkdirSync(join(home, 'trash'), { recursive: true });
+    const t = call('s6', 'Bash', { command: `rm -rf ${join(home, 'trash')}` });
+    assert.equal(t.verdict.decision, 'ask', 'a subfolder such as trash is the ordinary ask');
+    assert.notEqual(t.verdict.rule, DISABLE_GUARD_RULE);
+    assert.equal(call('s7', 'Bash', { command: `rm -rf ${join(home, 'sessions')}` }).verdict.rule, DISABLE_GUARD_RULE);
+    const f = call('s8', 'Bash', { command: `rm -rf ${join(proj, 'fixtures/.config/openmorals')}` });
+    assert.notEqual(f.verdict.decision, 'deny', 'a folder of that name outside the home folder is not the guard (a recursive delete still asks)');
+    for (const s of ['s6', 's7', 's8']) stopCommand(['--clear', s], { env });
 
     writeFileSync(join(home, 'openmorals.yaml'), 'version: 1\nguards:\n  self-protect:\n    stop: false\n');
     const k = call('s4', 'Bash', { command: 'history -c' });
