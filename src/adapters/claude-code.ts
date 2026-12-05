@@ -296,7 +296,7 @@ function postRun(input: ClaudeCodeHookInput, o: InboundOutcome): HookRun {
 
 function postFailure(err: unknown): HookRun {
   const reason = `could not record the outcome or scan the result (${err instanceof Error ? err.message : String(err)})`;
-  return { stdout: JSON.stringify({ systemMessage: `openmorals: this tool result could not be recorded or scanned for hidden instructions (${reason.slice(0, 160)})` }), exitCode: 0, verdict: { decision: 'ask', rule: 'inbound.error', reason } };
+  return { stdout: JSON.stringify({ systemMessage: `openmorals: this tool result could not be recorded or scanned for hidden instructions (${oneLine(reason).slice(0, 160)})` }), exitCode: 0, verdict: { decision: 'ask', rule: 'inbound.error', reason } };
 }
 
 /** An interrupted call records no outcome, but it started: an ask it held still adds its taint (0.36.2). */

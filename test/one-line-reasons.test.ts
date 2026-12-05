@@ -9,7 +9,7 @@ import { runOpenclawHook } from '../src/adapters/openclaw/index.js';
 import { runOpencodeHook } from '../src/adapters/opencode/index.js';
 import { parseBylaws } from '../src/bylaws.js';
 import { heldNotice } from '../src/defer/index.js';
-import { oneLine } from '../src/oneline.js';
+import { oneLine, visibleLine } from '../src/oneline.js';
 import { tempDir } from './helpers.js';
 
 // P-12 (0.58.2): every host shows a rule's reason as one plain line, `openmorals <decision> [<rule>]: <reason>`.
@@ -61,6 +61,12 @@ describe('a rule reason is one line on every host (P-12)', () => {
   it('oneLine folds every run of whitespace and control characters into one space and trims', () => {
     assert.equal(oneLine('  a\r\n b\t\tc\u2028d\u0007e\u0085f  '), 'a b c d e f');
     assert.equal(oneLine('one line'), 'one line');
+    assert.equal(oneLine('a\u200bb\u202ec\u2066d\u200de'), 'a b c d\u200de');
+  });
+
+  it('visibleLine keeps a command on one line without hiding a line break or an invisible character', () => {
+    assert.equal(visibleLine('ls # list files\nrm -rf ~/project'), 'ls # list files ⏎ rm -rf ~/project');
+    assert.equal(visibleLine('a\r\nb\tc\u202ed'), 'a ⏎ b c\\u202ed');
   });
 
   it('a block reason is one line once loaded, and a blank one falls back to the rule id', () => {
@@ -93,9 +99,9 @@ describe('a rule reason is one line on every host (P-12)', () => {
     }
   }
 
-  it('the held notice is one line whatever the command, rule or reason holds', () => {
-    const notice = heldNotice('h1', 'abc123', 'printf "a\nb"\n', 'rules.x\n', 'why\n  more');
+  it('the held notice is one line, and shows where the command it holds breaks a line', () => {
+    const notice = heldNotice('h1', 'abc123', 'ls # list files\nrm -rf ~/project', 'rules.x\n', 'why\n  more');
     assert.doesNotMatch(notice, /[\r\n]/);
-    assert.ok(notice.includes('not run: printf "a b" [rules.x: why more].'), notice);
+    assert.ok(notice.includes('not run: ls # list files ⏎ rm -rf ~/project [rules.x: why more].'), notice);
   });
 });

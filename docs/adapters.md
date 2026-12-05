@@ -86,12 +86,15 @@ tool's ask (or block, where the tool has no ask), never allow. Each call is coun
 the audit log through the core's own functions (`loadSession`, `saveSession`, `appendAudit`), exactly as the
 Claude Code adapter does; a session file or audit log that cannot be written turns an allow into an ask.
 
-**One line on every host (0.58.2).** Every host shows a decision as `openmorals <decision> [<rule>]: <reason>`, and
-the line stays one line: a rule's `reason` written over several lines in YAML (`reason: |` or `reason: >`) is folded into
-one when the bylaws load, every run of spaces, tabs, line breaks or control characters becoming one space, and a blank
-reason becomes `matched your rule <id>`. The hosts' notices and the held-for-approval line (Claude Code, see
-[deferred-asks.md](deferred-asks.md)) fold the rule, the reason and the command shown the same way, so text that reaches
-them from elsewhere cannot break the line either. Before 0.58.2 a block reason reached the host with its line breaks
+**One line on every host (0.58.2).** Every host's notice of an ask or a refusal starts
+`openmorals <decision> [<rule>]: <reason>` (OpenClaw's approval title is `openmorals asks before this step [<rule>]`, and
+Codex and opencode add a sentence after it), and it stays one line: a rule's `reason` written over several lines in YAML
+(`reason: |` or `reason: >`) is folded into one when the bylaws load, every run of spaces, tabs, line breaks, control
+characters or zero-width and direction controls becoming one space, and a blank reason becomes `matched your rule <id>`.
+The notices fold the rule and the reason again, and so do the error notes the hooks add. A command the person is asked to
+approve is never joined silently, since a line break separates shell commands: in the held-for-approval, still-held,
+approved and waiting lines (Claude Code, see [deferred-asks.md](deferred-asks.md)) and in `openmorals pending`, a line
+break shows as `⏎` and any other invisible character as its code (`\u202e`). Before 0.58.2 a block reason reached the host with its line breaks
 (Codex printed the second line under the first). `test/one-line-reasons.test.ts` checks an ask rule and a deny rule
 through all five hooks.
 

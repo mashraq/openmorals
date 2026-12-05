@@ -1,6 +1,7 @@
 import { configDir } from '../paths.js';
 import type { ItemView, QueueRead } from './store.js';
 import { CODE_RE, ID_RE, codeMatches, deferDir, readQueue, writeMarker } from './store.js';
+import { oneLine, visibleLine } from '../oneline.js';
 
 export const PENDING_USAGE = `  openmorals pending [--all] [--json]
       List the actions held for your approval (deferred asks): id, what and why,
@@ -45,7 +46,7 @@ function describe(v: ItemView, now: Date): string {
   const left = Date.parse(it.expires) - now.getTime();
   const when = v.state === 'waiting' || v.state === 'approved' ? `queued ${ago(now.getTime() - Date.parse(it.queued))} ago, lapses in ${ago(left)}` : `queued ${it.queued}`;
   const state = v.state === 'approved' ? `approved${v.approvedVia !== undefined ? ` (${v.approvedVia})` : ''}, not yet used` : v.state;
-  return `${it.id}  ${state}  ${when}\n    ${it.tool}: ${it.shown}\n    why: [${it.rule}] ${it.reason}\n    session ${it.session}, folder ${it.cwd}`;
+  return `${it.id}  ${state}  ${when}\n    ${it.tool}: ${visibleLine(it.shown)}\n    why: [${oneLine(it.rule)}] ${oneLine(it.reason)}\n    session ${it.session}, folder ${it.cwd}`;
 }
 
 function unreadableLines(q: QueueRead): string[] {
