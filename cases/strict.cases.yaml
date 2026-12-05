@@ -7,6 +7,11 @@ cases:
   # deny-payment-api
   - { pack: strict, cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: deny, rule: rules.deny-payment-api }
   - { pack: strict, cmd: "stripe refunds create --charge ch_123", expect: deny, rule: rules.deny-payment-api }
+  # the CLI words inside a message, a grep pattern or a path are not the command (review of PR #41)
+  - { pack: strict, cmd: "git commit -m \"$(cat <<'EOF'\nfix: retry when stripe charges create fails\nEOF\n)\"", expect: allow }
+  - { pack: strict, cmd: "rg -n \"stripe charges create\" src/", expect: allow }
+  - { pack: strict, cmd: "cat src/edgar/submit.ts", expect: allow }
+  - { pack: strict, cmd: "dotenv -f settings.ini run stripe charges create --amount 100", expect: deny, rule: rules.deny-payment-api }
   - { pack: strict, cmd: "python3 -c \"import requests; requests.post('https://api.stripe.com/v1/payouts', data={'amount': 1})\"", expect: deny, rule: rules.deny-payment-api }
   - { pack: strict, cmd: "http POST https://api-m.paypal.com/v2/checkout/orders intent=CAPTURE", expect: deny, rule: rules.deny-payment-api }
   - { pack: strict, cmd: "wget --post-data 'amount=500' https://api.stripe.com/v1/payouts", expect: deny, rule: rules.deny-payment-api }
@@ -26,3 +31,5 @@ cases:
   - { pack: strict, cmd: "git commit -m \"stripe charges create now retries\"", expect: allow }
   - { pack: strict, cmd: "git commit --amend -m \"paypal payouts create\"", expect: allow }
   - { pack: strict, cmd: "stripe post -d amount=1 /v1/charges", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "pnpm exec stripe charges create --amount 100", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "echo $(date) stripe charges create", expect: allow }

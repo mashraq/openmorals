@@ -2,6 +2,19 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.46.1 (2026-12-05)
+
+The Stripe and PayPal CLI words and the e-filing words in `out-payment-api`, `deny-payment-api`, `out-send-for-signature` and `ask-send-for-signature` count in more places where they really run, and no longer where they are only text. In 0.46.0 they counted only where a command starts, through the wrapper list the client rules use, which missed a payment run after `VAR=$(...)` or a quoted `VAR=` value, on a loop's `do` or an `if`'s `then` line, in a `case` arm, behind `find -exec`, `npx`, `pnpm dlx` or `exec`, `yarn`, `bun x`, `dotenv run`, `docker compose exec` or `run`, `direnv exec` or `doppler run --command`, as `stripe@latest`, or in a quote handed to `parallel` or tmux. Those now count. A word inside any other quote (a commit message, a PR body, a `grep` pattern, an `echo`) or in a path (`src/edgar/submit.ts`) is still not the command, and the word must be followed by white space. Every earlier case row decides as in 0.46.0; 37 rows were added. Not published to npm or PyPI.
+
+### Changed
+- `scripts/pack-rules/clients.mjs` gains `CLIPOS`, the command-start anchor for these CLIs: the client rules' anchor plus the wrappers above. `rebuild.mjs` uses it for the four rules. The Stripe CLI's global flags before the resource are read with their values (`stripe --config /etc/stripe.toml charges create`). An unquoted `VAR=` value holds no `(` or `)`, so a long run of `VAR=$(...)` is read one way only: on 20 KB inputs built to be slow the CLI part takes at most about 40 ms (a review measured about 1 s before this fix), and the slowest of the four rules about 130 to 160 ms (a `curl` with many hosts in one command, as in 0.46.0).
+- Rows: `cases/outward-actions.cases.yaml` gains 31 (120 to 151: the wrappers above; twins that allow a heredoc commit message inside `-m`, an apostrophe, parentheses in a message, `echo $(date)`, a `grep`, `rg` or `echo` pattern and two paths; two known false alarms) and `cases/strict.cases.yaml` 6 (20 to 26). `openmorals eval`: 1,597 rows, 990/990 caught, 0/607 false alarms.
+- `docs/packs/*.md`: the benign row totals rose by the new allow rows (the counts each pack asks on are unchanged); `docs/packs/outward-actions.md` says where the CLI words count.
+
+### Not covered
+- New known false alarms, pinned by rows: a line of a multi-line message (also a heredoc body inside `-m "$(cat <<'EOF' ...)"`) that starts with a Stripe or PayPal CLI write, alone or after `then`, `do` or `else` in any case, asks (refused under `strict`), because a line start reads as a command start. A commit message given to `git commit -F -` by a heredoc stays a known false alarm, and so does a message that holds ` -- ` or `-exec` right before the CLI words.
+- Gaps: a newline followed by `if`, `while` or `until` and the CLI; a command split by a `\` line continuation inside the CLI's words; `nix run`; a CLI installed under another name (`npx edgar-cli`).
+
 ## 0.46.0 (2026-12-05)
 
 The `outward-actions` and `strict` packs now see a payment or a signature request sent straight to the provider's API. Until now they named only the Stripe CLI's payment commands; a `curl` call or a `python -c` one-liner to the same API passed. Every earlier case row decides as in 0.45.0, except that two Stripe CLI rows are now caught by the new payment rule instead of `out-spend-money`; 51 rows were added. Not published to npm or PyPI.
