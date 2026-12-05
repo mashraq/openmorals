@@ -7,7 +7,7 @@ All notable changes to openmorals. Versions follow [semantic versioning](https:/
 A command whose output is read by something that stops early, such as `openmorals check "x" | head -1`, no longer crashes with an unhandled `EPIPE`.
 
 ### Fixed
-- **Closed output**: when the reader closes the pipe, the CLI drops the rest of its output and ends with the exit code the command would have had (`check` still exits 1 for an ask). A hook (`openmorals hook ...`) keeps the old behaviour, so a host that closed the hook's output never gets a made-up answer.
+- **Closed output**: when the reader closes the pipe, the CLI drops the rest of its output and ends with the exit code the command would have had (`check` still exits 1 for an ask). A hook (`openmorals hook ...`) keeps the old behaviour, so a host whose hook output was closed sees a failed hook, not a clean exit 0. Only `EPIPE` is read as a closed reader; how Windows or a socket reports one was not checked.
 
 ## 0.54.0 (2026-12-05)
 

@@ -320,7 +320,7 @@ function flagStr(args: Args, name: string): string | null {
 /**
  * A reader that closes early (`openmorals check x | head -1`) makes the next write fail with EPIPE (0.55.0). Outside a hook
  * that is not an error: later output is dropped and the command ends with its own exit code. A hook keeps Node's crash,
- * so a host that closed the hook's output never reads a made-up answer.
+ * so a host whose hook output was closed sees a failed hook, not a clean exit 0.
  */
 const closed = { stdout: false, stderr: false };
 
