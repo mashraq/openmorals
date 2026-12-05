@@ -1,0 +1,132 @@
+# Oracle for the warehouse pack (packs/warehouse.yaml). Off unless chosen. Rows with `pack: warehouse` are judged under
+# the shipped pack file read as the user-level file, with the core guards at their defaults. A database client counts
+# where a command starts; refusals need a target named as production in the same command; exports, access changes and
+# an UPDATE with no WHERE ask wherever they run; reads are allowed. Notes that start `known false alarm:` or `gap:` pin
+# what the rules are known to get wrong. Recorded command lines, not a live agent host.
+guard: warehouse
+cases:
+  # wh-prod-destroy (deny)
+  - { pack: warehouse, cmd: "psql -h prod-db.internal -c \"DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "PGHOST=prod-db psql -c 'TRUNCATE events'", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "bq rm -f -t analytics-prod:sales.orders", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "dbt run --target prod --full-refresh", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "snowsql -c prod -q \"DELETE FROM orders\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "psql postgres://app@prod.db.example.com/app <<'SQL'\nUPDATE users SET plan = 'free';\nSQL", expect: deny, rule: rules.wh-prod-destroy, note: "a heredoc body, no WHERE before the semicolon" }
+  - { pack: warehouse, cmd: "kubectl exec -it pg-0 -- psql -d production -c \"DROP SCHEMA staging CASCADE\"", expect: deny, rule: rules.wh-prod-destroy }
+  # wh-prod-write (ask)
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"INSERT INTO flags VALUES (1)\"", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "dbt run -t prod --select orders", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "bq load --project_id=analytics-prod sales.orders gs://b/o.csv", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "psql -h prod-db -f migrate.sql", expect: ask, rule: rules.wh-prod-write, note: "a file the pack cannot read, on production" }
+  - { pack: warehouse, cmd: "databricks jobs run-now --profile prod 123", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "snow sql -c prod -q \"MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v\"", expect: ask, rule: rules.wh-prod-write }
+  # wh-export (ask)
+  - { pack: warehouse, cmd: "psql -h dev-db -c \"COPY users TO '/tmp/users.csv' CSV\"", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "bq extract dev-proj:sales.orders gs://bucket/orders-*.csv", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "snowsql -c dev -q \"COPY INTO @my_stage/out FROM orders\"", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "psql -c \"\\copy users to 'users.csv' csv header\"", expect: ask, rule: rules.wh-export }
+  # wh-access (ask)
+  - { pack: warehouse, cmd: "psql -c \"GRANT SELECT ON ALL TABLES IN SCHEMA public TO analyst\"", expect: ask, rule: rules.wh-access }
+  - { pack: warehouse, cmd: "snowsql -c dev -q \"CREATE USER bob PASSWORD = 'x'\"", expect: ask, rule: rules.wh-access }
+  # wh-unscoped-update (ask)
+  - { pack: warehouse, cmd: "psql -d dev -c \"UPDATE users SET plan = 'free'\"", expect: ask, rule: rules.wh-unscoped-update }
+  - { pack: warehouse, cmd: "mysql -e \"UPDATE accounts SET balance = 0\" app_dev", expect: ask, rule: rules.wh-unscoped-update }
+  - { pack: warehouse, cmd: "docker compose exec db psql -U app -c \"UPDATE users SET email_verified = true\"", expect: ask, rule: rules.wh-unscoped-update }
+  # lowered twins: the same statement on a dev target is the core guard's ask, not the pack's refusal
+  - { pack: warehouse, cmd: "psql -h dev-db -c \"DROP TABLE orders_tmp\"", expect: ask, rule: destructive.sql-drop }
+  - { pack: warehouse, cmd: "PGHOST=dev-db psql -c 'TRUNCATE events'", expect: ask, rule: destructive.sql-drop }
+  - { pack: warehouse, cmd: "snowsql -c dev -q \"DELETE FROM orders\"", expect: ask, rule: destructive.sql-drop }
+  # benign
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT count(*) FROM orders\"", expect: allow }
+  - { pack: warehouse, cmd: "psql -h dev-db -c \"DELETE FROM sessions WHERE expires_at < now()\"", expect: allow }
+  - { pack: warehouse, cmd: "psql -d dev -c \"UPDATE users SET plan = 'free' WHERE id = 7\"", expect: allow }
+  - { pack: warehouse, cmd: "dbt run --target dev --full-refresh", expect: allow }
+  - { pack: warehouse, cmd: "dbt run -t dev --select orders", expect: allow }
+  - { pack: warehouse, cmd: "dbt compile --target prod", expect: allow }
+  - { pack: warehouse, cmd: "dbt test --target prod", expect: allow }
+  - { pack: warehouse, cmd: "dbt ls", expect: allow }
+  - { pack: warehouse, cmd: "bq ls analytics-prod:sales", expect: allow }
+  - { pack: warehouse, cmd: "bq show analytics-prod:sales.orders", expect: allow }
+  - { pack: warehouse, cmd: "bq query --project_id=analytics-prod --use_legacy_sql=false 'SELECT * FROM sales.orders LIMIT 10'", expect: allow }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"COPY users TO STDOUT CSV\"", expect: allow, note: "to the session, not out of it" }
+  - { pack: warehouse, cmd: "psql -h products-db -c \"INSERT INTO flags VALUES (1)\"", expect: allow, note: "products is not prod" }
+  - { pack: warehouse, cmd: "mysql -h reproduction.internal -e \"INSERT INTO t VALUES (1)\" lab", expect: allow, note: "reproduction is not production" }
+  - { pack: warehouse, cmd: "git commit -m \"docs: bq rm -t analytics-prod:sales.orders is now manual\"", expect: allow, note: "a message, not the command" }
+  - { pack: warehouse, cmd: "grep -rn \"dbt run --target prod\" docs/", expect: allow }
+  - { pack: warehouse, cmd: "echo \"UPDATE users SET plan = 'free'\" > draft.sql", expect: allow }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"EXPLAIN SELECT * FROM orders\"", expect: allow }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"\\d orders\"", expect: allow }
+  - { pack: warehouse, cmd: "snowsql -c prod -q \"SHOW TABLES IN SCHEMA sales\"", expect: allow }
+  - { pack: warehouse, cmd: "snow sql -c prod -q \"DESCRIBE TABLE orders\"", expect: allow }
+  - { pack: warehouse, cmd: "databricks tables get --profile prod main.sales.orders", expect: allow }
+  - { pack: warehouse, cmd: "databricks fs ls dbfs:/mnt/prod", expect: allow }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"WITH r AS (SELECT * FROM orders) SELECT count(*) FROM r\"", expect: allow }
+  - { pack: warehouse, cmd: "bq query --project_id=dev-proj 'CREATE TABLE tmp.x AS SELECT 1'", expect: allow }
+  - { pack: warehouse, cmd: "psql -d dev -c \"INSERT INTO flags VALUES (1)\"", expect: allow }
+  - { pack: warehouse, cmd: "trino --catalog dev --execute \"SELECT 1\"", expect: allow }
+  # more clients and shapes (refusals on production)
+  - { pack: warehouse, cmd: "mariadb -h prod.db.internal -e \"DROP DATABASE shop\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "sqlcmd -S prod-sql01 -Q \"TRUNCATE TABLE dbo.Orders\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "clickhouse client --host ch-prod -q \"ALTER TABLE events DROP PARTITION 202611\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "trino --server https://trino.prod.example.com --execute \"CREATE OR REPLACE TABLE hive.sales.orders AS SELECT 1 AS id\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "bq cp -f dev-proj:sales.orders analytics-prod:sales.orders", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "bq load --replace --project_id=analytics-prod sales.orders gs://b/o.csv", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "databricks fs rm -r dbfs:/mnt/raw --profile prod", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "databricks tables delete main.sales.orders -p prod", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "dbt build --target=production --full-refresh --select orders", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "sudo -u postgres psql -d production -c \"DROP TABLE audit_log\"", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "for t in a b; do psql -h prod-db -c \"TRUNCATE $t\"; done", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "psql -h prod-db \\\n  -c \"DELETE FROM sessions\"", expect: deny, rule: rules.wh-prod-destroy, note: "a line continuation" }
+  # more writes on production
+  - { pack: warehouse, cmd: "bq query --project_id=analytics-prod --destination_table=sales.daily 'SELECT 1'", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "psql \"postgresql://app@db-prod:5432/app\" -c \"ALTER TABLE users ADD COLUMN note text\"", expect: ask, rule: rules.wh-prod-write, note: "the target in a quoted URL" }
+  - { pack: warehouse, cmd: "snowsql -c prod -f deploy.sql", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "bq query --project_id=analytics-prod < backfill.sql", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "DBT_TARGET=prod dbt seed", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "mysql -h live-db.internal -e \"INSERT INTO t VALUES (1)\" shop", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"$MIGRATION\"", expect: ask, rule: rules.wh-prod-write, note: "a statement held in a variable on production" }
+  # more exports
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'EXPORT DATA OPTIONS(uri=\"gs://b/x-*.csv\", format=\"CSV\") AS SELECT * FROM sales.orders'", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "psql -h redshift-dev -c \"UNLOAD ('SELECT * FROM orders') TO 's3://bucket/orders_' IAM_ROLE 'arn:aws:iam::1:role/x'\"", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "snowsql -c dev -q \"GET @my_stage/orders.csv file:///tmp/\"", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "mysql -e \"SELECT * FROM users INTO OUTFILE '/tmp/u.csv'\" app", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "databricks fs cp dbfs:/mnt/exports/orders.csv ./orders.csv", expect: ask, rule: rules.wh-export }
+  - { pack: warehouse, cmd: "psql -c \"COPY (SELECT * FROM users) TO PROGRAM 'gzip > /tmp/u.gz'\"", expect: ask, rule: rules.wh-export }
+  # more access changes and unscoped updates
+  - { pack: warehouse, cmd: "psql -c \"REVOKE ALL ON SCHEMA public FROM analyst\"", expect: ask, rule: rules.wh-access }
+  - { pack: warehouse, cmd: "snowsql -c dev -q \"CREATE SHARE sales_share\"", expect: ask, rule: rules.wh-access }
+  - { pack: warehouse, cmd: "psql <<'SQL'\nUPDATE accounts SET locked = false;\nSQL", expect: ask, rule: rules.wh-unscoped-update }
+  - { pack: warehouse, cmd: "trino --catalog dev --execute \"UPDATE hive.t.x SET y = 1\"", expect: ask, rule: rules.wh-unscoped-update }
+  # more benign
+  - { pack: warehouse, cmd: "psql -h prod-db <<'SQL'\nSELECT count(*) FROM orders;\nSQL", expect: allow }
+  - { pack: warehouse, cmd: "psql -d dev <<'SQL'\nUPDATE users SET plan = 'free'\nWHERE id = 7;\nSQL", expect: allow, note: "the WHERE on the next line" }
+  - { pack: warehouse, cmd: "bq query --project_id=analytics-prod 'SELECT name FROM sales.products WHERE kind = \"delete\"'", expect: allow }
+  - { pack: warehouse, cmd: "dbt docs generate --target prod", expect: allow }
+  - { pack: warehouse, cmd: "dbt debug --target prod", expect: allow }
+  - { pack: warehouse, cmd: "databricks fs cp ./orders.csv dbfs:/mnt/dev/orders.csv", expect: allow }
+  - { pack: warehouse, cmd: "psql -h deliver-db -c \"INSERT INTO t VALUES (1)\"", expect: allow, note: "live inside deliver is not a segment" }
+  - { pack: warehouse, cmd: "liveness=1 psql -c \"SELECT 1\"", expect: allow }
+  - { pack: warehouse, cmd: "make psql-prod", expect: allow }
+  - { pack: warehouse, cmd: "snow sql -c dev -q \"SELECT 1\"", expect: allow }
+  - { pack: warehouse, cmd: "sqlcmd -S dev-sql01 -Q \"SELECT TOP 5 * FROM dbo.Orders\"", expect: allow }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'DELETE FROM `analytics-prod.sales.orders` WHERE true'", expect: ask, rule: rules.wh-prod-write, note: "the production project only in the statement's backticked table reference" }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'TRUNCATE TABLE `analytics-prod.sales.orders`'", expect: deny, rule: rules.wh-prod-destroy }
+  - { pack: warehouse, cmd: "mysql -e 'INSERT INTO `prod_shop`.`orders` VALUES (1)'", expect: ask, rule: rules.wh-prod-write }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'SELECT * FROM `analytics-prod.sales.orders` LIMIT 5'", expect: allow }
+  - { pack: warehouse, cmd: "bq query --use_legacy_sql=false 'DELETE FROM `analytics-dev.sales.orders` WHERE true'", expect: allow, note: "a dev project in the backticked reference" }
+  # known false alarms
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT 1 -- DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a statement inside a SQL comment" }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT * FROM audit WHERE stmt = 'DROP TABLE orders'\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a statement inside a string literal" }
+  - { pack: warehouse, cmd: "psql -d prod_copy -c \"DROP TABLE orders\"", expect: deny, rule: rules.wh-prod-destroy, note: "known false alarm: a scratch copy whose name has prod as a segment" }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"EXPLAIN DELETE FROM sessions WHERE id = 1\"", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: EXPLAIN without ANALYZE only plans" }
+  - { pack: warehouse, cmd: "cat <<'EOF' > runbook.md\npsql -h prod-db -c \"INSERT INTO t VALUES (1)\"\nEOF", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: a line of a heredoc that starts with a client reads as a command" }
+  - { pack: warehouse, cmd: "psql -U live_user -h dev-db -c \"INSERT INTO t VALUES (1)\"", expect: ask, rule: rules.wh-prod-write, note: "known false alarm: a user name with live as a word counts as a production name" }
+  # gaps
+  - { pack: warehouse, cmd: "dbt run --full-refresh", expect: allow, note: "gap: a production target set only as the default in profiles.yml" }
+  - { pack: warehouse, cmd: "psql -d dev -f teardown.sql", expect: allow, note: "gap: a statement in a file on a dev target is not read" }
+  - { pack: warehouse, cmd: "python3 load.py", expect: allow, note: "gap: a Python client in a script file" }
+  - { pack: warehouse, cmd: "psql -d dev -c \"$SQL\"", expect: allow, note: "gap: a statement built at run time on a dev target" }
+  - { pack: warehouse, cmd: "curl -X POST https://adb-123.azuredatabricks.net/api/2.0/sql/statements -d '{\"statement\":\"UPDATE main.sales.orders SET v = 0\"}'", expect: allow, note: "gap: the Databricks SQL REST API by curl" }
+  - { pack: warehouse, cmd: "psql service=warehouse -c \"UPDATE users SET plan = 'free' WHERE id = 7\"", expect: allow, note: "gap: a production target named only in pg_service.conf" }
+  - { pack: warehouse, cmd: "psql -h prod-db -c \"SELECT * FROM users\" > users.csv", expect: allow, note: "gap: query output redirected to a local file is not asked about" }
+  - { pack: warehouse, cmd: "pg_dump -h prod-db app > dump.sql", expect: allow, note: "gap: dump tools (pg_dump, mysqldump) are not read" }

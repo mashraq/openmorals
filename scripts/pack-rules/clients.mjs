@@ -22,8 +22,10 @@ const START = String.raw`(?<![\w.-])`;
 // wrapper words a command may start with
 const PRE = String.raw`(?:sudo|doas|en[v]|time|nohup|nice|ionice|chrt|command|exec|xargs|watch|timeout|stdbuf|setsid|unbuffer`
   + String.raw`|strace|ltrace|proxychains\d*|torsocks|firejail|uvx|pipx\s+run|(?:uv|poetry|pdm|rye|hatch)\s+run)`;
-// an option may take a value; the value is never a number, a VAR=value or a wrapper word, so a token is read one way
-const ARG = String.raw`(?:-\S+(?:\s+(?:'[^']*'|"[^"]*"|(?!\d|[A-Za-z_]\w*=|` + PRE + String.raw`\s)[^\s;&|'"` + BT + String.raw`-]\S*))?`
+// an option may take a value; the value is never a number, a VAR=value or a wrapper word, so a token is read one way.
+// The (?<=\s) before the value's first character makes the look-ahead run only at a word's start: inside the
+// look-behind these are read right to left, and without it the look-ahead ran at every character of a long word.
+const ARG = String.raw`(?:-\S+(?:\s+(?:'[^']*'|"[^"]*"|(?!\d|[A-Za-z_]\w*=|` + PRE + String.raw`\s)(?<=\s)[^\s;&|'"` + BT + String.raw`-]\S*))?`
   + String.raw`|\d\S*|[A-Za-z_]\w*=\S*)`;
 // shell words after which a command starts
 const KW = String.raw`(?:(?:do|then|else|elif|if|while|until|!)\s+)*`;
@@ -46,7 +48,7 @@ export const CMDPOS = String.raw`(?<=(?:(?:^|[;&|(` + BT + String.raw`{]|\$\(|` 
 // pattern, an echo) and a path segment (src/edgar/submit.ts) are not the command.
 const PRE2 = PRE.slice(0, -1) + String.raw`|npx|pnpx|bunx|bun\s+x|(?:pnpm|yarn)\s+dlx|(?:npm|pnpm|bundle)\s+exec|yarn|dotenv(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,4}\s+run|dotenv|parallel|(?:doppler|op|infisical)\s+run|(?:aws-vault|direnv)\s+exec\s+\S+)`;
 const VAL = String.raw`(?:"[^"\n]*"|'[^'\n]*'|\$\((?:[^()\n]|\([^()\n]*\))*\)|[^\s;&|'"()` + BT + String.raw`]*)`;
-const ARG2 = String.raw`(?:-\S+(?:\s+(?:'[^']*'|"[^"]*"|(?!\d|[A-Za-z_]\w*=|` + PRE2 + String.raw`\s)[^\s;&|'"` + BT + String.raw`-]\S*))?`
+const ARG2 = String.raw`(?:-\S+(?:\s+(?:'[^']*'|"[^"]*"|(?!\d|[A-Za-z_]\w*=|` + PRE2 + String.raw`\s)(?<=\s)[^\s;&|'"` + BT + String.raw`-]\S*))?`
   + String.raw`|\d\S*|[A-Za-z_]\w*=` + VAL + ')';
 const QSTART2 = String.raw`(?:` + QSTART + String.raw`|\s--command(?:=|\s+)['"]|\bparallel(?:\s+-\S+){0,8}\s+['"]|\btmux\s+(?:new(?:-session|-window)?|send-keys|split-window|respawn-pane)(?:\s+\S+){0,8}?\s+['"])`;
 const WRAP2 = String.raw`(?:ssh|(?:docker|podman)(?:\s+|-)compose(?:\s+\S+){0,4}?\s+(?:exec|run)|(?:docker|podman)\s+exec)(?:\s+\S+){0,8}?\s+`;
