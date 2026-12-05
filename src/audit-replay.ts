@@ -3,7 +3,7 @@
 // the bylaws files and writes nothing, and it never asks.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
-import { hostShell, toolWords } from './adapters/codex/pipeline.js';
+import { hostShell, readingsOf, toolWords } from './adapters/codex/pipeline.js';
 import type { AuditRecord } from './audit.js';
 import { parseAuditLine } from './audit.js';
 import { verifyAudit } from './audit-verify.js';
@@ -31,8 +31,8 @@ export const REPLAY_USAGE = `  openmorals audit replay --bylaws FILE [--as proje
       Reads only: the log, the bylaws files and the files a rule looks at.
       Ends with what it cannot see. Exit 1 when any decision changes; 0 when
       none does and the log verifies; 2 when it cannot tell (no log, no call
-      to judge, a bylaws file that does not load, a log that does not verify);
-      64 usage error.`;
+      to judge, a bylaws file that does not load, or nothing changes and the
+      log does not verify); 64 usage error.`;
 
 /** What a replay cannot see, printed under every report and in `--json` as `not_seen`. */
 export const REPLAY_NOT_SEEN: readonly string[] = [
@@ -40,9 +40,9 @@ export const REPLAY_NOT_SEEN: readonly string[] = [
   "The arguments of any other tool (an MCP tool, an agent message): the log keeps the tool's name only, so those calls are judged by name.",
   'Session state: every call is judged as the first of a fresh session, so budget limits and rules that count earlier calls do not fire.',
   "The host adapter's own checks (an MCP server rule, the once-per-session ask for a tool the adapter does not know) and the reviewer: only the core guards and the rules are run.",
-  'Text the log cut (over 2000 characters) or redacted (a key or password): a cut call is not judged; a redacted one is judged with [REDACTED] in place of the secret.',
+  'Text the log cut (over 2000 characters), redacted (a key or password) or masked by a detector your bylaws name: a cut call is not judged; a redacted or masked one is judged with the mark in place of the text.',
   'The files as they were: a rule that looks at a file on disk (its size, its links) sees it as it is now. The shell a Codex, Gemini CLI or opencode command ran in is taken from this machine.',
-  'Calls where no hook ran, and records from another machine or config folder. With --as project, calls made in another project or under a nearer bylaws file of their own.',
+  'Calls where no hook ran, and records from another machine or config folder. With --as project, calls made in another project, under a nearer bylaws file of their own, or with no working folder recorded.',
 ];
 
 /** Why a record was not judged again. */
@@ -96,12 +96,14 @@ export interface ReplayPolicies {
 }
 
 /** Events a pre-tool record can carry. A record with no event (v1, or a host that sends none) is a pre-tool call. */
-const PRE_TOOL_EVENTS = new Set(['PreToolUse', 'BeforeTool', 'before_tool_call', 'tool.execute.before', 'permission.evaluate']);
-/** Action texts the hooks write for things other than a tool call: a scanned result, an approved ask, a message out. */
-const NOT_A_CALL = /^(inbound |outcome: |outbound )/;
+// opencode's `permission.evaluate` is left out: it is a second record of a call its `tool.execute.before` already logged.
+const PRE_TOOL_EVENTS = new Set(['PreToolUse', 'BeforeTool', 'before_tool_call', 'tool.execute.before']);
+/** Action texts the hooks write for things other than a tool call: a scanned result, an approved ask, a message out, a hook input that could not be read. */
+const NOT_A_CALL = /^(inbound |outcome: |outbound |\(unreadable hook input\)$)/;
 const CUT = /… \[truncated \d+ chars\]$/;
 const SEARCH_NOTE = / ?\[search .*\]$/;
 const URL = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const HTTP = /^https?:\/\//i;
 const REDACTED = /\[REDACTED[^\]]*\]/;
 const WRITE_WORDS = new Set(['write', 'edit', 'create', 'update', 'patch', 'put', 'delete', 'remove', 'move', 'rename', 'append', 'save', 'upload', 'insert', 'replace', 'set', 'mkdir', 'rm']);
 
@@ -112,6 +114,15 @@ const EXEC_TOOLS: Readonly<Record<string, Readonly<Record<string, ShellKind | nu
   'gemini-cli': { run_shell_command: null },
   opencode: { bash: null, shell: null },
   openclaw: { exec: null },
+};
+
+/** The tools each host writes files with, by name; any other tool writes when its name has a write word. */
+const WRITE_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'claude-code': new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']),
+  codex: new Set(['apply_patch', 'Edit', 'Write']),
+  'gemini-cli': new Set(['write_file', 'replace']),
+  opencode: new Set(['write', 'edit', 'multiedit', 'patch', 'apply_patch']),
+  openclaw: new Set(['write', 'edit', 'apply_patch']),
 };
 
 /** Whether a record is a pre-tool call a replay can judge, and why not when it is not. */
@@ -131,32 +142,46 @@ export function replaySkip(r: AuditRecord): ReplaySkip | null {
  */
 export function rebuildActions(r: Pick<AuditRecord, 'source' | 'tool' | 'action'>, platform: NodeJS.Platform = process.platform): Action[] | null {
   const tool = r.tool;
+  // A call judged by its name alone, a shell tool with no command included.
+  if (r.action === tool) return [{ kind: 'other', tool }];
   const execTools = EXEC_TOOLS[r.source] ?? {};
   if (Object.prototype.hasOwnProperty.call(execTools, tool)) {
     const shell = execTools[tool] ?? hostShell(platform);
     return [{ kind: 'exec', command: r.action, shell, tool }];
   }
-  if (r.action === tool) return [{ kind: 'other', tool }];
   const noted = SEARCH_NOTE.test(r.action);
   const body = noted ? r.action.replace(SEARCH_NOTE, '') : r.action;
   // A search with no folder: the hook wrote the tool's name and the note only.
   if (noted && body === tool) return [{ kind: 'read', path: '', tool }];
   const prefix = `${tool} `;
   const parts = body.split(' ; ');
-  if (!parts.every((p) => p.startsWith(prefix))) return null;
-  const write = toolWords(tool).some((w) => WRITE_WORDS.has(w));
-  return parts.map((p): Action => {
+  // An MCP or unmapped tool: its name, and the paths and URLs lifted from its arguments (in either order).
+  const lifted = parts.length > 1 && parts.includes(tool);
+  const write = WRITE_TOOLS[r.source]?.has(tool) === true || toolWords(tool).some((w) => WRITE_WORDS.has(w));
+  const out: Action[] = [];
+  for (const p of parts) {
+    if (lifted && p === tool) {
+      out.push({ kind: 'other', tool });
+      continue;
+    }
+    if (!p.startsWith(prefix)) return null;
     const rest = p.slice(prefix.length);
-    if (URL.test(rest) && !write) return { kind: 'fetch', url: rest, tool };
-    return write ? { kind: 'write', path: rest, tool } : { kind: 'read', path: rest, tool };
-  });
+    if (lifted ? HTTP.test(rest) : URL.test(rest) && !write) out.push({ kind: 'fetch', url: rest, tool });
+    else out.push(write ? { kind: 'write', path: rest, tool } : { kind: 'read', path: rest, tool });
+  }
+  return out;
 }
 
-function judge(actions: readonly Action[], load: BylawsLoad, cwd: string, home: string): Verdict {
+/** The strictest decision over the actions. A shell command of a host that names no shell is judged in every dialect its hook reads it in, as the hook does. */
+function judge(actions: readonly Action[], load: BylawsLoad, where: { cwd: string; configDir: string; order?: string }, source: string, platform: NodeJS.Platform): Verdict {
   let best: Verdict | null = null;
+  const execTools = EXEC_TOOLS[source] ?? {};
   for (const a of actions) {
-    const v = decide(a, load, EMPTY_STATE, BUILTIN_GUARDS, { cwd, configDir: home });
-    if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
+    const readings = a.kind === 'exec' && execTools[a.tool] === null ? readingsOf(a, platform) : [a];
+    for (const x of readings) {
+      const v = decide(x, load, EMPTY_STATE, BUILTIN_GUARDS, where);
+      if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
+    }
   }
   return best ?? { decision: 'allow', rule: 'none', reason: 'nothing to judge' };
 }
@@ -172,6 +197,7 @@ const MAX_SHOWN_ACTION = 200;
 export function replayReport(records: readonly AuditRecord[], policies: (cwd: string | null) => ReplayPolicies | null, filter: ReplayFilter = {}, lines: readonly number[] = [], opts: { home?: string; cwd?: string; platform?: NodeJS.Platform } = {}): ReplayReport {
   const home = opts.home ?? configDir();
   const fallbackCwd = opts.cwd ?? process.cwd();
+  const platform = opts.platform ?? process.platform;
   const skipped: Record<ReplaySkip, number> = { 'not-a-tool-call': 0, cut: 0, 'unknown-shape': 0, 'other-project': 0 };
   const groups = new Map<string, ReplayGroup>();
   let replayed = 0;
@@ -193,16 +219,16 @@ export function replayReport(records: readonly AuditRecord[], policies: (cwd: st
       skipped['other-project']++;
       return;
     }
-    const actions = rebuildActions(r, opts.platform);
+    const actions = rebuildActions(r, platform);
     if (actions === null) {
       skipped['unknown-shape']++;
       return;
     }
     replayed++;
     if (REDACTED.test(r.action)) redacted++;
-    const cwd = r.cwd ?? fallbackCwd;
-    const before = judge(actions, p.before, cwd, home);
-    const after = judge(actions, p.after, cwd, home);
+    const where = { cwd: r.cwd ?? fallbackCwd, configDir: home, ...(r.v === 2 && r.order !== undefined ? { order: r.order } : {}) };
+    const before = judge(actions, p.before, where, r.source, platform);
+    const after = judge(actions, p.after, where, r.source, platform);
     if (before.decision !== r.decision) drift++;
     if (before.decision === after.decision) return;
     const direction = decisionRank(after.decision) > decisionRank(before.decision) ? 'stricter' : 'looser';
@@ -245,7 +271,7 @@ function format(r: ReplayReport, log: string, newFile: string, beforeName: strin
   }
   const sk = r.skipped;
   const notJudged = sk['not-a-tool-call'] + sk.cut + sk['unknown-shape'] + sk['other-project'];
-  if (notJudged > 0) out.push('', `Not judged: ${sk['not-a-tool-call']} not a tool call, ${sk.cut} cut by the log, ${sk['unknown-shape']} in a shape the replay cannot read back, ${sk['other-project']} in another project.`);
+  if (notJudged > 0) out.push('', `Not judged: ${sk['not-a-tool-call']} not a tool call, ${sk.cut} cut by the log, ${sk['unknown-shape']} in a shape the replay cannot read back, ${sk['other-project']} in another project or with no working folder.`);
   if (r.redacted > 0) out.push(`${r.redacted} judged call${r.redacted === 1 ? '' : 's'} held redacted text and were judged with the redaction in place.`);
   if (r.drift > 0) out.push(`${r.drift} judged call${r.drift === 1 ? '' : 's'} came out differently under the bylaws in force than the log records (session state, files changed since, or an older openmorals), so read the counts as an estimate.`);
   for (const n of notes) out.push(n);
@@ -376,7 +402,7 @@ export function replayCommand(argv: readonly string[], env: NodeJS.ProcessEnv = 
     const projectFile = found !== null && userPath !== null && resolvePath(found) === resolvePath(userPath) ? null : found;
     const root = projectFile !== null ? dirname(projectFile) : cwd;
     const before = fromPath !== undefined ? overFloor(loadBylaws(fromPath, user.bylaws, true), user.bylaws, user.source) : resolveWith(user, projectFile);
-    if (fromPath !== undefined && !before.ok) return cannotTell(`${from} does not load (${before.error})`);
+    if (!before.ok) return cannotTell(`${from ?? before.source} does not load (${before.error})`);
     beforeName = from ?? (projectFile ?? (userPath !== null ? `${userPath} (this project has no file)` : 'the built-in defaults (this project has no file)'));
     notes.push(`Only calls made in ${root} were judged${projectFile !== null ? ` under ${projectFile}` : ''}; use --as user to judge every project's calls.`);
     const same = (a: string | null, b: string | null): boolean => (a === null ? b === null : b !== null && resolvePath(a) === resolvePath(b));

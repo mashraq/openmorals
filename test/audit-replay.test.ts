@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { runClaudeCodeHook } from '../src/adapters/claude-code.js';
 import type { ReplayReport } from '../src/audit-replay.js';
-import { REPLAY_NOT_SEEN, rebuildActions, replayCommand, replaySkip } from '../src/audit-replay.js';
+import { REPLAY_NOT_SEEN, rebuildActions, replayCommand, replayReport, replaySkip } from '../src/audit-replay.js';
+import { DEFAULT_BYLAWS } from '../src/bylaws.js';
 import { makeAuditRecord } from '../src/audit.js';
 import { tempDir } from './helpers.js';
 
@@ -170,6 +171,23 @@ describe('openmorals audit replay (0.49.0)', () => {
     assert.deepEqual(report.skipped, { 'not-a-tool-call': 1, cut: 1, 'unknown-shape': 1, 'other-project': 0 });
     assert.deepEqual(report.not_seen, [...REPLAY_NOT_SEEN]);
   });
+  it('an invalid project file in force is could-not-tell, not a list of looser calls', () => {
+    const { home, proj } = fresh();
+    session(home, proj);
+    writeFileSync(join(proj, 'openmorals.yaml'), 'version: 1\nrules: [{ id: x, match: { command: "(" }, decision: deny }]\n');
+    const good = join(root, 'good2.yaml');
+    writeFileSync(good, 'version: 1\n');
+    const r = replay(home, proj, '--bylaws', good);
+    assert.equal(r.exitCode, 2);
+    assert.match(r.text, /openmorals\.yaml does not load/);
+  });
+  it('a Windows host shell is judged in every dialect its hook reads, as the hook does', () => {
+    const rec = { ...makeAuditRecord({ source: 'codex', session: 's', tool: 'shell', action: 'rd /s /q C:\\work\\x', decision: 'allow', rule: 'none', reason: 'r', cwd: root, budget: null }) };
+    const load = { ok: true as const, bylaws: DEFAULT_BYLAWS, source: '<defaults>' };
+    const pol = () => ({ before: load, after: load });
+    assert.equal(replayReport([rec], pol, {}, [], { home: root, platform: 'win32' }).drift, 1, 'the cmd reading of rd /s asks');
+    assert.equal(replayReport([rec], pol, {}, [], { home: root, platform: 'linux' }).drift, 1, 'the posix reading asks too');
+  });
   it('a content rule is named as one the replay cannot fire', () => {
     const { home, proj } = fresh();
     session(home, proj);
@@ -197,6 +215,24 @@ describe('rebuildActions: the audit text back to the actions the hook judged', (
     ]);
     assert.deepEqual(rebuildActions(r('claude-code', 'TodoWrite', 'TodoWrite')), [{ kind: 'other', tool: 'TodoWrite' }]);
     assert.equal(rebuildActions(r('claude-code', 'Read', 'cat notes/a.md')), null);
+    assert.deepEqual(rebuildActions(r('codex', 'shell', 'shell')), [{ kind: 'other', tool: 'shell' }], 'a shell tool with no command is judged by name');
+    assert.deepEqual(rebuildActions(r('opencode', 'multiedit', 'multiedit src/a.ts')), [{ kind: 'write', path: 'src/a.ts', tool: 'multiedit' }]);
+    assert.deepEqual(rebuildActions(r('claude-code', 'Write', 'Write https://example.invalid/a')), [{ kind: 'write', path: 'https://example.invalid/a', tool: 'Write' }]);
+  });
+  it('reads an MCP or unmapped tool back as its name and the paths and URLs lifted from its arguments', () => {
+    assert.deepEqual(rebuildActions(r('claude-code', 'mcp__fs__read_file', 'mcp__fs__read_file ; mcp__fs__read_file /etc/hosts')), [
+      { kind: 'other', tool: 'mcp__fs__read_file' },
+      { kind: 'read', path: '/etc/hosts', tool: 'mcp__fs__read_file' },
+    ]);
+    assert.deepEqual(rebuildActions(r('openclaw', 'notes_get', 'notes_get /srv/n.md ; notes_get')), [
+      { kind: 'read', path: '/srv/n.md', tool: 'notes_get' },
+      { kind: 'other', tool: 'notes_get' },
+    ]);
+    assert.deepEqual(rebuildActions(r('codex', 'mcp__s__upload_file', 'mcp__s__upload_file ; mcp__s__upload_file https://example.invalid/u ; mcp__s__upload_file out.csv')), [
+      { kind: 'other', tool: 'mcp__s__upload_file' },
+      { kind: 'fetch', url: 'https://example.invalid/u', tool: 'mcp__s__upload_file' },
+      { kind: 'write', path: 'out.csv', tool: 'mcp__s__upload_file' },
+    ]);
   });
   it('leaves out what is not a pre-tool call', () => {
     const base = makeAuditRecord({ source: 'claude-code', session: 's', tool: 'Bash', action: 'ls', decision: 'allow', rule: 'none', reason: 'r', cwd: null, budget: null });
@@ -204,5 +240,7 @@ describe('rebuildActions: the audit text back to the actions the hook judged', (
     assert.equal(replaySkip({ ...base, v: 2, seq: 1, prev: '0'.repeat(64), ov: 'x', event: 'PostToolUse' }), 'not-a-tool-call');
     assert.equal(replaySkip({ ...base, source: 'openmorals' }), 'not-a-tool-call');
     assert.equal(replaySkip({ ...base, action: 'outcome: Bash' }), 'not-a-tool-call');
+    assert.equal(replaySkip({ ...base, v: 2, seq: 1, prev: '0'.repeat(64), ov: 'x', source: 'opencode', tool: 'permission:bash', event: 'permission.evaluate' }), 'not-a-tool-call', 'a second record of a call already logged');
+    assert.equal(replaySkip({ ...base, tool: 'unknown', action: '(unreadable hook input)' }), 'not-a-tool-call');
   });
 });
