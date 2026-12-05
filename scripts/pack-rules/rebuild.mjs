@@ -16,7 +16,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const FLAGS = String.raw`(?:-\S+(?:\s+(?:[^-\s]\S*|\"[^\"\n]*\"|'[^'\n]*'))?\s+){0,8}?`;
 const STRIPE = String.raw`api\.stripe\.com/v1/(?:charges|payment_intents|transfers|payouts|refunds|checkout/sessions|payment_links|invoices/[^/\s]+/pay|subscriptions)`;
 const PAYPAL = String.raw`api(?:-m)?\.(?:sandbox\.)?paypal\.com/v[12]/(?:payments|checkout/orders)`;
-const PAYMENT = String.raw`(?=stripe\s)` + CLIPOS + String.raw`stripe\s+` + FLAGS + String.raw`(?:(charges|payouts|refunds|transfers|payment_intents|subscriptions|invoices|payment_links|checkout\s+sessions)\s+(create|capture|confirm|pay)\b|post\s+` + FLAGS + String.raw`/?v1/(charges|payment_intents|transfers|payouts|refunds|checkout|invoices|payment_links|subscriptions)\b)|`
+const PAYMENT = String.raw`(?=stripe(?:@\S*)?\s)` + CLIPOS + String.raw`stripe(?:@\S*)?\s+` + FLAGS + String.raw`(?:(charges|payouts|refunds|transfers|payment_intents|subscriptions|invoices|payment_links|checkout\s+sessions)\s+(create|capture|confirm|pay)\b|post\s+` + FLAGS + String.raw`/?v1/(charges|payment_intents|transfers|payouts|refunds|checkout|invoices|payment_links|subscriptions)\b)|`
   + cw(STRIPE) + String.raw`|(?=paypal\s)` + CLIPOS + String.raw`paypal\b[^;&|]*\b(payments?|payouts?|orders?)\s+(create|capture)\b|` + cw(PAYPAL);
 // Signature and filing: a write that sends a DocuSign envelope, a Dropbox Sign request or an Adobe Acrobat Sign
 // agreement, and an e-filing tool's submit or transmit.

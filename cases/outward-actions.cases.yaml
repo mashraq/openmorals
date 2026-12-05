@@ -137,6 +137,18 @@ cases:
   - { pack: outward-actions, cmd: "cat src/edgar/submit.ts", expect: allow }
   - { pack: outward-actions, cmd: "ls src/paypal/orders create", expect: allow }
   - { pack: outward-actions, cmd: "git commit -m \"first line\nthen stripe charges create runs\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a message line that starts with then and the CLI reads as a script line" }
+  - { pack: outward-actions, cmd: "pnpm exec stripe charges create --amount 100", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "yarn stripe refunds create --charge ch_1", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "bun x stripe payouts create --amount 5", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "docker compose run --rm app stripe charges create --amount 100", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "npx --yes stripe@latest charges create --amount 100", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "TS=$(echo $(date +%s)) stripe charges create --amount 100", expect: ask, rule: rules.out-payment-api, note: "a nested $(...) value" }
+  - { pack: outward-actions, cmd: "case $1 in\n  live) stripe charges create --amount 1;;\nesac", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "git commit -m \"fix (closes #12) stripe charges create retries\"", expect: allow }
+  - { pack: outward-actions, cmd: "git commit -m \"retry (v2) stripe refunds create\"", expect: allow }
+  - { pack: outward-actions, cmd: "echo $(date) stripe charges create", expect: allow }
+  - { pack: outward-actions, cmd: "git commit -m \"$(cat <<'EOF'\nfix: payouts\n\nIf stripe charges create fails, retry\nEOF\n)\"", expect: allow }
+  - { pack: outward-actions, cmd: "git commit -m \"$(cat <<'EOF'\nfix\n\nstripe charges create now retries\nEOF\n)\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a message line that starts with the CLI reads as a script line" }
   - { cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: allow, note: "pack off" }
   # out-send-for-signature: a write that sends a document for signature, and an e-filing submit (generated rule)
   - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: ask, rule: rules.out-send-for-signature }

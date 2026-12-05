@@ -31,3 +31,5 @@ cases:
   - { pack: strict, cmd: "git commit -m \"stripe charges create now retries\"", expect: allow }
   - { pack: strict, cmd: "git commit --amend -m \"paypal payouts create\"", expect: allow }
   - { pack: strict, cmd: "stripe post -d amount=1 /v1/charges", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "pnpm exec stripe charges create --amount 100", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "echo $(date) stripe charges create", expect: allow }
