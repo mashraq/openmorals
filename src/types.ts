@@ -110,6 +110,8 @@ export interface SessionState {
   /** Spend from the user's price table, in hundredths of its currency (cents for dollars); absent until priced usage arrives. */
   cost?: number;
   prevCost?: number;
+  /** Calls refused in this session (0.57.0), counted for the tripwire's `after_denies`; absent until the first. */
+  denies?: number;
 }
 
 export const EMPTY_STATE: SessionState = Object.freeze({ toolCalls: 0, tokens: 0, prevTokens: 0 });
@@ -146,12 +148,21 @@ export interface RuleMatch {
   network?: true;
 }
 
+export interface StopGuardBylaws {
+  after_denies: number;
+}
+
 export interface Rule {
   id: string;
   match: RuleMatch;
   decision: RuleDecision;
   reason: string;
   hard: boolean;
+  /**
+   * `true` (0.57.0, a deny rule only): the tripwire. When this rule refuses a call, the session is stopped as
+   * `openmorals stop <session>` would, until a person clears it.
+   */
+  stop?: true;
 }
 
 /** The reviewer's wire protocol. `anthropic` is the 0.3 name of `anthropic-messages`; `fake` is a dry run that sends nothing. */
@@ -372,6 +383,8 @@ export interface Bylaws {
      * session that has read untrusted content. Absent means its default (`ask`, 10000 tokens); `allow` switches it off.
      */
     learn?: LearnBylaws;
+    /** The tripwire (0.57.0): `after_denies` refusals in one session stop it; 0 or absent is off. */
+    stop?: StopGuardBylaws;
     /**
      * A built-in tool name the Claude Code, Codex CLI or Gemini CLI adapter does not know (0.41.0). Absent means its
      * default: `ask` once per name per session, no names allowed. `allow` lists names that pass without the ask; a

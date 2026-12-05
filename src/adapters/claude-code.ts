@@ -27,6 +27,7 @@ import { auditLogPath, configDir } from '../paths.js';
 import { combineVerdict, isUnattended, outboundView, recordAction, sessionFindings, taintContext, unattendedVerdict, unreadableFindings } from '../session.js';
 import type { LoadedSession } from '../state.js';
 import { countToolCall, loadSession, saveSession, settleBudget } from '../state.js';
+import { tripRecord, tripwire } from '../tokens/trip.js';
 import type { ReviewProvider } from '../reviewer/types.js';
 import { reviewVerdict } from '../reviewer/wire.js';
 import type { SessionMemory } from '../session.js';
@@ -228,12 +229,12 @@ export function toHookOutput(v: Verdict, event: string = 'PreToolUse'): string |
  * A call of a session the person stopped (0.36.0): besides the refusal, `continue: false` ends the agent's turn (the
  * hooks reference's common output field), so it stops instead of trying other tools.
  */
-export function withStop(stdout: string, v: Verdict): string {
-  if (v.rule !== STOPPED_RULE || stdout === '') return stdout;
+export function withStop(stdout: string, v: Verdict, tripped = false): string {
+  if ((v.rule !== STOPPED_RULE && !tripped) || stdout === '') return stdout;
   try {
     const o: unknown = JSON.parse(stdout);
     if (typeof o !== 'object' || o === null || Array.isArray(o)) return stdout;
-    return JSON.stringify({ ...(o as Record<string, unknown>), continue: false, stopReason: v.reason.startsWith('the person stopped this run') ? 'openmorals: the person stopped this run (openmorals stop --run)' : 'openmorals: the person stopped this session (openmorals stop)' });
+    return JSON.stringify({ ...(o as Record<string, unknown>), continue: false, stopReason: tripped ? 'openmorals: a refusal stopped this session (the tripwire); a person must run openmorals stop --clear' : v.reason.startsWith('the person stopped this run') ? 'openmorals: the person stopped this run (openmorals stop --run)' : 'openmorals: the person stopped this session (openmorals stop)' });
   } catch {
     return stdout;
   }
@@ -554,13 +555,16 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
   // When the unknown-tool ask ties with another ask that wins, the person is still told the tool is unknown (0.41.0).
   const unknown = unknownToolVerdict('claude-code', input.tool_name, j.effective, j.memory.toolsRan ?? []);
   let verdict = withUnknownToolNote(judged, unknown, input.tool_name);
+  // The tripwire (0.57.0): a refusal by a rule marked stop, or the after_denies-th refusal, stops the session.
+  const tripped = tripwire({ dir, session: input.session_id, verdict, bylaws: j.effective, state: j.persist, ...(opts.now !== undefined ? { now: opts.now } : {}) });
+  verdict = tripped.verdict;
   const auditOn = !j.bylaws.ok || j.bylaws.bylaws.audit.enabled;
   const meta = auditMeta({ bylaws: j.effective, event: input.hook_event_name ?? 'PreToolUse', agent: input.agent_id, env: opts.env ?? process.env });
   const outbound = scanOutbound(j.actions, j.effective, { source: 'claude-code', session: input.session_id, cwd: j.cwd }, opts.now);
   const mask = namedDetectors(j.effective.rules);
   const line = (v: Verdict): ReturnType<typeof chainAudit> =>
     chainAudit(
-      [makeAuditRecord({ source: 'claude-code', session: input.session_id, tool: input.tool_name, action: withSearchNote(j.actions.map((a) => describeAction(a, mask)).join(' ; '), input.tool_name === 'Grep' ? searchNote(input.tool_input['pattern'], input.tool_input['path'], mask) : null), decision: v.decision, rule: v.rule, reason: v.reason, cwd: j.cwd, budget: { tool_calls: state.toolCalls, tokens: state.tokens }, tests: testWritesOf(j.actions, j.cwd), ...handoffField(j.actions, j.memory.taint, dir) }, opts.now), ...outbound.records],
+      [makeAuditRecord({ source: 'claude-code', session: input.session_id, tool: input.tool_name, action: withSearchNote(j.actions.map((a) => describeAction(a, mask)).join(' ; '), input.tool_name === 'Grep' ? searchNote(input.tool_input['pattern'], input.tool_input['path'], mask) : null), decision: v.decision, rule: v.rule, reason: v.reason, cwd: j.cwd, budget: { tool_calls: state.toolCalls, tokens: state.tokens }, tests: testWritesOf(j.actions, j.cwd), ...handoffField(j.actions, j.memory.taint, dir) }, opts.now), ...(tripped.trip !== null ? [makeAuditRecord(tripRecord({ source: 'claude-code', session: input.session_id, cwd: j.cwd, budget: { tool_calls: state.toolCalls, tokens: state.tokens } }, tripped.trip), opts.now)] : []), ...outbound.records],
       meta,
       j.memory.chain,
     );
@@ -577,7 +581,7 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
   memory = withOutboundPending(memory, j, verdict);
   for (const t of outbound.taint) memory = { ...memory, taint: reduceTaint(memory.taint, t, j.ctx) };
   try {
-    saveSession(input.session_id ?? 'unknown', settleBudget(j.persist), chained?.head !== undefined ? { ...memory, chain: chained.head } : memory, dir, opts.now, j.loaded);
+    saveSession(input.session_id ?? 'unknown', settleBudget(tripped.state), chained?.head !== undefined ? { ...memory, chain: chained.head } : memory, dir, opts.now, j.loaded);
   } catch (err: unknown) {
     const d = strictest(verdict.decision, unattended ? 'deny' : 'ask');
     verdict = { decision: d, rule: d === verdict.decision && verdict.decision !== 'allow' ? verdict.rule : 'budget.unmeasured', reason: `${verdict.decision === 'allow' ? '' : `${verdict.reason}; `}the session state (budget counter, history, taint) could not be saved (${err instanceof Error ? err.message : String(err)})` };
@@ -591,7 +595,7 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
       verdict = { decision: d, rule: verdict.decision === 'allow' ? 'audit.unwritable' : verdict.rule, reason: `${verdict.decision === 'allow' ? '' : `${verdict.reason}; `}the audit log could not be written (${err instanceof Error ? err.message : String(err)})` };
     }
   }
-  const stdout = withStop(withUserNotice(toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse'), j.userNotice), verdict);
+  const stdout = withStop(withUserNotice(toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse'), j.userNotice), verdict, tripped.trip !== null);
   const context = verdict.decision === 'allow' ? [...(guide !== null ? [guide.text] : []), ...(j.runNotice !== undefined ? [j.runNotice] : [])] : [];
   return { stdout: context.length > 0 ? withActivityContext(stdout, context.join('\n\n')) : stdout, exitCode: 0, verdict };
 }

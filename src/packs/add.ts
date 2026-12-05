@@ -85,6 +85,7 @@ export const MERGE_KINDS: Readonly<Record<string, MergeKind>> = Object.freeze({
   'guards.learn.tokens': 'cap',
   'guards.unknown-tools.decision': 'decision',
   'guards.unknown-tools.allow': 'permit',
+  'guards.stop.after_denies': 'cap',
   rules: 'rules',
   'audit.enabled': 'on',
   'reviewer.enabled': 'user-level',
@@ -152,6 +153,7 @@ function filled(b: Bylaws): Bylaws {
   g.replace ??= { steer: 'off' };
   g.packages ??= { decision: 'ask' };
   g.learn ??= defaultLearnBylaws();
+  g.stop ??= { after_denies: 0 };
   g['unknown-tools'] = { decision: g['unknown-tools']?.decision ?? 'ask', allow: [...(g['unknown-tools']?.allow ?? [])] };
   c.merge = { review_free: [...(c.merge?.review_free ?? [])], always_review: [...(c.merge?.always_review ?? [])], boundary_paths: [...(c.merge?.boundary_paths ?? [])] };
   c.defer ??= false;

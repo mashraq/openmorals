@@ -46,6 +46,8 @@ function counters(o: Record<string, unknown>): SessionState {
   const prevCost = nonNegNum(o['prevCost']);
   if (cost !== undefined) s.cost = cost;
   if (prevCost !== undefined) s.prevCost = prevCost;
+  const denies = nonNegInt(o['denies']);
+  if (denies > 0) s.denies = denies;
   return s;
 }
 
@@ -203,6 +205,7 @@ export function mergeSession(base: LoadedSession, disk: LoadedSession, ours: Loa
   const state: SessionState = { toolCalls: delta(b.toolCalls, d.toolCalls, o.toolCalls), tokens: delta(b.tokens, d.tokens, o.tokens), prevTokens: delta(b.prevTokens, d.prevTokens, o.prevTokens) };
   if (o.cost !== undefined || d.cost !== undefined) state.cost = delta(b.cost ?? 0, d.cost ?? 0, o.cost ?? 0);
   if (o.prevCost !== undefined || d.prevCost !== undefined) state.prevCost = delta(b.prevCost ?? 0, d.prevCost ?? 0, o.prevCost ?? 0);
+  if (o.denies !== undefined || d.denies !== undefined) state.denies = delta(b.denies ?? 0, d.denies ?? 0, o.denies ?? 0);
   const bm = base.memory;
   const dm = disk.memory;
   const om = ours.memory;

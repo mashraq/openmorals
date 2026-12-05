@@ -3,8 +3,8 @@
  *
  * It reads the log and changes nothing. It counts the agent's calls, the asks, the asks whose call then ran (the
  * `ask.approved` outcome lines written on a post-tool event), the asks with no outcome line, the denies, the calls
- * refused because the session was stopped, and the person's own stops and clears (session `stop`, written by
- * `openmorals stop` from 0.39.0). It prints reasons to look, never a pass: the log is evidence of what the hook saw,
+ * refused because the session was stopped, the person's own stops and clears (session `stop`, written by
+ * `openmorals stop` from 0.39.0), and the sessions a refusal stopped (`stop.trip`, from 0.57.0). It prints reasons to look, never a pass: the log is evidence of what the hook saw,
  * not proof that any law or standard is met.
  */
 import { readFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { parseAuditLine, type AuditRecord } from './audit.js';
 import { ORDER_SESSION, type VerifyResult } from './audit-verify.js';
 import { SAMPLE_SESSION } from './sample/draw.js';
 import { STOP_CLEAR_RULE, STOP_SESSION, STOP_SET_RULE, STOPPED_RULE } from './tokens/stop.js';
+import { STOP_TRIP_RULE } from './tokens/trip.js';
 /** The outcome line of an ask whose call ran. */
 export const APPROVED_RULE = 'ask.approved';
 /** Post-tool events by host: a session with none of them can record no outcome for an ask. */
@@ -59,6 +60,8 @@ export interface OversightSummary {
   denies: number;
   stopped_refusals: number;
   stops_set: number;
+  /** Sessions stopped by the tripwire (0.57.0): a `stop.trip` record, written beside the refusal that tripped it. */
+  stops_tripped: number;
   stops_cleared: number;
   /** Records of a person's or a script's own acts (order, audit sample, stop), not counted as calls. */
   person_records: number;
@@ -93,7 +96,7 @@ const pct = (x: number): string => `${Math.round(x * 1000) / 10}%`;
 
 /** Summarises the log text (pure). `verified` is `verifyAuditText` or `verifyAudit` over the same text, whole. */
 export function summarizeOversightText(text: string, verified: VerifyResult, w: OversightWindow = {}): OversightSummary {
-  const s: OversightSummary = { window: w, first: null, last: null, calls: 0, allowed: 0, asks: 0, approved: 0, no_outcome: 0, approval_rate: null, asks_per_100: null, denies: 0, stopped_refusals: 0, stops_set: 0, stops_cleared: 0, person_records: 0, sessions: 0, sessions_without_outcomes: 0, unreadable_lines: 0, rules: [], record: { ok: verified.ok, problems: verified.problems.length, unchained: verified.v1 }, notes: [] };
+  const s: OversightSummary = { window: w, first: null, last: null, calls: 0, allowed: 0, asks: 0, approved: 0, no_outcome: 0, approval_rate: null, asks_per_100: null, denies: 0, stopped_refusals: 0, stops_set: 0, stops_tripped: 0, stops_cleared: 0, person_records: 0, sessions: 0, sessions_without_outcomes: 0, unreadable_lines: 0, rules: [], record: { ok: verified.ok, problems: verified.problems.length, unchained: verified.v1 }, notes: [] };
   const recs: AuditRecord[] = [];
   for (const raw of text.split('\n')) {
     if (raw.trim() === '') continue;
@@ -131,6 +134,12 @@ export function summarizeOversightText(text: string, verified: VerifyResult, w: 
         if (target === null) stopped.clear();
         else stopped.delete(target);
       }
+      continue;
+    }
+    // A trip is the guard's own act beside the refusal that tripped it, not another call.
+    if (r.rule === STOP_TRIP_RULE && r.tool === 'stop') {
+      s.stops_tripped++;
+      stopped.add(r.session ?? '--all');
       continue;
     }
     if (isPersonRecord(r)) {
@@ -178,7 +187,7 @@ export function summarizeOversightText(text: string, verified: VerifyResult, w: 
   }
   if (s.calls >= MIN_CALLS_FOR_MARK && s.asks_per_100 !== null && s.asks_per_100 > ASKS_PER_100_MARK) n.push({ kind: 'over-friction-mark', detail: `${Math.round(s.asks_per_100 * 10) / 10} asks per 100 calls, above ${ASKS_PER_100_MARK}` });
   if (stopped.size > 0) n.push({ kind: 'still-stopped', detail: `still stopped at the end of the period: ${[...stopped].sort().join(', ')}` });
-  if (s.stopped_refusals > 0 && s.stops_set === 0) n.push({ kind: 'stops-not-recorded', detail: `${s.stopped_refusals} call${s.stopped_refusals === 1 ? ' was' : 's were'} refused as stopped but no stop is recorded in the period: set before it, or by an openmorals older than 0.39.0` });
+  if (s.stopped_refusals > 0 && s.stops_set === 0 && s.stops_tripped === 0) n.push({ kind: 'stops-not-recorded', detail: `${s.stopped_refusals} call${s.stopped_refusals === 1 ? ' was' : 's were'} refused as stopped but no stop is recorded in the period: set before it, or by an openmorals older than 0.39.0` });
   if (recs.length === 0) n.push({ kind: 'no-records', detail: 'no records in the period' });
   return s;
 }
@@ -203,7 +212,7 @@ export function formatOversight(file: string, s: OversightSummary): string {
   out.push(`  ${s.first ?? '-'} to ${s.last ?? '-'}, ${s.sessions} session${s.sessions === 1 ? '' : 's'}`);
   out.push(`  ${s.calls} agent calls: ${s.allowed} allowed, ${s.asks} asked, ${s.denies} denied (${s.stopped_refusals} as stopped)`);
   out.push(`  asks: ${s.approved} approved, ${s.no_outcome} with no outcome; approval ${s.approval_rate === null ? '-' : pct(s.approval_rate)}; ${s.asks_per_100 === null ? '-' : Math.round(s.asks_per_100 * 10) / 10} asks per 100 calls`);
-  out.push(`  stops: ${s.stops_set} set, ${s.stops_cleared} cleared`);
+  out.push(`  stops: ${s.stops_set} set, ${s.stops_tripped} tripped, ${s.stops_cleared} cleared`);
   out.push(`  not counted as calls: ${s.person_records} record${s.person_records === 1 ? '' : 's'} of your own acts (stop, order, audit sample)${s.unreadable_lines > 0 ? `; ${s.unreadable_lines} unreadable line${s.unreadable_lines === 1 ? '' : 's'}` : ''}`);
   out.push(`  record: ${s.record.ok ? (s.record.unchained > 0 ? 'verified (with unchained version 1 records)' : 'verified') : `NOT verified (${s.record.problems} problem${s.record.problems === 1 ? '' : 's'})`}`);
   if (s.rules.length > 0) {

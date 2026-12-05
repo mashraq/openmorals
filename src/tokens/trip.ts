@@ -1,0 +1,79 @@
+import type { AuditFields } from '../audit.js';
+import type { Bylaws, SessionState, Verdict } from '../types.js';
+import { STOPPED_RULE, stopSessions } from './stop.js';
+
+/**
+ * The tripwire (0.57.0, P-42): a refusal that stops the session. A rule with `stop: true` that refuses a call, a
+ * built-in refusal in `TRIP_RULES`, or the `guards.stop.after_denies`-th refusal of one session stops that session
+ * exactly as `openmorals stop <session>` does: every later call is refused under `budget.stopped` until a person runs
+ * `openmorals stop --clear <session>`. It only adds refusals; nothing already done is undone.
+ */
+export const STOP_TRIP_RULE = 'stop.trip';
+
+/**
+ * Built-in refusals that are tripwires by default (rule names as the verdict carries them). Empty until the
+ * self-protect oversight refusals (P-39) land; a pack's or a person's rule trips through its own `stop: true`.
+ */
+export const TRIP_RULES: readonly string[] = [];
+
+/** The verdict rule names of the bylaws' tripwire rules: `rules.<id>` of every rule with `stop: true`. */
+export function tripRules(bylaws: Bylaws): string[] {
+  return [...TRIP_RULES, ...bylaws.rules.filter((r) => r.stop === true && r.decision === 'deny').map((r) => `rules.${r.id}`)];
+}
+
+export interface TripInput {
+  dir: string;
+  /** The host's session id; a call with none (or `unknown`) is counted but never stops a session it cannot name. */
+  session: string | null;
+  verdict: Verdict;
+  bylaws: Bylaws;
+  /** The session's counts as they will be saved; `denies` is the refusals before this call. */
+  state: SessionState;
+  now?: Date;
+}
+
+export interface TripResult {
+  verdict: Verdict;
+  /** The counts with this call's refusal counted. */
+  state: SessionState;
+  /** The `stop.trip` audit fields (without the host's source, tool and cwd), or null when nothing tripped. */
+  trip: { rule: string; reason: string } | null;
+}
+
+/** The one line the agent reads when its call stopped the session. */
+export function tripLine(rule: string, session: string): string {
+  return `This session is stopped: ${rule}. A person must run \`openmorals stop --clear ${session}\` to go on.`;
+}
+
+/** Counts a refusal and, when it is a tripwire, stops the session. Never throws: a stop that cannot be written is said in the reason. */
+export function tripwire(i: TripInput): TripResult {
+  const v = i.verdict;
+  if (v.decision !== 'deny' || v.rule === STOPPED_RULE || v.rule === STOP_TRIP_RULE) return { verdict: v, state: i.state, trip: null };
+  const denies = (i.state.denies ?? 0) + 1;
+  const state: SessionState = { ...i.state, denies };
+  const session = i.session === null || i.session === '' || i.session === 'unknown' ? null : i.session;
+  if (session === null) return { verdict: v, state, trip: null };
+  let by: string | null = null;
+  try {
+    if (tripRules(i.bylaws).includes(v.rule)) by = v.rule;
+    else {
+      const n = i.bylaws.guards.stop?.after_denies ?? 0;
+      if (n > 0 && denies >= n) by = `${denies} refusal${denies === 1 ? '' : 's'} in this session (guards.stop.after_denies: ${n}, last ${v.rule})`;
+    }
+  } catch {
+    by = null;
+  }
+  if (by === null) return { verdict: v, state, trip: null };
+  try {
+    stopSessions(i.dir, session, i.now ?? new Date());
+  } catch (err: unknown) {
+    const why = err instanceof Error ? err.message : String(err);
+    return { verdict: { ...v, reason: `${v.reason}. The tripwire (${by}) could not stop this session (${why}); finish now without calling more tools` }, state, trip: { rule: STOP_TRIP_RULE, reason: `${by} tripped the stop, but the stop file could not be written (${why})` } };
+  }
+  return { verdict: { ...v, reason: `${v.reason}. ${tripLine(by, session)}` }, state, trip: { rule: STOP_TRIP_RULE, reason: `${by} stopped session ${session}; only a person can clear it with openmorals stop --clear ${session}` } };
+}
+
+/** The `stop.trip` audit record of a trip, for the host's chain. A record of the guard's own act, not a call: `audit oversight` counts it as a stop. */
+export function tripRecord(base: Pick<AuditFields, 'source' | 'session' | 'cwd' | 'budget'>, trip: { rule: string; reason: string }): Omit<AuditFields, 'ts'> {
+  return { source: base.source, session: base.session, tool: 'stop', action: `stop ${base.session ?? ''}`.trim(), decision: 'deny', rule: trip.rule, reason: trip.reason, cwd: base.cwd, budget: base.budget };
+}
