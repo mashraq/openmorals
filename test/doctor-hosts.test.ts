@@ -107,7 +107,9 @@ describe('openmorals doctor: host safety (E1)', () => {
   });
 
   it("each other agent's 'on failure' line is the capability table's own text, warned when the agent runs the call", () => {
-    for (const host of ['codex', 'gemini-cli', 'opencode', 'openclaw'] as const) {
+    const hosts = HOST_CAPABILITIES.filter((c) => c.adapter && c.id !== 'claude-code').map((c) => c.id);
+    assert.deepEqual([...hosts].sort(), ['codex', 'gemini-cli', 'openclaw', 'opencode'], 'every adapter but Claude Code, whose own checks cover it');
+    for (const host of hosts as ('codex' | 'gemini-cli' | 'opencode' | 'openclaw')[]) {
       const dir = project();
       assert.ok(installAgentHook(dir, host, {}).ok, host);
       const r = run(dir);
