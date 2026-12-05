@@ -83,6 +83,7 @@ describe('self-protect oversight additions (0.58.0, P-39)', () => {
       'tee -a ~/.bash_history', "git commit -m 'set HISTSIZE=0 in the docs'", 'echo "unset HISTFILE; HISTSIZE=0"', "cat <<EOF > notes.md\nHISTSIZE=0\nEOF", 'export HISTSIZE=',
       'pkill -f openmorals-docs-server', 'kill $(pgrep openmoralsd-test)', 'npm uninstall --location=project openmorals', 'rm -rf node_modules/openmorals',
       'goose session', 'claude --version', 'nohup codex --help &', 'brew uninstall jq', 'apt remove nginx',
+      'pkill -f openmorals-docs-preview', 'echo "make test" | at now + 1 hour',
     ]) assert.equal(hit(c), null, c);
   });
 

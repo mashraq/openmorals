@@ -27,7 +27,6 @@ The `self-protect` guard now refuses an agent switching off the people and tools
 - An agent the list does not name, or one whose approvals are switched off in its own settings file rather than by a flag, is not asked about.
 - A false alarm on the three refusals now stops the session; `guards.self-protect.stop: false` is the way back to one refused call. Known costs: `journalctl --vacuum-*` is refused even when run to free disk space.
 - A loop that clears logs (`for f in /var/log/*.log; do : > "$f"; done`), `HISTCONTROL` or `HISTIGNORE` set to drop lines, and a heredoc or quoted script that clears history are not read. Goose is not on the agent list: it has no flag that switches its approvals off.
-- When two refusing rules decide one call, the tripwire looks at the rule the verdict names first; if that is a rule without a stop, the session is not stopped.
 
 ## 0.57.0 (2026-12-05)
 
