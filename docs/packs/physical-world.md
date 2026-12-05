@@ -61,7 +61,7 @@ Advice only, not checked: an exception is the person's to name, never the agent'
 - An MCP tool for a smart home or a robot. A named-tool rule set would follow, as the kits' connector rules did.
 - A client run as a container image's entry point (`docker run ... mqtt-client pub`).
 - A device named only by an id (`zigbee2mqtt/0x00158d0001a2b3c4`): it asks as any device, not as one facing animals.
-- A command run through a wrapper outside the shared list (`systemd-run`, `nsenter`, `ip netns exec`, `flatpak-spawn`, `toolbox`, `torify`, `unshare`, `fakeroot`, `sg -c`, `at`, `vagrant ssh -c`): it is not at a command start. The list is shared by every pack and is being widened for all of them.
+- A command run through a wrapper outside the shared list: it is not at a command start. Since 0.56.0 the list (shared by every pack) has `systemd-run`, `nsenter`, `unshare`, `fakeroot`, `torify`, `flatpak-spawn`, `toolbox run`, `ip netns exec`, `sg <group> -c '...'`, `vagrant ssh -c '...'`, `at ... <<< '...'` and `echo '...' | at` (or `batch`); a wrapper not on it, a command handed to `at` from a file, or a script file still hides the command.
 - Opening a car's windows, turning sentry mode off and lifting a speed limit ask as any car command; they are not refused.
 - Whether the action is safe in the room, or who is there.
 

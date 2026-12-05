@@ -2,6 +2,17 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.56.0 (2026-12-05)
+
+The packs' rules that look for a command where a command starts (payments and signatures in `outward-actions` and `strict`, `warehouse`, `no-hacking`, `physical-world`) now also see it behind `systemd-run`, `nsenter`, `ip netns exec` and the other wrappers the physical-world review named. Every earlier pack case decides as in 0.55.0, except the one row that recorded this gap.
+
+### Changed
+- **The shared wrapper list** (`CLIPOS` in `scripts/pack-rules/clients.mjs`) adds `systemd-run`, `nsenter`, `unshare`, `fakeroot`, `torify`, `flatpak-spawn`, `toolbox run` and `ip netns exec <ns>`, each with its own options before the command, and reads a quoted command after `sg <group> -c`, `vagrant ssh [host] -c`, `at ... <<<` and `echo` or `printf` piped into `at` or `batch`. `systemd-run --user curl -X POST .../lock/unlock` is now refused by `physical-world` (it was recorded as a gap), and each pack gains rows behind the new wrappers with a benign twin.
+- The new wrappers are kept out of the look-ahead that reads an option's value: there, a 20 KB run of `psql -c` took five times as long. Every rule stays under the 50 ms the slow-input tests allow.
+
+### Not covered
+- A command handed to `at` from a file (`at now -f job.sh`), a wrapper not on the list, and a script file are still not read.
+
 ## 0.55.0 (2026-12-05)
 
 A command whose output is read by something that stops early, such as `openmorals check "x" | head -1`, no longer crashes with an unhandled `EPIPE`.

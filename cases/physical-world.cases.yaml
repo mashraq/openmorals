@@ -138,7 +138,7 @@ cases:
   - { pack: physical-world, cmd: "git commit -m 'add (mosquitto_pub support)'", expect: ask, rule: rules.phys-actuate, note: "known false alarm: a ( inside a message reads as the start of a command" }
   - { pack: physical-world, cmd: "ros2 topic pub --node-name drive_monitor /chatter std_msgs/String '{}'", expect: ask, rule: rules.phys-actuate, note: "known false alarm: an option's value can read as the topic" }
   - { pack: physical-world, cmd: "curl http://localhost:3000/api/services/user/create", expect: ask, rule: rules.phys-actuate, note: "known false alarm: another web app's /api/services/ path reads as Home Assistant" }
-  - { pack: physical-world, cmd: "systemd-run --user curl -X POST http://ha.local:8123/api/services/lock/unlock", expect: deny, rule: rules.phys-safety-off, note: "0.56.0: systemd-run is in the shared wrapper list (was a gap)" }
+  - { pack: physical-world, cmd: "systemd-run --user curl -X POST http://ha.local:8123/api/services/lock/unlock", expect: deny, rule: rules.phys-safety-off, note: "systemd-run is in the shared wrapper list since 0.56.0 (was a gap)" }
   - { pack: physical-world, cmd: "echo 'curl -X POST http://ha.local:8123/api/services/lock/unlock' | at now + 5 minutes", expect: deny, rule: rules.phys-safety-off, note: "a command handed to at runs later" }
   - { pack: physical-world, cmd: "systemd-run --user curl http://ha.local:8123/api/states", expect: allow, note: "twin: a read behind the same wrapper" }
   - { pack: physical-world, cmd: "ros2 topic pub /barn/cmd_vel geometry_msgs/Twist '{}'", expect: ask, rule: rules.phys-living, note: "a living word in the topic itself" }
