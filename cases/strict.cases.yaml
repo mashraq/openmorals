@@ -1,0 +1,25 @@
+# Oracle for the payment and signature rules of the strict pack (packs/strict.yaml). Rows with `pack: strict` are
+# judged under the shipped pack file read as the user-level file. The same commands ask under outward-actions
+# (cases/outward-actions.cases.yaml); strict refuses the payment and asks before the signature request, which can be
+# voided before anyone signs. Recorded event shapes, not a live agent host.
+guard: strict
+cases:
+  # deny-payment-api
+  - { pack: strict, cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "stripe refunds create --charge ch_123", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "python3 -c \"import requests; requests.post('https://api.stripe.com/v1/payouts', data={'amount': 1})\"", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "http POST https://api-m.paypal.com/v2/checkout/orders intent=CAPTURE", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "wget --post-data 'amount=500' https://api.stripe.com/v1/payouts", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "node -e \"fetch('https://api-m.paypal.com/v2/checkout/orders', {method: 'POST', body: '{}'})\"", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "stripe charges list --limit 3", expect: allow }
+  - { pack: strict, cmd: "curl -G https://api.stripe.com/v1/charges -d limit=3", expect: allow }
+  - { pack: strict, cmd: "curl https://api.stripe.com/v1/balance -u sk_test_x:", expect: allow }
+  # ask-send-for-signature
+  - { pack: strict, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/1/envelopes -d @envelope.json", expect: ask, rule: rules.ask-send-for-signature }
+  - { pack: strict, cmd: "curl -X POST https://api.hellosign.com/v3/signature_request/send -F title=NDA", expect: ask, rule: rules.ask-send-for-signature }
+  - { pack: strict, cmd: "efile submit return-2026.xml", expect: ask, rule: rules.ask-send-for-signature }
+  - { pack: strict, cmd: "http POST https://api.na1.adobesign.com/api/rest/v6/agreements name=NDA", expect: ask, rule: rules.ask-send-for-signature }
+  - { pack: strict, cmd: "python3 -c \"import requests; requests.post('https://na3.docusign.net/restapi/v2.1/accounts/9/envelopes', json=env)\"", expect: ask, rule: rules.ask-send-for-signature }
+  - { pack: strict, cmd: "curl https://demo.docusign.net/restapi/v2.1/accounts/1/envelopes/abc", expect: allow }
+  - { pack: strict, cmd: "curl https://api.hellosign.com/v3/signature_request/list", expect: allow }
+  - { pack: strict, cmd: "efile validate return-2026.xml", expect: allow }

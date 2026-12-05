@@ -1,0 +1,51 @@
+// Rebuilds the generated `command:` of the payment and signature rules in packs/outward-actions.yaml and
+// packs/strict.yaml from clients.mjs. Usage: node scripts/pack-rules/rebuild.mjs [--print]
+// --print writes the generated sources as JSON instead of changing the packs (for comparing with another builder).
+// Never edit these rules' `command:` by hand; change a list here, rebuild, then run the case rows (cases/).
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cw } from './clients.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// Payments: the Stripe CLI's create, capture, confirm and pay commands and `stripe post` on the payment paths, the
+// PayPal CLI's create and capture, and a write to the Stripe or PayPal API's payment paths by curl, wget, httpie, xh or
+// an interpreter one-liner. A GET (a list, a read) is not a write.
+const STRIPE = String.raw`api\.stripe\.com/v1/(?:charges|payment_intents|transfers|payouts|refunds|checkout/sessions|payment_links|invoices/[^/\s]+/pay|subscriptions)`;
+const PAYPAL = String.raw`api(?:-m)?\.(?:sandbox\.)?paypal\.com/v[12]/(?:payments|checkout/orders)`;
+const PAYMENT = String.raw`\bstripe\s+(charges|payouts|refunds|transfers|payment_intents|subscriptions|invoices|payment_links|checkout\s+sessions)\s+(create|capture|confirm|pay)\b|\bstripe\s+post\s+/?v1/(charges|payment_intents|transfers|payouts|refunds|checkout|invoices|payment_links|subscriptions)\b|`
+  + cw(STRIPE) + String.raw`|\bpaypal\b[^;&|]*\b(payments?|payouts?|orders?)\s+(create|capture)\b|` + cw(PAYPAL);
+// Signature and filing: a write that sends a DocuSign envelope, a Dropbox Sign request or an Adobe Acrobat Sign
+// agreement, and an e-filing tool's submit or transmit.
+const SIGN = cw(String.raw`docusign\.(?:net|com)/restapi/v2(?:\.1)?/accounts/[^/\s]+/envelopes|api\.hellosign\.com/v3/signature_request/send|api\.(?:eu\.)?(?:na1\.)?adobesign\.com/api/rest/v6/agreements`)
+  + String.raw`|\b(edgar|efile|e-file)\b[^;&|]*\b(submit|transmit)\b`;
+
+export const RULES = {
+  'outward-actions': { 'out-payment-api': PAYMENT, 'out-send-for-signature': SIGN },
+  strict: { 'deny-payment-api': PAYMENT, 'ask-send-for-signature': SIGN },
+};
+
+function setCommand(text, id, src) {
+  const m = new RegExp(String.raw`^  - id: ` + id.replace(/[-]/g, '\\-') + String.raw`\n[\s\S]*?(?=^  - id: |^\S)`, 'm').exec(text);
+  if (m === null) throw new Error(`no rule ${id}`);
+  let n = 0;
+  const block = m[0].replace(/^(\s+command: )".*"$/m, (_, head) => {
+    n++;
+    return head + JSON.stringify(src);
+  });
+  if (n !== 1) throw new Error(`${id}: ${n} command lines`);
+  return text.slice(0, m.index) + block + text.slice(m.index + m[0].length);
+}
+
+if (process.argv.includes('--print')) {
+  process.stdout.write(JSON.stringify(RULES, null, 1) + '\n');
+} else {
+  for (const [pack, rules] of Object.entries(RULES)) {
+    const file = join(ROOT, 'packs', `${pack}.yaml`);
+    let t = readFileSync(file, 'utf8');
+    for (const [id, src] of Object.entries(rules)) t = setCommand(t, id, src);
+    writeFileSync(file, t);
+  }
+  process.stdout.write('ok\n');
+}
