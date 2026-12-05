@@ -8,7 +8,7 @@ import { decide } from '../../src/engine.js';
 import { FAIL_FIRST_SETTINGS_FILE } from '../../src/tests/failfirst-run.js';
 import { EMPTY_STATE } from '../../src/types.js';
 import { REPO_ROOT, tempDir } from '../helpers.js';
-import { BASE_FILES, HEAD_FILES, NODE_COMMAND, NO_JUNIT_FILES, cleanGitEnv, commit, fixtureRepo, git, snapshot, writeSettings } from './fixture.js';
+import { BASE_FILES, HEAD_FILES, NODE_COMMAND, cleanGitEnv, commit, fixtureRepo, git, snapshot, writeSettings } from './fixture.js';
 
 const CLI = join(REPO_ROOT, 'dist', 'src', 'cli.js');
 const BOUND = { timeout: 90000 };
@@ -25,6 +25,22 @@ interface Env {
   cwd: string;
   out: string;
 }
+
+/**
+ * Whether the Node running these tests names each test's file in its JUnit report (a `file` attribute on <testcase>).
+ * Node 24 does; Node 22 does not (measured 5 Dec 2026, 22.23.5 and 24.22.3), so there a test's id is its name alone.
+ * A probe that did not run is an error, never a quiet skip.
+ */
+const NODE_JUNIT_NAMES_FILES: boolean = (() => {
+  const dir = tempDir('ff-probe');
+  writeFileSync(join(dir, 'probe.test.mjs'), "import { test } from 'node:test';\ntest('probe', () => {});\n");
+  const r = spawnSync(process.execPath, ['--test', '--test-reporter=junit', 'probe.test.mjs'], { cwd: dir, encoding: 'utf8', env: cleanGitEnv(), timeout: 30000 });
+  if (r.status !== 0 || !r.stdout.includes('<testcase name="probe"')) throw new Error(`the JUnit probe did not run (exit ${String(r.status)}): ${r.stderr.slice(0, 500)}`);
+  return / file="[^"]*probe\.test\.mjs"/.test(r.stdout);
+})();
+
+/** The reason the end-to-end tests that read file names are skipped where Node's JUnit report carries none. */
+const NO_JUNIT_FILES = NODE_JUNIT_NAMES_FILES ? false : `this Node (${process.version}) writes no file attribute in its JUnit report, so test ids carry no file; the name-only test runs instead`;
 
 function env(command: string | null = NODE_COMMAND): Env {
   const e: Env = { home: tempDir('ff-home'), tmp: tempDir('ff-tmp'), cwd: tempDir('ff-cwd'), out: tempDir('ff-out') };
@@ -100,6 +116,20 @@ describe('tests fail-first: end to end on a fixture repository (node --test, jun
     assert.equal(inside.code, 64);
     assert.match(inside.stderr, /inside the repository/);
     assert.equal(existsSync(join(f.repo, 'reports')), false);
+    assert.deepEqual(tmpLeft(e), []);
+  });
+
+  it('on a Node whose JUnit report names no file, tests are known by name alone', { ...BOUND, skip: NODE_JUNIT_NAMES_FILES ? 'this Node names each test file in its JUnit report' : false }, () => {
+    const f = fixtureRepo();
+    const e = env();
+    const none = run(e, ['--repo', f.repo, '--base', f.base]);
+    assert.equal(none.code, 0, none.stderr + none.stdout);
+    assert.match(none.stdout, /\+ clamps high {3}fails on base by assertion \(AssertionError\); passes at head/);
+    assert.match(none.stdout, /! multiplies {3}red for the wrong reason on base \(TypeError\)/);
+    assert.match(none.stdout, /~ multiplies by name {3}did not run on base; passes at head/);
+    assert.match(none.stdout, /> adds negatives {3}passes on base; passes at head/);
+    const red = run(e, ['--repo', f.repo, '--base', f.base, '--expect-red', 'multiplies by name']);
+    assert.equal(red.code, 1, 'a test in a file that does not load on base still fails the check');
     assert.deepEqual(tmpLeft(e), []);
   });
 

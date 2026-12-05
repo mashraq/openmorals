@@ -55,21 +55,6 @@ export function fixtureRepo(head: Readonly<Record<string, string>> = HEAD_FILES)
   return { repo, base, head: h };
 }
 
-/**
- * Whether the Node running these tests names each test's file in its JUnit report (a `file` attribute on <testcase>).
- * Node 24 does; Node 22 does not (measured 5 Dec 2026, 22.23.5 and 24.22.3), so there a test's id is its name alone
- * and a file that did not load is a case named after the file with no file to match it to.
- */
-export const NODE_JUNIT_NAMES_FILES: boolean = (() => {
-  const dir = tempDir('ff-probe');
-  writeFileSync(join(dir, 'probe.test.mjs'), "import { test } from 'node:test';\ntest('probe', () => {});\n");
-  const r = spawnSync(process.execPath, ['--test', '--test-reporter=junit', 'probe.test.mjs'], { cwd: dir, encoding: 'utf8', env: cleanGitEnv(), timeout: 30000 });
-  return / file="[^"]*probe\.test\.mjs"/.test(r.stdout);
-})();
-
-/** The reason the end-to-end tests that read file names are skipped where Node's JUnit report carries none. */
-export const NO_JUNIT_FILES = NODE_JUNIT_NAMES_FILES ? false : `this Node (${process.version}) writes no file attribute in its JUnit report, so test ids carry no file; see docs/tests-fail-first.md`;
-
 export const NODE_COMMAND = `${JSON.stringify(process.execPath)} --test --test-reporter=junit --test-reporter-destination="$OPENMORALS_REPORT" "$@"`;
 
 export function writeSettings(home: string, command: string, extra = ''): void {

@@ -1,6 +1,6 @@
 # Live runs
 
-Dated results of openmorals run against a real agent, and of its tests run by hand on an operating system CI does not run for us. A claim in these docs that a host does something cites a run here, or says it has not been run.
+Dated results of openmorals run against a real agent, and of its tests run by hand while CI was not running. A claim in these docs that a host does something cites a run here, or says it has not been run.
 
 | Date | Host | Summary |
 |---|---|---|
