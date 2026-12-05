@@ -21,6 +21,13 @@ const SELF: SelfCli = { file: process.execPath, args: [join(BIN, 'openmorals')],
 const ASK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'r' } });
 const spawn: Spawner = (_f, _a, input): SpawnResult => ({ status: 0, stdout: input.includes('rm -rf') ? ASK : '', stderr: '', timedOut: false, ms: 5 });
 
+interface Settings { hooks: Record<string, { hooks: Record<string, unknown>[] }[]> }
+
+/** The first handler of an event's first entry. */
+function first(s: Settings, event: string): Record<string, unknown> | undefined {
+  return s.hooks[event]?.[0]?.hooks[0];
+}
+
 function writeJson(file: string, value: unknown): void {
   mkdirSync(join(file, '..'), { recursive: true });
   writeFileSync(file, JSON.stringify(value, null, 2));
@@ -35,8 +42,8 @@ function project(): string {
 
 function stripOnFailure(dir: string): void {
   const f = join(dir, '.claude', 'settings.json');
-  const s = JSON.parse(readFileSync(f, 'utf8')) as Record<string, any>;
-  for (const ev of Object.values(s['hooks']) as any[]) for (const e of ev) for (const h of e['hooks']) delete h['onFailure'];
+  const s = JSON.parse(readFileSync(f, 'utf8')) as Settings;
+  for (const ev of Object.values(s.hooks)) for (const e of ev) for (const h of e.hooks) delete h['onFailure'];
   writeFileSync(f, JSON.stringify(s, null, 2));
 }
 
@@ -109,14 +116,14 @@ describe('openmorals doctor: host safety (E1)', () => {
     const home = tempDir('om-dh-home');
     const res = doctorCommand(['--fix', '--no-run'], { cwd: dir, env: { PATH: BIN, OPENMORALS_HOME: join(home, 'om') }, home, platform: 'linux', self: SELF, system: { claudeManagedDir: null, codexRequirements: null }, now: new Date('2026-12-05T10:00:00Z') });
     assert.match(res.stdout, /--fix: changed .*settings\.json \(backup .*openmorals-backup-2026-12-05T10-00-00-000Z\)/);
-    const claude = JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8')) as Record<string, any>;
-    assert.equal(claude['hooks']['PreToolUse'][0]['hooks'][0]['onFailure'], 'block');
-    assert.equal(claude['hooks']['UserPromptSubmit'][0]['hooks'][0]['onFailure'], 'block');
-    assert.equal(claude['hooks']['PostToolUse'][0]['hooks'][0]['onFailure'], undefined, 'post-tool hooks keep the default');
-    const grok = JSON.parse(readFileSync(grokFile, 'utf8')) as Record<string, any>;
-    assert.equal(grok['hooks']['PreToolUse'][0]['hooks'][0]['failClosed'], true);
-    assert.equal(grok['hooks']['UserPromptSubmit'][0]['hooks'][0]['failClosed'], true);
-    assert.equal(grok['hooks']['PostToolUse'][0]['hooks'][0]['failClosed'], undefined);
+    const claude = JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8')) as Settings;
+    assert.equal(first(claude, 'PreToolUse')?.['onFailure'], 'block');
+    assert.equal(first(claude, 'UserPromptSubmit')?.['onFailure'], 'block');
+    assert.equal(first(claude, 'PostToolUse')?.['onFailure'], undefined, 'post-tool hooks keep the default');
+    const grok = JSON.parse(readFileSync(grokFile, 'utf8')) as Settings;
+    assert.equal(first(grok, 'PreToolUse')?.['failClosed'], true);
+    assert.equal(first(grok, 'UserPromptSubmit')?.['failClosed'], true);
+    assert.equal(first(grok, 'PostToolUse')?.['failClosed'], undefined);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, '.grok', 'hooks', 'other.json'), 'utf8')), other, 'another hook file is untouched');
     assert.ok(readdirSync(join(dir, '.claude')).some((f) => f.startsWith('settings.json.openmorals-backup-')));
     assert.ok(readdirSync(join(dir, '.grok', 'hooks')).some((f) => f.startsWith('openmorals.json.openmorals-backup-')));
