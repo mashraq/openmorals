@@ -58,6 +58,8 @@ Examples. Only the Node one was run while building this command; the others foll
 | Go | `go test -json ./... > "$OPENMORALS_REPORT"` (Go runs packages, not files) |
 | Flutter | `flutter test --machine "$@" > "$OPENMORALS_REPORT"` |
 
+Node 22's JUnit reporter writes no `file` attribute on a test; Node 24's does (checked 5 Dec 2026 on Linux with 22.23.5 and 24.22.3). With Node 22 a test is known by its name alone: two tests of the same name in different files are one, an acceptance test is named without its file, and a file that did not load is not tied to its tests, so its tests read as not run on base. Use Node 24 for this command, or name acceptance tests without the file.
+
 A fresh checkout has no installed dependencies. Install them in the command (for example `npm ci --offline && ...`), or link your own (`ln -s "$OPENMORALS_REPO/node_modules" node_modules && ...`); a link lets the project's test code write into your `node_modules`, which is your choice to make. A project that compiles its tests first (TypeScript to `dist/`) needs the build and the file names mapped in the command.
 
 ## What it runs

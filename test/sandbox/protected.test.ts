@@ -7,7 +7,7 @@ import { parse as parseYaml } from 'yaml';
 import { DEFAULT_BYLAWS, cloneBylaws, compileRuleRegex, parseBylaws, resolveBylaws } from '../../src/bylaws.js';
 import { compileGlob } from '../../src/diffclass/glob.js';
 import { tighten } from '../../src/packs/compare.js';
-import { findProtectedPaths, globToSeatbeltRegex, planSandbox } from '../../src/sandbox/index.js';
+import { canonicalDarwin, findProtectedPaths, globToSeatbeltRegex, planSandbox } from '../../src/sandbox/index.js';
 import { TEST_LOCK_PROTECTED_GLOBS, expandProtectedPaths, validateSandboxSection } from '../../src/sandbox/section.js';
 import type { PlanOptions, SandboxPlan } from '../../src/sandbox/types.js';
 import { REPO_ROOT, tempDir } from '../helpers.js';
@@ -183,7 +183,8 @@ describe('sandbox.write.protected_paths: openmorals sandbox plan', () => {
     const r = spawnSync(process.execPath, [join(REPO_ROOT, 'dist', 'src', 'cli.js'), 'sandbox', 'plan', '--platform', 'darwin'], { cwd: proj, encoding: 'utf8', env: { ...process.env, OPENMORALS_HOME: home } });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /protected \(sandbox\.write\.protected_paths\): \*\*\/test\/acceptance\/ /);
-    assert.ok(r.stdout.includes(`found now: ${join(proj, 'test', 'acceptance')}`), r.stdout);
+    // A darwin plan names a temp folder in the form Seatbelt sees (/private/tmp), also when it is made on Linux.
+    assert.ok(r.stdout.includes(`found now: ${canonicalDarwin(join(proj, 'test', 'acceptance'))}`), r.stdout);
     assert.match(r.stdout, /;; protected paths \(sandbox\.write\.protected_paths\)/);
   });
 });

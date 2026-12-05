@@ -32,6 +32,8 @@ The format is recognised from the file; `--format junit|jest|go-json|dart-json` 
 | Go | `go test -json ./... > after.jsonl` |
 | Flutter, Dart | `flutter test --machine > after.jsonl`, `dart test --reporter json > after.jsonl` |
 
+Node 22's JUnit reporter writes no `file` attribute, so its test ids are names alone and two tests of the same name in different files count as one. Node 24's writes it (checked 5 Dec 2026 with 22.23.5 and 24.22.3).
+
 A test's name is its file (when the report gives one), its suites or groups, and its own name, joined by ` > `. A report with no test results at all is unreadable (exit 2). TAP and the human-readable outputs are not read.
 
 ## In a local gate

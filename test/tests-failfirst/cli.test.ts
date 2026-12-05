@@ -8,7 +8,7 @@ import { decide } from '../../src/engine.js';
 import { FAIL_FIRST_SETTINGS_FILE } from '../../src/tests/failfirst-run.js';
 import { EMPTY_STATE } from '../../src/types.js';
 import { REPO_ROOT, tempDir } from '../helpers.js';
-import { BASE_FILES, HEAD_FILES, NODE_COMMAND, cleanGitEnv, commit, fixtureRepo, git, snapshot, writeSettings } from './fixture.js';
+import { BASE_FILES, HEAD_FILES, NODE_COMMAND, NO_JUNIT_FILES, cleanGitEnv, commit, fixtureRepo, git, snapshot, writeSettings } from './fixture.js';
 
 const CLI = join(REPO_ROOT, 'dist', 'src', 'cli.js');
 const BOUND = { timeout: 90000 };
@@ -58,7 +58,7 @@ function tmpLeft(e: Env): string[] {
 }
 
 describe('tests fail-first: end to end on a fixture repository (node --test, junit)', () => {
-  it('reports the three outcomes per test, and only named acceptance tests decide the exit code', BOUND, () => {
+  it('reports the three outcomes per test, and only named acceptance tests decide the exit code', { ...BOUND, skip: NO_JUNIT_FILES }, () => {
     const f = fixtureRepo();
     const e = env();
     const before = snapshot(f.repo);
@@ -81,7 +81,7 @@ describe('tests fail-first: end to end on a fixture repository (node --test, jun
     assert.deepEqual(tmpLeft(e), [], 'the temporary checkouts are gone');
   });
 
-  it('--json carries the lists; --reports copies the reports outside the repository for tests compare', BOUND, () => {
+  it('--json carries the lists; --reports copies the reports outside the repository for tests compare', { ...BOUND, skip: NO_JUNIT_FILES }, () => {
     const f = fixtureRepo();
     const e = env();
     const r = run(e, ['--repo', f.repo, '--base', f.base, '--json', '--expect-red', 'clamps high', '--reports', join(e.out, 'r')]);
