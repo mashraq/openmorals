@@ -1,4 +1,4 @@
-# The `warehouse` pack (0.47.0)
+# The `warehouse` pack (0.48.0)
 
 **Not a certification, an audit or legal advice.** This pack refuses some commands that drop or empty data on a target named as production, and asks before some writes there, before data is copied out and before access changes. It reads only the command line. That no rule fired means none of these commands was attempted, not that the data is safe.
 

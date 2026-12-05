@@ -14,7 +14,7 @@ import { packSummary, PACK_NAMES, readPackText } from '../src/packs/load.js';
 import { loadCaseFiles } from './case-loader.js';
 import { REPO_ROOT } from './helpers.js';
 
-/** 0.47.0: the warehouse pack (refusals and asks on production databases and warehouses), its rows, removal test, cost and speed. */
+/** 0.48.0: the warehouse pack (refusals and asks on production databases and warehouses), its rows, removal test, cost and speed. */
 
 const NAME = 'warehouse';
 /** Benign rows of the other case files that ask or refuse once the pack is laid over them; docs/packs/warehouse.md states it. */
