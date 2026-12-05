@@ -13,6 +13,12 @@ export interface SimpleCommand {
   pipeIn: boolean;
   bulk: boolean;
   via: string[];
+  /**
+   * For a command that reads a pipe: the index in `commands` of the outermost command of the stage before it, or -1
+   * when that stage ran none the parser could see (0.47.0). Nested commands are listed before their wrapper, so the
+   * one before in the list is not always the one before in the pipe.
+   */
+  pipeFrom?: number;
 }
 
 export interface ParsedCommand {
@@ -608,13 +614,24 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
   for (const inner of lexed.nested) parseInto(inner, shell, ctx, false, via);
   for (const pipeline of group(lexed.items)) {
     const before: SimpleCommand[] = [];
+    let prevMain = -1;
     for (const stage of pipeline) {
       const start = ctx.out.length;
       handleStage(stage.words.map((w) => expandVars(w, ctx.vars)).flatMap((w) => (shell === 'posix' ? shellSplit(w) : [w])), stage.redirects, stage.pipeIn, shell, ctx, bulk, via, before);
       for (const c of ctx.out.slice(start)) before.push(c);
+      // An inner pipeline set its own; what is left reads this pipe.
+      if (stage.pipeIn) for (let k = start; k < ctx.out.length; k++) if (ctx.out[k]?.pipeIn === true && ctx.out[k]?.pipeFrom === undefined) (ctx.out[k] as SimpleCommand).pipeFrom = prevMain;
+      prevMain = stageMain(ctx.out, start);
     }
   }
   ctx.depth--;
+}
+
+/** The stage's own command: the last one emitted with the fewest wrappers (nested ones carry their wrapper in `via`). */
+function stageMain(out: readonly SimpleCommand[], start: number): number {
+  let best = -1;
+  for (let k = start; k < out.length; k++) if (best === -1 || (out[k]?.via.length ?? 0) <= (out[best]?.via.length ?? 0)) best = k;
+  return best;
 }
 
 function emit(ctx: Ctx, name: string, args: string[], redirects: Redirect[], shell: ShellKind, pipeIn: boolean, bulk: boolean, via: string[]): void {
@@ -701,6 +718,47 @@ function handleStage(
       }
       if (words.length === 0 || i >= words.length) break;
       words = words.slice(i);
+      continue;
+    }
+    // `watch` hands its words to `sh -c` joined by spaces (unless `-x`/`--exec`), so they are read as shell text (0.47.0).
+    // They are also read as a program and its arguments, as before, so the change can only add what a guard sees. A long
+    // option may be any unique prefix of its name, as getopt_long takes it (`--ex` is `--exec`).
+    if (name === 'watch' && shell === 'posix') {
+      via.push(name);
+      let i = 1;
+      let exec = false;
+      while (i < words.length) {
+        const w = words[i] ?? '';
+        if (w === '--') {
+          i++;
+          break;
+        }
+        if (!w.startsWith('-') || w === '-') break;
+        if (w.startsWith('--')) {
+          const bare = w.slice(2).split('=')[0] ?? '';
+          const hits = WATCH_LONG.filter((o) => o.name.startsWith(bare));
+          const opt = hits.find((o) => o.name === bare) ?? (hits.length === 1 ? hits[0] : undefined);
+          if (opt?.name === 'exec') exec = true;
+          i += opt?.value === true && !w.includes('=') ? 2 : 1;
+          continue;
+        }
+        let needsValue = false;
+        for (let k = 1; k < w.length; k++) {
+          const c = w.charAt(k);
+          if (c === 'x') exec = true;
+          if (c === 'n' || c === 'q') {
+            needsValue = k === w.length - 1;
+            break;
+          }
+        }
+        i += needsValue ? 2 : 1;
+      }
+      words = words.slice(i);
+      // Joined, the words read the same as the program and its arguments unless one holds a space or a shell character.
+      if (!exec && words.some((w) => /[\s;&|<>()$`'"\\*?~#!{}[\]]/.test(w))) {
+        parseInto(words.join(' '), 'posix', ctx, bulk, via);
+      }
+      if (words.length === 0) break;
       continue;
     }
     if (name === 'nice' || name === 'ionice' || name === 'stdbuf' || name === 'caffeinate' || name === 'watch' || name === 'chrt' || name === 'taskset') {
@@ -927,6 +985,30 @@ function handleStage(
   }
   emit(ctx, name, args, redirects, shell, pipeIn, bulk, via);
 }
+
+/** True when the parser found this command only inside a string literal of a program in another language (`python -c`, `node -e`): a guess, not shell text. */
+export function fromInterpreterText(c: SimpleCommand): boolean {
+  return c.via.some((v) => INTERPRETERS.has(v.replace(/[\d.]+$/, '')));
+}
+
+const WATCH_LONG: readonly { name: string; value: boolean }[] = [
+  { name: 'beep', value: false },
+  { name: 'color', value: false },
+  { name: 'no-color', value: false },
+  { name: 'chgexit', value: false },
+  { name: 'differences', value: false },
+  { name: 'equexit', value: true },
+  { name: 'errexit', value: false },
+  { name: 'exec', value: false },
+  { name: 'help', value: false },
+  { name: 'interval', value: true },
+  { name: 'no-rerun', value: false },
+  { name: 'no-title', value: false },
+  { name: 'no-wrap', value: false },
+  { name: 'precise', value: false },
+  { name: 'shotsdir', value: true },
+  { name: 'version', value: false },
+];
 
 const INTERPRETERS = new Set(['python', 'python3', 'py', 'node', 'nodejs', 'perl', 'ruby', 'php', 'bun', 'deno', 'lua', 'Rscript', 'osascript']);
 

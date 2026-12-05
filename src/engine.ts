@@ -20,7 +20,7 @@ import type { StepMeter } from './rules/pattern.js';
 import { MAX_CONTENT_STEPS, contentPattern } from './rules/pattern.js';
 import { actionReachesNetwork } from './taint/taint.js';
 import type { ParsedCommand } from './shell.js';
-import { parseCommand } from './shell.js';
+import { fromInterpreterText, parseCommand } from './shell.js';
 import type { Action, ActionText, Bylaws, BylawsLoad, Rule, SessionState, Verdict } from './types.js';
 import { decisionRank } from './types.js';
 
@@ -28,6 +28,55 @@ export const BUILTIN_GUARDS: readonly Guard[] = Object.freeze([destructiveGuard,
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** A word as a person would write it for a POSIX shell: bare when plain, else in single quotes, or in double quotes when it holds a single quote and nothing a double quote would change. */
+function shellWord(w: string): string {
+  if (w === '{}') return w;
+  // `~`, `*`, `?` and `$NAME` stay bare: the parser left them unexpanded, and a person writes them bare.
+  if (/^[A-Za-z0-9_@%+=:,./~*?-]+$/.test(w) || /^[A-Za-z0-9_@%+=:,./~*?-]*\$[A-Za-z_][A-Za-z0-9_]*[A-Za-z0-9_@%+=:,./~*?-]*$/.test(w)) return w;
+  if (!w.includes("'")) return `'${w}'`;
+  if (!/["$`\\!]/.test(w)) return `"${w}"`;
+  return `'${w.replace(/'/g, "'\\''")}'`;
+}
+
+const SHELL_LINES = new WeakMap<ParsedCommand, string[]>();
+
+/** Wrappers that only run the command after them: a rule that names one (`^sudo\s`) also gets a line with them kept. */
+const PREFIX_WRAPPERS = new Set(['sudo', 'doas', 'nice', 'nohup', 'command', 'exec', 'env', 'time', 'stdbuf', 'ionice']);
+
+/**
+ * The command as the shell reads it (0.47.0): one line per simple command the parser found, wrappers (`sudo`, `env`,
+ * `sh -c`, `ssh` and the rest) taken off, quotes and backslashes read, line continuations joined, the command by its
+ * base name, each argument re-quoted only where it needs it, then any input redirect (`< file`). Three more lines where
+ * they apply: a command that reads a pipe gets the command of the stage before it, ` | `, then itself, so a rule on
+ * piped input still sees the pipe; a command behind only plain prefix wrappers (`sudo`, `nice`, `env` ...) gets a line
+ * with their names kept, so a rule that names the wrapper still sees it. Output redirects are left out: the parser keeps
+ * no file descriptor (`2>/dev/null` would read as `> /dev/null`), and a rule on one still sees the text as typed and,
+ * through `path:`, the target. A command the parser found only inside a string of another language (`python -c
+ * "...'rm x'..."`) gets no line: it is a guess, and a quoted word would read as a command. A rule's `command:` is tested
+ * against these lines as well as against the text as typed, so `'rm' x`, `r\m x`, `/usr/bin/rm x`, `sudo rm x` and
+ * `bash -c 'rm x'` reach a rule written for `rm x`. A rule can only add an ask or a deny, so this can only add a check.
+ */
+export function shellLines(parsed: ParsedCommand | null): string[] {
+  if (parsed === null) return [];
+  let lines = SHELL_LINES.get(parsed);
+  if (lines === undefined) {
+    const plain = parsed.commands.map((c) => (c.name === '' || fromInterpreterText(c) ? '' : [c.name, ...c.args].map(shellWord).concat(c.redirects.filter((r) => r.op === '<').map((r) => `< ${shellWord(r.target)}`)).join(' ')));
+    lines = [];
+    for (let i = 0; i < plain.length; i++) {
+      const line = plain[i] ?? '';
+      if (line === '') continue;
+      const c = parsed.commands[i];
+      lines.push(line);
+      if (c === undefined) continue;
+      if (c.via.length > 0 && c.via.every((v) => PREFIX_WRAPPERS.has(v))) lines.push(`${c.via.join(' ')} ${line}`);
+      const before = c.pipeIn && c.pipeFrom !== undefined && c.pipeFrom >= 0 ? (plain[c.pipeFrom] ?? '') : '';
+      if (before !== '') lines.push(`${before} | ${line}`);
+    }
+    SHELL_LINES.set(parsed, lines);
+  }
+  return lines;
 }
 
 function actionPaths(action: Action, parsed: ParsedCommand | null): string[] {
@@ -133,7 +182,8 @@ export function ruleCheck(rule: Rule, action: Action, parsed: ParsedCommand | nu
   if (m.tool !== undefined && !compileRuleRegex(m.tool).test(action.tool)) return none;
   if (m.command !== undefined) {
     if (action.kind !== 'exec') return none;
-    if (!compileRuleRegex(m.command).test(action.command)) return none;
+    const re = compileRuleRegex(m.command);
+    if (!re.test(action.command) && !shellLines(parsed).some((l) => l !== action.command && re.test(l))) return none;
   }
   if (m.path !== undefined) {
     const re = compileRuleRegex(m.path);
