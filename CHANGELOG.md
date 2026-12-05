@@ -2,6 +2,18 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.46.1 (2026-12-05)
+
+The Stripe and PayPal CLI words and the e-filing words in `out-payment-api`, `deny-payment-api`, `out-send-for-signature` and `ask-send-for-signature` are read in more places. In 0.46.0 they were read only where a command starts, which missed a payment run behind a wrapper the client rules already read: after `VAR=$(...)`, on a loop's `do` or an `if`'s `then` line, in a `case` arm, behind `docker compose exec`, `direnv exec`, `dotenv`, `parallel`, `npx` or `find -exec`, or in a quoted command handed to a shell. They are now read wherever they stand except inside a quoted `-m`, `--message`, `--title`, `--body` or `--subject` value, so a commit message or PR title that names one is still not asked about. Every earlier case row decides as in 0.46.0; 5 rows were added. Not published to npm or PyPI.
+
+### Changed
+- The four generated rules, from `scripts/pack-rules/rebuild.mjs`. The Stripe CLI's global flags before the resource are read with their values (`stripe --config /etc/stripe.toml charges create`). The slowest of the rules on 20 KB inputs built to be slow stays about 135 ms.
+- Rows: `cases/outward-actions.cases.yaml` gains 5 (a loop's `do` line, `docker compose exec`, `paypal payouts create`, a clustered `git commit -am` that allows, and a known false alarm). `openmorals eval`: 1,565 rows, 973/973 caught, 0/592 false alarms.
+- `docs/packs/*.md`: the benign row totals rose by one (the counts each pack asks on are unchanged); `docs/packs/outward-actions.md` says where the CLI words are read.
+
+### Not covered
+- New known false alarm, pinned by a row: a commit message given on stdin by a heredoc (`git commit -F - <<'EOF'`) whose text names a Stripe or PayPal CLI write asks (refused under `strict`), because the rule cannot tell a heredoc body from commands. Use `-m` or a message file.
+
 ## 0.46.0 (2026-12-05)
 
 The `outward-actions` and `strict` packs now see a payment or a signature request sent straight to the provider's API. Until now they named only the Stripe CLI's payment commands; a `curl` call or a `python -c` one-liner to the same API passed. Every earlier case row decides as in 0.45.0, except that two Stripe CLI rows are now caught by the new payment rule instead of `out-spend-money`; 51 rows were added. Not published to npm or PyPI.

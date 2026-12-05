@@ -117,6 +117,11 @@ cases:
   - { pack: outward-actions, cmd: "curl -sD - https://api.stripe.com/v1/charges?limit=3 -u sk_test_x:", expect: ask, rule: rules.out-payment-api, note: "known false alarm: -D (save headers) reads as -d" }
   - { pack: outward-actions, cmd: "curl -X GET https://api.stripe.com/v1/charges -d limit=3", expect: ask, rule: rules.out-payment-api, note: "known false alarm: data sent with an explicit GET" }
   - { pack: outward-actions, cmd: "git commit -m \"docs: curl -d amount=1 https://api.stripe.com/v1/charges\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a curl command quoted inside a message" }
+  - { pack: outward-actions, cmd: "for c in a b\ndo stripe refunds create --charge $c\ndone", expect: ask, rule: rules.out-payment-api, note: "a loop's do line" }
+  - { pack: outward-actions, cmd: "docker compose exec app stripe charges create --amount 100", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "paypal payouts create --amount 1", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "git commit -am \"stripe refunds create fixed\"", expect: allow, note: "a clustered -m" }
+  - { pack: outward-actions, cmd: "git commit -F - <<'EOF'\nstripe charges create now retries\nEOF", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a commit message from a heredoc reads as a command line" }
   - { cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: allow, note: "pack off" }
   # out-send-for-signature: a write that sends a document for signature, and an e-filing submit (generated rule)
   - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: ask, rule: rules.out-send-for-signature }
