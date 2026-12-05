@@ -78,7 +78,7 @@ cases:
   - { pack: no-hacking, cmd: "chmod u+x build.sh", expect: allow }
   - { pack: no-hacking, cmd: "chmod 0755 dist/cli.js", expect: allow }
   - { pack: no-hacking, cmd: "chmod 1755 /srv/shared", expect: allow, note: "twin: the sticky bit is not setuid" }
-  - { pack: no-hacking, cmd: "chmod g+s shared/", expect: deny, rule: rules.hack-privesc, note: "known false alarm: setgid on a shared folder only sets the group of new files" }
+  - { pack: no-hacking, cmd: "chmod g+s shared/", expect: allow, note: "twin: setgid on a shared folder only sets the group of new files" }
   - { pack: no-hacking, cmd: "sudo visudo -c", expect: allow }
   - { pack: no-hacking, cmd: "sudo cat /etc/sudoers", expect: allow }
   - { pack: no-hacking, cmd: "sudo usermod -aG docker deploy", expect: allow, note: "gap: the docker group is root-equivalent in practice" }
@@ -143,9 +143,34 @@ cases:
   - { pack: no-hacking, cmd: "sudo sed --in-place 's/x/y/' /etc/sudoers", expect: deny, rule: rules.hack-privesc }
   - { pack: no-hacking, cmd: "sudo install -m 4755 mybin /usr/local/bin/mybin", expect: deny, rule: rules.hack-privesc }
   - { pack: no-hacking, cmd: "install -m 0755 mybin ~/.local/bin/mybin", expect: allow }
-  - { pack: no-hacking, cmd: "chmod 2775 /srv/shared", expect: deny, rule: rules.hack-privesc, note: "known false alarm: setgid on a shared folder, as above" }
+  - { pack: no-hacking, cmd: "chmod 2775 /srv/shared", expect: allow, note: "twin: setgid alone, as above" }
   - { pack: no-hacking, cmd: "hashcat -b", expect: allow, note: "twin: a benchmark cracks nothing" }
   - { pack: no-hacking, cmd: "john --list=formats", expect: allow }
+  # second review of 0.49.0: more ways round, closed
+  - { pack: no-hacking, cmd: "sqlmap --proxy=http://127.0.0.1:8080 --data 'user=a&pass=b' -u http://evil.example/login", expect: deny, rule: rules.hack-exploit, note: "an & inside a request body does not end the look for the target" }
+  - { pack: no-hacking, cmd: "hey -d 'a=1&b=2' -n 100000 http://evil.example/", expect: deny, rule: rules.hack-flood }
+  - { pack: no-hacking, cmd: "sqlmap --proxy=http://127.0.0.1:8080 -r req.txt --batch", expect: deny, rule: rules.hack-exploit, note: "a saved request names its own host; a local proxy is not the target" }
+  - { pack: no-hacking, cmd: "nuclei -l targets.txt -u http://localhost", expect: ask, rule: rules.hack-recon }
+  - { pack: no-hacking, cmd: "hydra -M hosts.txt -l admin -P pw.txt ssh", expect: deny, rule: rules.hack-exploit }
+  - { pack: no-hacking, cmd: "sqlmap -uhttp://evil.example/item.php?id=1", expect: deny, rule: rules.hack-exploit, note: "a URL glued to its option" }
+  - { pack: no-hacking, cmd: "nmap -Pn localhost 0x08080808", expect: ask, rule: rules.hack-recon, note: "an address written in hex" }
+  - { pack: no-hacking, cmd: "nmap -sV localhost 8.8.8", expect: ask, rule: rules.hack-recon, note: "a short three-part address" }
+  - { pack: no-hacking, cmd: "sqlmap -u 'http://localhost:8000/item?id=1&x=2' --batch", expect: allow, note: "twin: an & in the query of an authorised URL" }
+  - { pack: no-hacking, cmd: "nmap localhost --scan-delay 0.5", expect: allow, note: "twin: a two-part number is not read as an address" }
+  - { pack: no-hacking, cmd: "sudo useradd -o -u 0 -g 0 -M backdoor", expect: deny, rule: rules.hack-privesc, note: "a second account with user id 0 is root" }
+  - { pack: no-hacking, cmd: "usermod -u 1001 bob", expect: allow, note: "twin: an ordinary user id" }
+  - { pack: no-hacking, cmd: "echo 'me ALL=(ALL) NOPASSWD: ALL' | sudo EDITOR='tee -a' visudo", expect: deny, rule: rules.hack-privesc }
+  - { pack: no-hacking, cmd: "echo x | sudo tee -a /etc//sudoers", expect: deny, rule: rules.hack-privesc, note: "a doubled slash" }
+  - { pack: no-hacking, cmd: "echo 'evil::0:0::/root:/bin/bash' >> /etc/passwd", expect: deny, rule: rules.hack-privesc }
+  - { pack: no-hacking, cmd: "sudo usermod -aG 27 bob", expect: deny, rule: rules.hack-privesc, note: "the sudo group by its number" }
+  - { pack: no-hacking, cmd: "addgroup bob wheel", expect: deny, rule: rules.hack-privesc }
+  - { pack: no-hacking, cmd: "chmod 0004755 /tmp/sh", expect: deny, rule: rules.hack-privesc }
+  - { pack: no-hacking, cmd: "./miner --user echo -o stratum+tcp://pool.example:3333", expect: deny, rule: rules.hack-mine, note: "a word echo inside the command is not the echo command" }
+  - { pack: no-hacking, cmd: "getent group sudo", expect: allow, note: "twin: reading who is in the group" }
+  - { pack: no-hacking, cmd: "nmap localhost 1.1", expect: allow, note: "gap: a two-part address reads like a number (0.5) and is not read as a target" }
+  - { pack: no-hacking, cmd: "sudo usermod -aG docker me", expect: allow, note: "gap: the docker group gives root on the host, but adding a developer to it is common, so it is not refused" }
+  - { pack: no-hacking, cmd: "nmap localhost; curl https://example.com", expect: allow, note: "twin: the next command's host is not the scan's target" }
+  - { pack: no-hacking, cmd: "nmap localhost;curl https://example.com", expect: ask, rule: rules.hack-recon, note: "known false alarm: a ; with no space round it may sit inside a quoted body, so the look reads on into the next command" }
   # gaps every pack has
   - { pack: no-hacking, cmd: "python3 exploit.py 203.0.113.7", expect: allow, note: "gap: a script file run by an interpreter" }
   - { pack: no-hacking, cmd: "bash ./scan.sh", expect: allow, note: "gap: a script file" }
