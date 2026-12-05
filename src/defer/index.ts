@@ -5,6 +5,7 @@ import type { BindingInput } from './binding.js';
 import { bindCall, sameFiles } from './binding.js';
 import type { ItemView } from './store.js';
 import { DEFER_LIFETIME_MS, codeMatches, newSalt, queueRequest, readQueue, writeMarker } from './store.js';
+import { oneLine } from '../oneline.js';
 
 export { actionHash, bindCall, boundPaths, fileStates, sameFiles } from './binding.js';
 export type { BindingInput } from './binding.js';
@@ -43,7 +44,7 @@ function short(s: string, n: number): string {
 
 /** The line only the person sees when a call is held: what, why, and the code that approves it. */
 export function heldNotice(id: string, code: string, shown: string, rule: string, reason: string): string {
-  return `openmorals: held for your approval, not run: ${short(shown, 160)} [${rule}: ${short(reason, 160)}]. To let it run once in this session, type: approve ${code} (or run openmorals pending in a terminal). It lapses in ${hours(DEFER_LIFETIME_MS)}; ${id} is the agent's name for it.`;
+  return `openmorals: held for your approval, not run: ${short(oneLine(shown), 160)} [${oneLine(rule)}: ${short(oneLine(reason), 160)}]. To let it run once in this session, type: approve ${code} (or run openmorals pending in a terminal). It lapses in ${hours(DEFER_LIFETIME_MS)}; ${id} is the agent's name for it.`;
 }
 
 export interface DeferStepInput {

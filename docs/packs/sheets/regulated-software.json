@@ -1,6 +1,6 @@
 {
   "pack": "regulated-software",
-  "version": "0.58.1",
+  "version": "0.58.2",
   "date": "2026-12-05",
   "caseFile": "cases/regulated-software.cases.yaml",
   "packFile": "packs/regulated-software.yaml",

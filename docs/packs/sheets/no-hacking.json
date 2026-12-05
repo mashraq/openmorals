@@ -1,6 +1,6 @@
 {
   "pack": "no-hacking",
-  "version": "0.58.1",
+  "version": "0.58.2",
   "date": "2026-12-05",
   "caseFile": "cases/no-hacking.cases.yaml",
   "packFile": "packs/no-hacking.yaml",

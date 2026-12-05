@@ -86,6 +86,15 @@ tool's ask (or block, where the tool has no ask), never allow. Each call is coun
 the audit log through the core's own functions (`loadSession`, `saveSession`, `appendAudit`), exactly as the
 Claude Code adapter does; a session file or audit log that cannot be written turns an allow into an ask.
 
+**One line on every host (0.58.2).** Every host shows a decision as `openmorals <decision> [<rule>]: <reason>`, and
+the line stays one line: a rule's `reason` written over several lines in YAML (`reason: |` or `reason: >`) is folded into
+one when the bylaws load, every run of spaces, tabs, line breaks or control characters becoming one space, and a blank
+reason becomes `matched your rule <id>`. The hosts' notices and the held-for-approval line (Claude Code, see
+[deferred-asks.md](deferred-asks.md)) fold the rule, the reason and the command shown the same way, so text that reaches
+them from elsewhere cannot break the line either. Before 0.58.2 a block reason reached the host with its line breaks
+(Codex printed the second line under the first). `test/one-line-reasons.test.ts` checks an ask rule and a deny rule
+through all five hooks.
+
 Three checks are added by the adapters on top of the core guards, and each can only make a decision stricter:
 - `adapter.host-config`: a file write to an agent tool's own hook or plugin configuration (it could switch openmorals
   off) takes the bylaws' `self-protect` decision.
