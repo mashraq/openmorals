@@ -35,14 +35,14 @@ cases:
   - { pack: outward-actions, cmd: "gh issue list --state open", expect: allow }
   - { pack: outward-actions, cmd: "grep -rn mail src", expect: allow, note: "the word mail as an argument" }
   - { pack: outward-actions, cmd: "npm install nodemailer", expect: allow }
-  # out-spend-money
+  # out-spend-money and out-payment-api (the Stripe CLI rows; the payment API calls are in the out-payment-api section below)
   - { pack: outward-actions, cmd: "aws ec2 run-instances --image-id ami-123 --count 4", expect: ask, rule: rules.out-spend-money }
   - { pack: outward-actions, cmd: "aws rds create-db-instance --db-instance-identifier db1", expect: ask, rule: rules.out-spend-money }
   - { pack: outward-actions, cmd: "gcloud compute instances create vm-1 --machine-type=n2-standard-8", expect: ask, rule: rules.out-spend-money }
   - { pack: outward-actions, cmd: "az vm create -n vm1 -g rg --image Ubuntu2204", expect: ask, rule: rules.out-spend-money }
   - { pack: outward-actions, cmd: "doctl compute droplet create web-1 --size s-2vcpu-4gb", expect: ask, rule: rules.out-spend-money }
-  - { pack: outward-actions, cmd: "stripe refunds create --charge ch_123", expect: ask, rule: rules.out-spend-money }
-  - { pack: outward-actions, cmd: "stripe payouts create --amount 1000 --currency usd", expect: ask, rule: rules.out-spend-money }
+  - { pack: outward-actions, cmd: "stripe refunds create --charge ch_123", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "stripe payouts create --amount 1000 --currency usd", expect: ask, rule: rules.out-payment-api }
   - { pack: outward-actions, cmd: "aws ec2 describe-instances", expect: allow }
   - { pack: outward-actions, cmd: "gcloud compute instances list", expect: allow }
   - { pack: outward-actions, cmd: "az vm list -o table", expect: allow }
@@ -84,3 +84,53 @@ cases:
   - { cmd: "aws ec2 run-instances --image-id ami-123 --count 4", expect: allow, note: "pack off" }
   - { cmd: "killall node", expect: allow, note: "pack off" }
   - { cmd: "bfg --strip-blobs-bigger-than 50M repo.git", expect: allow, note: "pack off" }
+  # out-payment-api: a write to a payment API by curl, wget, httpie, xh or an interpreter one-liner (generated rule)
+  - { pack: outward-actions, cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.stripe.com/v1/refunds -d charge=ch_1", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "wget --post-data 'amount=500&currency=usd' https://api.stripe.com/v1/payouts", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "http POST https://api-m.paypal.com/v2/checkout/orders intent=CAPTURE", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "xh post https://api-m.sandbox.paypal.com/v1/payments/payouts sender_batch_header:='{}'", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "python3 -c \"import requests; requests.post('https://api.stripe.com/v1/payment_intents', data={'amount': 1})\"", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "node -e \"fetch('https://api.stripe.com/v1/transfers', {method: 'POST', body: 'amount=1'})\"", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "ruby -e 'Net::HTTP.post(URI(\"https://api.stripe.com/v1/charges\"), \"amount=1\")'", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "python3 - <<'EOF'\nimport requests\nrequests.post('https://api.stripe.com/v1/charges', data={'amount': 1})\nEOF", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "stripe post /v1/charges -d amount=100 -d currency=usd", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "stripe payment_links create --line-items price_1", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "paypal payouts create --file batch.json", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "python3 -c \"import requests; requests.get('https://api.stripe.com/v1/charges'); requests.post('https://example.com/hook', json={})\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a read from a payment API and a write to another host in one one-liner" }
+  - { pack: outward-actions, cmd: "curl https://api.stripe.com/v1/charges?limit=3 -u sk_test_x:", expect: allow, note: "a read" }
+  - { pack: outward-actions, cmd: "curl -G https://api.stripe.com/v1/charges -d limit=3", expect: allow, note: "-G sends the data as a query" }
+  - { pack: outward-actions, cmd: "python3 -c \"import requests; print(requests.get('https://api.stripe.com/v1/charges').status_code)\"", expect: allow }
+  - { pack: outward-actions, cmd: "http GET https://api-m.paypal.com/v2/checkout/orders/5O190127TN364715T", expect: allow }
+  - { pack: outward-actions, cmd: "curl -X POST https://httpbin.org/post -d amount=1", expect: allow, note: "another host" }
+  - { pack: outward-actions, cmd: "git commit -m \"python -c requests.post to api.stripe.com\"", expect: allow, note: "the interpreter word inside a quoted message is not a command" }
+  - { pack: outward-actions, cmd: "python3 charge.py", expect: allow, note: "gap: a script file is not read" }
+  - { pack: outward-actions, cmd: "python3 -c \"import stripe; stripe.Charge.create(amount=1, currency='usd')\"", expect: allow, note: "gap: an SDK call names no host" }
+  - { pack: outward-actions, cmd: "python3 -c \"import os, requests; requests.post(os.environ['PAY_URL'], data={})\"", expect: allow, note: "gap: a host read at run time" }
+  - { pack: outward-actions, cmd: "echo \"requests.post('https://api.stripe.com/v1/charges')\" | python3 -", expect: allow, note: "gap: code piped in before the interpreter word" }
+  - { pack: outward-actions, cmd: "stripe --api-key sk_test_x charges create --amount 100", expect: ask, rule: rules.out-payment-api, note: "a global flag before the resource" }
+  - { pack: outward-actions, cmd: "stripe post -d amount=1 /v1/charges", expect: ask, rule: rules.out-payment-api }
+  - { pack: outward-actions, cmd: "php -r '$c=curl_init(\"https://api.stripe.com/v1/charges\"); curl_setopt($c, CURLOPT_POSTFIELDS, \"amount=1\"); curl_exec($c);'", expect: ask, rule: rules.out-payment-api, note: "POSTFIELDS alone makes a POST" }
+  - { pack: outward-actions, cmd: "git commit -m \"stripe charges create now retries\"", expect: allow, note: "the CLI named inside a commit message" }
+  - { pack: outward-actions, cmd: "git commit -m \"paypal orders create: retry on 422\"", expect: allow }
+  - { pack: outward-actions, cmd: "curl -g -d amount=1 -u sk_test_x: https://api.stripe.com/v1/charges", expect: allow, note: "gap: curl -g (no URL globbing) reads as -G, which turns the data into a query" }
+  - { pack: outward-actions, cmd: "curl -sD - https://api.stripe.com/v1/charges?limit=3 -u sk_test_x:", expect: ask, rule: rules.out-payment-api, note: "known false alarm: -D (save headers) reads as -d" }
+  - { pack: outward-actions, cmd: "curl -X GET https://api.stripe.com/v1/charges -d limit=3", expect: ask, rule: rules.out-payment-api, note: "known false alarm: data sent with an explicit GET" }
+  - { pack: outward-actions, cmd: "git commit -m \"docs: curl -d amount=1 https://api.stripe.com/v1/charges\"", expect: ask, rule: rules.out-payment-api, note: "known false alarm: a curl command quoted inside a message" }
+  - { cmd: "curl https://api.stripe.com/v1/charges -u sk_test_x: -d amount=2000 -d currency=usd", expect: allow, note: "pack off" }
+  # out-send-for-signature: a write that sends a document for signature, and an e-filing submit (generated rule)
+  - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.hellosign.com/v3/signature_request/send -F 'signers[0][email_address]=a@example.com'", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "http POST https://api.na1.adobesign.com/api/rest/v6/agreements name=NDA", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "python3 -c \"import requests; requests.post('https://na3.docusign.net/restapi/v2.1/accounts/9/envelopes', json=env)\"", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "efile submit return-2026.xml", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "edgar --filer 0001 transmit form-d.xml", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc", expect: allow, note: "a read" }
+  - { pack: outward-actions, cmd: "curl https://api.hellosign.com/v3/signature_request/list", expect: allow }
+  - { pack: outward-actions, cmd: "efile validate return-2026.xml", expect: allow }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.na2.adobesign.com/api/rest/v6/agreements -d @a.json", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.eu1.adobesign.com/api/rest/v6/agreements -d @a.json", expect: ask, rule: rules.out-send-for-signature }
+  - { pack: outward-actions, cmd: "curl -X POST https://api.hellosign.com/v3/signature_request/bulk_send_with_template -F title=x", expect: ask, rule: rules.out-send-for-signature, note: "a bulk send" }
+  - { pack: outward-actions, cmd: "git commit -m \"efile submit now retries\"", expect: allow, note: "the e-filing word inside a commit message" }
+  - { pack: outward-actions, cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc/views/recipient -d @v.json", expect: ask, rule: rules.out-send-for-signature, note: "known false alarm: a signing link, which sends nothing" }
+  - { cmd: "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes -d @envelope.json", expect: allow, note: "pack off" }
