@@ -2,6 +2,18 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.49.0 (2026-12-05)
+
+Try a bylaws change on what your agents already did before you put it in place. **`openmorals audit replay --bylaws FILE`** judges the tool calls in the audit log again under the bylaws in force and under FILE, and lists every call whose decision would change, grouped by the rule that decides it. It reads the log and writes nothing. Every earlier case row decides as in 0.48.1.
+
+### Added
+- **`openmorals audit replay --bylaws FILE [--as project|user] [--from FILE] [--since TIME] [--run ID] [--session ID] [--file FILE] [--json]`**. FILE is read as this project's `openmorals.yaml` over your user file (the default; only this project's calls are judged) or as your user file (`--as user`; every project's calls). Each record's text is read back into the actions the hook judged (a shell command, a read, a write, a fetch, or a call judged by its tool's name), and each goes through the core guards and rules as the first call of a fresh session, in the record's working folder. The report gives the stricter and looser changes by rule with their log lines, the records it did not judge (not a tool call, cut by the log, a shape it cannot read back, another project), a `drift` count of calls whose replay under the bylaws in force differs from the logged decision, and the content rules it cannot fire. Exit 1 when anything would change, 0 when nothing would and the log verifies, 2 when it cannot tell, 64 usage. See [docs/audit.md](docs/audit.md#openmorals-audit-replay---bylaws-file-0490).
+- Package entry point, Internal tier: `replayCommand`, `replayReport`, `rebuildActions`, `replaySkip`, `REPLAY_NOT_SEEN`, `REPLAY_USAGE`, and the types `ReplayReport`, `ReplayGroup`, `ReplayChange`, `ReplayFilter`, `ReplayPolicies`, `ReplaySkip`, `ReplayResult`.
+- `test/audit-replay.test.ts`: a fixture session of seven calls and a tightened file give the exact expected diff (three stricter changes under three rules, no drift) and leave the log byte-identical; the same file changes nothing; a dropped project rule is looser; `--from`, `--as user`, the filters, the exit codes, the records left out, and how each hook's text is read back.
+
+### Not covered
+- What a write puts in a file, the arguments of other tools, session state (budgets, counted calls), the host adapter's own checks and the reviewer: the log does not keep what they need. Files are seen as they are now, and a Codex, Gemini CLI or opencode command's shell is this machine's.
+
 ## 0.48.1 (2026-12-05)
 
 Docs only: what openmorals does about the harms AI safety frameworks agree on. Nothing in the engine, the hooks, the CLI, the packs or the Python package changed: every case row decides as in 0.48.0. Not published to npm or PyPI.

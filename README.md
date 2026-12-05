@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.48.1
+  npm install -g openmorals@0.49.0
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -176,9 +176,7 @@ Since 0.8.0 each line is numbered within its session and carries the hash of the
 
 `openmorals audit oversight` (0.39.0) reads the log as a record of your oversight: how often you were asked, how often the asked call then ran, which rules you approve almost every time (candidates for an allow, if you choose; no rule changes on its own), calls refused because you stopped the session, and your stops and clears, which `openmorals stop` now records. It prints reasons to look, never a pass: evidence, not compliance. Details: [docs/oversight.md](docs/oversight.md).
 
-What openmorals does, and does not do, about the harms AI safety frameworks agree on (attacks on systems, power grabs, switching off oversight, ignoring a stop, harm through the physical world or to animals), with what was measured and what is only planned: [docs/harm-and-oversight.md](docs/harm-and-oversight.md). It judges actions, not thoughts.
-
-`openmorals audit --run <id>` also prints a run card (0.40.0): the run's tool calls, tokens and sub-agent runs from its run folder, the files and test files it wrote, its `git commit`s, and a "no check recorded" line when it wrote files with no test run, order check or diff-class in its records (a line to read, never a failure). `openmorals audit touched <glob>` lists every record that named a path under the glob, such as held-out scenarios, grouped by run, and says what the hook cannot see. A recipe for an agent loop on an existing product: [docs/brownfield.md](docs/brownfield.md).
+`openmorals audit --run <id>` also prints a run card (0.40.0): the run's tool calls, tokens and sub-agent runs from its run folder, the files and test files it wrote, its `git commit`s, and a "no check recorded" line when it wrote files with no test run, order check or diff-class in its records (a line to read, never a failure). `openmorals audit touched <glob>` lists every record that named a path under the glob, such as held-out scenarios, grouped by run, and says what the hook cannot see. `openmorals audit replay --bylaws draft.yaml` (0.49.0) judges the calls already in the log again under a changed file and lists every decision that would change, by rule, before you put the file in place. A recipe for an agent loop on an existing product: [docs/brownfield.md](docs/brownfield.md).
 
 `openmorals audit sample` (0.11.0) picks finished runs (or, with `--by session`, sessions) for you to read closely: each is considered once and picked with a chance of 1 in N (default 10, set in `audit-sample.yaml` in your config directory), from a seed the operating system's random source gives when you run it, so the agent cannot choose which work is read. It prints what the record holds about each pick, records the draw, and takes your verdict with `--record <id> clean|escape "<why>"`; `--tally` counts picks, verdicts and escapes. After an escape, or a change of model, pack or host you declare with `--change`, the next few units are read in full. Run by an agent, every form that writes is asked about. A sample finds what a reader notices, not everything; it covers only sessions on hosts that call openmorals; the record names actions, not the quality of the work. Read-only tests stop an agent editing them; they do not stop code written to pass those exact tests. You still read a sample. Details: [docs/audit.md](docs/audit.md#openmorals-audit-sample).
 

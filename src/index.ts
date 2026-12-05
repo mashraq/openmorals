@@ -53,6 +53,8 @@ export type { RunCounts, RunItem, RunSummary, SummarizeRunOptions, VerifyFileOpt
 export { CHECK_PATTERNS, formatRunSummary, formatVerify, isCheckCommand, isGitCommit, readRunCounts, readSessionHeads, summarizeRun, summarizeRunText, verifyAudit, verifyAuditText } from './audit-verify.js';
 export type { TouchedFilter, TouchedGroup, TouchedHow, TouchedItem, TouchedReport, TouchedResult } from './audit-touched.js';
 export { TOUCHED_NOT_SEEN, TOUCHED_USAGE, shellSearchFolders, touchedCommand, touchedReport } from './audit-touched.js';
+export type { ReplayChange, ReplayFilter, ReplayGroup, ReplayPolicies, ReplayReport, ReplayResult, ReplaySkip } from './audit-replay.js';
+export { REPLAY_NOT_SEEN, REPLAY_USAGE, rebuildActions, replayCommand, replayReport, replaySkip } from './audit-replay.js';
 export { searchNote } from './adapters/search-note.js';
 export type { OversightNote, OversightNoteKind, OversightRule, OversightSummary, OversightWindow } from './oversight.js';
 export { formatOversight, OVERSIGHT_LIMITS, parseOversightTime, summarizeOversight, summarizeOversightText } from './oversight.js';

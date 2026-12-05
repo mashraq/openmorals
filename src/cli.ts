@@ -12,6 +12,7 @@ import { DEFAULT_COMMAND as OPENCLAW_COMMAND, runOpenclawHook, toOpenclawAnswer 
 import { auditMeta, makeAuditRecord, readAudit } from './audit.js';
 import { OPENMORALS_VALUE_FLAGS } from './shell.js';
 import { formatRunSummary, formatVerify, summarizeRun, verifyAudit } from './audit-verify.js';
+import { REPLAY_USAGE, replayCommand } from './audit-replay.js';
 import { TOUCHED_USAGE, touchedCommand } from './audit-touched.js';
 import { formatOversight, type OversightWindow, parseOversightTime, summarizeOversight } from './oversight.js';
 import { effectiveBylaws, findBylaws, loadBylaws, resolveBylaws } from './bylaws.js';
@@ -167,7 +168,8 @@ const COMMAND_USAGE: Readonly<Record<string, string>> = {
       when the record verifies, else 1.
 ${SAMPLE_USAGE}
 ${HANDOFFS_USAGE}
-${TOUCHED_USAGE}`,
+${TOUCHED_USAGE}
+${REPLAY_USAGE}`,
   eval: `  openmorals eval [--json] [--cases DIR] [--guard NAME] [--bylaws FILE]
                   [--save FILE] [--since FILE] [--model ID]
       Score the guards against the case rows: every cases/*.cases.yaml row through
@@ -1139,6 +1141,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit' && argv[1] === 'sample') return cmdAuditSub(argv.slice(2));
   if (argv[0] === 'audit' && argv[1] === 'handoffs') return cmdAuditSub(argv.slice(2), handoffsCommand);
   if (argv[0] === 'audit' && argv[1] === 'touched') return cmdAuditSub(argv.slice(2), touchedCommand);
+  if (argv[0] === 'audit' && argv[1] === 'replay') return cmdAuditSub(argv.slice(2), replayCommand);
   if (argv[0] === 'order') {
     // Loaded here and only here (0.30.0): the order command holds the office readers, which no hook process loads.
     const { orderCommand } = await import('./order/command.js');
