@@ -129,19 +129,34 @@ export function askCheck(host: HostId, add: Add): void {
   add({ host, check: 'ask', status: c.ask === 'yes' ? 'ok' : c.ask === 'no' ? 'warn' : 'note', detail: c.askDetail });
 }
 
+/** True when `allow_managed_hooks_only = true` is at the top of requirements.toml or in its `[hooks]` table; the same key under any other table is not read by Codex. */
+export function managedOnlySet(toml: string): boolean {
+  let table = '';
+  for (const raw of toml.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, '').trim();
+    const header = /^\[\s*([^\]]*?)\s*\]$/.exec(line);
+    if (header !== null) {
+      table = header[1] ?? '';
+      continue;
+    }
+    if ((table === '' || table === 'hooks') && /^allow_managed_hooks_only\s*=\s*true$/.test(line)) return true;
+  }
+  return false;
+}
+
 /** Codex's requirements.toml: `allow_managed_hooks_only = true` keeps the project's hook from running unless it is a managed one. */
 export function codexHostSafety(path: string | null, marker: RegExp, add: Add): void {
   if (path === null) return;
   const text = readText(path);
   if (text === null) return;
-  if (!/^\s*allow_managed_hooks_only\s*=\s*true\b/m.test(text)) return;
+  if (!managedOnlySet(text)) return;
   add(marker.test(text)
     ? { host: 'codex', check: 'managed hooks only', status: 'ok', detail: `allow_managed_hooks_only is true in ${path}, and the OpenMorals hook is one of the managed hooks` }
     : { host: 'codex', check: 'managed hooks only', status: 'problem', detail: `allow_managed_hooks_only is true in ${path}: Codex runs only managed hooks, so the project's OpenMorals hook does not run`, fix: 'ask whoever manages Codex on this machine to add the OpenMorals hook to requirements.toml' });
 }
 
-/** A hook command that runs openmorals: any adapter's `hook`, or `guard`. */
-const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?\s+(hook|guard)\b/;
+/** A hook command that runs openmorals: any adapter's `hook`, or `guard`, with or without flags before the subcommand. */
+export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--?[\w-]+(?:=\S+)?)*\s+(hook|guard)\b/;
 const GROK_FAIL_EVENTS = ['PreToolUse', 'UserPromptSubmit'] as const;
 
 interface GrokHook {

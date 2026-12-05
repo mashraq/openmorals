@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFil
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { installAgentHook } from '../src/adapters/install.js';
-import { codeModeOn, defaultSystemPaths } from '../src/doctor/hosts.js';
+import { codeModeOn, defaultSystemPaths, managedOnlySet, OURS } from '../src/doctor/hosts.js';
 import { doctorCommand, runDoctor } from '../src/doctor/index.js';
 import type { DoctorReport, SelfCli, SpawnResult, Spawner } from '../src/doctor/index.js';
 import { HOST_CAPABILITIES } from '../src/hosts/capabilities.js';
@@ -228,7 +228,7 @@ describe('openmorals doctor: host safety (E1)', () => {
     const dir = tempDir('om-dh-codex');
     assert.ok(installAgentHook(dir, 'codex', {}).ok);
     const req = join(tempDir('om-dh-req'), 'requirements.toml');
-    writeFileSync(req, '[features]\nhooks = true\n\nallow_managed_hooks_only = true\n');
+    writeFileSync(req, 'allow_managed_hooks_only = true\n\n[features]\nhooks = true\n');
     let r = run(dir, { requirements: req });
     assert.equal(check(r, 'codex', /^managed hooks only$/)[0]?.status, 'problem');
     writeFileSync(req, 'allow_managed_hooks_only = true\n[[hooks.PreToolUse]]\ncommand = "openmorals hook codex"\n');
@@ -269,5 +269,21 @@ describe('openmorals doctor: host safety (E1)', () => {
       assert.match(h.checked, /^2026-\d\d-\d\d$/);
       assert.equal(h.failFlag === null || h.failOpen === true, true, `${h.id}: a fail-closed flag only matters where the host fails open`);
     }
+  });
+
+  it('recognises an openmorals hook with flags before the subcommand', () => {
+    assert.ok(OURS.test('openmorals guard --json'));
+    assert.ok(OURS.test('openmorals --unattended guard'));
+    assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" --json --budget=5 hook claude-code'));
+    assert.ok(!OURS.test('openmorals doctor'));
+    assert.ok(!OURS.test('other-tool guard'));
+  });
+
+  it('reads allow_managed_hooks_only only at the top of requirements.toml or under [hooks]', () => {
+    assert.ok(managedOnlySet('allow_managed_hooks_only = true\n'));
+    assert.ok(managedOnlySet('[hooks]\nallow_managed_hooks_only = true # locked\n'));
+    assert.ok(!managedOnlySet('# allow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('[features]\nallow_managed_hooks_only = true\n'));
+    assert.ok(!managedOnlySet('allow_managed_hooks_only = false\n'));
   });
 });
