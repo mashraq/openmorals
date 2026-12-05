@@ -205,7 +205,7 @@ describe('packs add: the merge table covers the schema (0.45.0)', () => {
 
 describe('packs add: the result is never looser (0.45.0)', () => {
   it(`counts ${PACKS.length} bundled packs`, () => {
-    assert.equal(PACKS.length, 14);
+    assert.equal(PACKS.length, 15);
   });
   for (const [label, file] of FILES) {
     const before = load(file);
