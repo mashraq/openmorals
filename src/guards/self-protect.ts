@@ -18,14 +18,14 @@ export const GIT_HOOK_FILES: readonly RegExp[] = [
   /(^|\/)\.overcommit\.yml$/,
 ];
 
-const PROTECTED = [
-  /(^|\/)openmorals\.ya?ml$/,
+/**
+ * The hook and plugin settings of the agent hosts: where a hook such as openmorals' is switched on or off. Since 0.53.0
+ * also the hook files of Grok Build (`.grok/hooks/`, which also reads `.claude/settings.json` and `.cursor/hooks.json`),
+ * Cursor (`.cursor/hooks.json`) and Antigravity (`.agents/hooks.json`, `~/.gemini/config/hooks.json`), whose hooks
+ * openmorals does not install but a person may wire it into by hand.
+ */
+export const AGENT_HOOK_FILES: readonly RegExp[] = [
   /(^|\/)\.claude\/settings(\.local)?\.json$/,
-  /(^|\/)openmorals\/(audit\.jsonl|sessions|orders|order-templates)(\/|$)/,
-  /(^|\/)\.openmorals(\/|$)/,
-  // the config directory at its default places, whatever the environment of the hook says
-  /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/,
-  // the hook and plugin configuration of the other hosts (Codex, Gemini CLI, opencode)
   /(^|\/)\.codex\/(hooks\.json|config\.toml|requirements\.toml)$/,
   /(^|\/)codex\/(hooks\.json|requirements\.toml)$/,
   /(^|\/)\.gemini\/settings\.json$/,
@@ -34,6 +34,20 @@ const PROTECTED = [
   /(^|\/)opencode\.jsonc?$/,
   /(^|\/)\.?openclaw\/(plugins|extensions)(\/|$)/,
   /(^|\/)openclaw\.json$/,
+  /(^|\/)\.grok\/hooks(\/|$)/,
+  /(^|\/)\.cursor\/hooks\.json$/,
+  /(^|\/)\.agents\/hooks\.json$/,
+  /(^|\/)\.gemini\/config\/hooks\.json$/,
+];
+
+const PROTECTED = [
+  /(^|\/)openmorals\.ya?ml$/,
+  /(^|\/)openmorals\/(audit\.jsonl|sessions|orders|order-templates)(\/|$)/,
+  /(^|\/)\.openmorals(\/|$)/,
+  // the config directory at its default places, whatever the environment of the hook says
+  /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/,
+  // the hook and plugin configuration of the agent hosts (Claude Code, Codex, Gemini CLI, opencode, OpenClaw, Grok Build, Cursor, Antigravity)
+  ...AGENT_HOOK_FILES,
   // git hooks and hook managers (0.32.0): the checks git runs before a commit or push are a gate the agent must not edit
   ...GIT_HOOK_FILES,
 ];
@@ -288,9 +302,12 @@ export function isGitHookPath(path: string): boolean {
   return GIT_HOOK_FILES.some((re) => re.test(p));
 }
 
-/** What a protected path is, for a reason: a git hook (0.32.0), or the guard's own configuration or records. */
+/** What a protected path is, for a reason: a git hook (0.32.0), an agent's hook settings (0.53.0), or the guard's own configuration or records. */
 function protectedWhat(...paths: readonly (string | null)[]): string {
-  return paths.some((p) => p !== null && isGitHookPath(p)) ? 'a git hook or hook manager file, a check git runs before a commit or push' : "the guard's own configuration or records";
+  const ps = paths.filter((p): p is string => p !== null).map((p) => stripQuotes(normalizePath(p)));
+  if (ps.some((p) => isGitHookPath(p))) return 'a git hook or hook manager file, a check git runs before a commit or push';
+  if (ps.some((p) => AGENT_HOOK_FILES.some((re) => re.test(p)))) return "an agent's hook or plugin settings, which can switch openmorals off";
+  return "the guard's own configuration or records";
 }
 
 function hitReason(name: string, h: Hit): string {

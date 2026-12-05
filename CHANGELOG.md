@@ -2,6 +2,21 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.53.0 (2026-12-05)
+
+The self-protect guard now asks before the agent changes the hook files of Grok Build, Cursor and Antigravity, as it already did for Claude Code, Codex, Gemini CLI, opencode and OpenClaw. openmorals installs no hook there, but a person who wires it into one by hand, or relies on another hook in one, keeps it. Every earlier self-protect case decides as in 0.52.0.
+
+### Added
+- **Other agents' hook files** in the self-protect list: Grok Build's `.grok/hooks/` (in the project and in the home folder), Cursor's `.cursor/hooks.json` (project and home) and Antigravity's `.agents/hooks.json` and `~/.gemini/config/hooks.json`. A write, an edit, a redirect, `sed -i`, `mv`, `rm` and the other commands the guard reads ask with `self-protect.write`. Reading them is not asked about, and only the hook file is covered: `.cursor/rules/`, `.agents/skills/` and `.grok/settings.json` stay open.
+- **The sandbox** keeps `.grok/hooks`, `.cursor/hooks.json` and `.agents/hooks.json` in the project read-only, beside the other hosts' hook files.
+- **The guidance** an agent reads names those files among the hook settings it should leave to the person.
+
+### Changed
+- The reason for a change to an agent's hook or plugin settings now says so ("an agent's hook or plugin settings, which can switch openmorals off"); before, it said "the guard's own configuration or records". The rule and the decision are unchanged. `AGENT_HOOK_FILES` in `src/guards/self-protect.ts` lists the patterns.
+
+### Not covered
+- Grok Build also reads `.claude/settings.json`, which was already covered. The Codex adapter's own host-config check (`adapter.host-config`) still lists only the Codex, Gemini CLI and opencode files; the core guard behind it covers the rest.
+
 ## 0.52.0 (2026-12-05)
 
 `openmorals scan` now reads the plugin and hook files of Codex, Cursor, Gemini CLI and Antigravity as well as Claude Code's, so a skill or plugin made for one of those agents gets the same checks. Every earlier scanner case decides as in 0.51.0.

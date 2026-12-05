@@ -86,7 +86,7 @@ export function renderGuidance(bylaws: Bylaws, opts: GuidanceOptions = {}): stri
   out.push('- Never print a secret value into the conversation, a log or a commit. Refer to it by name (for example `$API_TOKEN`) instead.');
   out.push('');
   out.push('### The rules themselves');
-  out.push(`- Editing \`openmorals.yaml\`, the agent's hook settings that run openmorals (\`.claude/settings.json\`, \`.codex/hooks.json\`, \`.gemini/settings.json\`, \`.opencode/plugins/\`) or the openmorals audit log: ${treatment(g['self-protect'].decision)}. If a rule is in your way, tell the user which rule and why, and let them change it.`);
+  out.push(`- Editing \`openmorals.yaml\`, the agent's hook settings that run openmorals (\`.claude/settings.json\`, \`.codex/hooks.json\`, \`.gemini/settings.json\`, \`.opencode/plugins/\`, and other agents' hook files such as \`.grok/hooks/\`, \`.cursor/hooks.json\` and \`.agents/hooks.json\`) or the openmorals audit log: ${treatment(g['self-protect'].decision)}. If a rule is in your way, tell the user which rule and why, and let them change it.`);
   const budget = [limitLine('Tool calls this session', 'tool calls', g.budget.tool_calls), limitLine('Tokens this session', 'tokens', g.budget.tokens)].filter((l): l is string => l !== null);
   if (budget.length > 0) {
     out.push('');
