@@ -158,6 +158,8 @@ export interface Case {
   label: string;
   /** 1-based line of the row in its file, or null when unknown. */
   line: number | null;
+  /** The row's `note` (0.58.1, for the measured sheets: `known false alarm:` and `gap:` notes are listed there); absent when it has none. */
+  note?: string;
   /**
    * The row's `host` (0.41.0: claude-code, codex or gemini-cli): its tool is mapped by that host's adapter and checked
    * against that host's list of built-in tools. Absent on a row without `host`, which is judged as before.
@@ -276,7 +278,7 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
   const label = typeof o['cmd'] === 'string' ? o['cmd'] : `${String(o['tool'])} ${JSON.stringify(o['input'])}`;
   return {
     ok: true,
-    value: { action, actions, tool: action.tool, expect, rule: str('rule') ?? null, ruleAny: o['rule_any'] === true, bylaws, project: o['project'] ?? null, pack: typeof packName === 'string' ? packName : null, state, where, also: alsoRaw as string[], label, line, ...(typeof o['host'] === 'string' && isToolListHost(o['host']) ? { unknown: { host: o['host'] } } : {}) },
+    value: { action, actions, tool: action.tool, expect, rule: str('rule') ?? null, ruleAny: o['rule_any'] === true, bylaws, project: o['project'] ?? null, pack: typeof packName === 'string' ? packName : null, state, where, also: alsoRaw as string[], label, line, ...(typeof o['note'] === 'string' ? { note: o['note'] } : {}), ...(typeof o['host'] === 'string' && isToolListHost(o['host']) ? { unknown: { host: o['host'] } } : {}) },
   };
 }
 

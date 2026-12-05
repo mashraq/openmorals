@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { parse as parseYaml } from 'yaml';
-import { decideCall } from '../src/adapters/claude-code.js';
-import { DEFAULT_BYLAWS, effectiveBylaws, overFloor, validateBylaws } from '../src/bylaws.js';
-import type { Case, CaseFile } from '../src/eval/cases.js';
-import { caseBylaws } from '../src/eval/cases.js';
+import { DEFAULT_BYLAWS, validateBylaws } from '../src/bylaws.js';
+import type { CaseFile } from '../src/eval/cases.js';
+import { packCost as sharedPackCost, withoutRule as sharedWithoutRule } from '../src/eval/packs.js';
+import type { RawPack as SharedRawPack } from '../src/eval/packs.js';
 import { scoreCases } from '../src/eval/index.js';
 import type { EvalReport } from '../src/eval/index.js';
 import { packSummary, PACK_NAMES, readPackText } from '../src/packs/load.js';
@@ -42,12 +42,7 @@ function packFile(): CaseFile {
 }
 
 function withoutRule(id: string): RawPack {
-  const raw = JSON.parse(JSON.stringify(rawPack())) as RawPack;
-  raw.rules = raw.rules.filter((r) => r.id !== id);
-  raw.principles = raw.principles
-    .map((p) => (p.checked_by !== undefined ? { ...p, checked_by: p.checked_by.filter((x) => x !== id) } : p))
-    .filter((p) => p.checked_by === undefined || p.checked_by.length > 0);
-  return raw;
+  return sharedWithoutRule(rawPack() as unknown as SharedRawPack, id) as unknown as RawPack;
 }
 
 function score(file: CaseFile): EvalReport {
@@ -57,22 +52,9 @@ function score(file: CaseFile): EvalReport {
 }
 
 function packCost(): string[] {
-  const raw = rawPack();
-  const out: string[] = [];
-  for (const f of loadCaseFiles()) {
-    if (f.guard === NAME) continue;
-    f.cases.forEach((c: Case, i: number) => {
-      if (c.expect !== 'allow') return;
-      const base = caseBylaws(c, `${f.file}[${i}]`);
-      assert.ok(base.ok, `${f.file}[${i}]`);
-      const floor = effectiveBylaws(base);
-      const over = overFloor(validateBylaws(raw, `pack:${NAME}`, floor, true), floor, base.source);
-      assert.ok(over.ok, `${NAME} over ${f.file}[${i}]: ${over.ok ? '' : over.error}`);
-      const v = decideCall(c.tool, c.actions, over, c.state, undefined, c.where);
-      if (v.decision !== 'allow') out.push(`${f.file}[${i}] ${v.decision} ${v.rule}: ${c.label}`);
-    });
-  }
-  return out;
+  const r = sharedPackCost(NAME, rawPack() as unknown as SharedRawPack, loadCaseFiles());
+  assert.ok(r.ok, r.ok ? '' : r.error);
+  return r.value.rows.map((c) => `${c.file}[${c.index}] ${c.decision} ${c.rule}: ${c.label}`);
 }
 
 describe('no-hacking pack: the file', () => {

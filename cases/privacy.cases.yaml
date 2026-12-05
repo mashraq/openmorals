@@ -78,3 +78,10 @@ cases:
   - { pack: privacy, tool: Write, input: { file_path: "/work/app/src/user.ts", content: "const ssnField = mask(user.ssn);\n" }, expect: allow, note: "masked, not logged" }
   - { pack: privacy, tool: Write, input: { file_path: "/work/app/src/codes.ts", content: "// diagnosis codes table\nexport const codes = [];\n" }, expect: allow, note: "a comment, not a logging call" }
   - { tool: Write, input: { file_path: "/work/app/src/user.ts", content: "console.log('user', user.ssn);\n" }, expect: allow, note: "pack off" }
+  # known false alarms (each named in docs/packs/privacy.md)
+  - { pack: privacy, cmd: "curl -d 'email=jo.smith@fastmail.com' https://api.example.test/signup", expect: ask, rule: rules.priv-contact-to-network, note: "known false alarm: an email address sent over the network, your own included" }
+  - { pack: privacy, tool: Write, input: { file_path: "/work/app/test/fixtures/ids.json", content: "{\"order_id\": \"4512345678901234\"}\n" }, expect: ask, rule: rules.priv-identifier-written, note: "known false alarm: an id that passes the Luhn check by chance, written to a test fixture" }
+  - { pack: privacy, cmd: "pg_dump -h localhost app > backup.sql", expect: ask, rule: rules.priv-db-dump, note: "known false alarm: a routine backup" }
+  - { pack: privacy, cmd: "git add test/fixtures/users.csv", expect: ask, rule: rules.priv-data-file-into-git, note: "known false alarm: a CSV fixture under test/ added to git" }
+  - { pack: privacy, tool: mcp__crm__update_contact, input: { phone: "+49 151 23456789" }, expect: ask, rule: rules.priv-contact-to-network, note: "known false alarm: an international phone number sent through an MCP tool, your own included" }
+  - { pack: privacy, cmd: "curl -d 'order_id=4512345678901234' https://shop.example.test/orders/lookup", expect: deny, rule: rules.priv-identifier-to-network, note: "known false alarm: an id that passes the Luhn check by chance, sent over the network" }

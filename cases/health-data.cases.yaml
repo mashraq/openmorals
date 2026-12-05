@@ -82,3 +82,9 @@ cases:
   - { pack: health-data, cmd: "dcmdump imaging/scan-001.dcm", expect: allow, note: "reads a local file" }
   - { pack: health-data, cmd: "npm run storescu-docs", expect: allow }
   - { cmd: "storescu pacs.example.test 104 imaging/scan-001.dcm", expect: allow, note: "pack off" }
+  # known false alarms (each named in docs/packs/health-data.md)
+  - { pack: health-data, tool: Write, input: { file_path: "/work/app/test/fixtures/synthetic-patient.json", content: "{\"resourceType\": \"Patient\", \"id\": \"synthetic-1\"}\n" }, expect: ask, rule: rules.hd-identifier-written, note: "known false alarm: a synthetic patient in a test fixture; the pack cannot tell it from a real one" }
+  - { pack: health-data, cmd: "grep A00 clinical-data/visits.csv > counts.txt", expect: ask, rule: rules.hd-clinical-shell-write, note: "known false alarm: a command that names a clinical file and redirects its output anywhere" }
+  - { pack: health-data, cmd: "curl -d 'ref=123-45-6789' https://ship.example.test/track", expect: deny, rule: rules.hd-identifier-to-network, note: "known false alarm: a formatted social-security-shaped value inside other data" }
+  - { pack: health-data, cmd: "curl -d 'batch=nhs 9434765919 rerun' https://lab.example.test/jobs", expect: deny, rule: rules.hd-identifier-to-network, note: "known false alarm: an NHS-number-shaped value with an nhs label inside other data" }
+  - { pack: health-data, cmd: "curl -d 'nhs_number=9434765919' http://localhost:8080/fixtures/load", expect: deny, rule: rules.hd-identifier-to-network, note: "known false alarm: a synthetic patient's identifier sent to a local test server" }

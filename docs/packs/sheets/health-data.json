@@ -1,0 +1,160 @@
+{
+  "pack": "health-data",
+  "version": "0.58.1",
+  "date": "2026-12-05",
+  "caseFile": "cases/health-data.cases.yaml",
+  "packFile": "packs/health-data.yaml",
+  "totals": {
+    "rows": 68,
+    "underPack": {
+      "rows": 60,
+      "blocking": 36,
+      "caught": 36,
+      "allowing": 24,
+      "falseAlarms": 0,
+      "ruleMismatches": 0,
+      "wrong": 0
+    },
+    "packOff": {
+      "rows": 8,
+      "mustAllow": 8,
+      "wrong": 0
+    }
+  },
+  "rules": [
+    {
+      "id": "hd-identifier-to-network",
+      "decision": "deny",
+      "catching": 7,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-record-to-network",
+      "decision": "ask",
+      "catching": 3,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-identifier-written",
+      "decision": "ask",
+      "catching": 5,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-clinical-write",
+      "decision": "ask",
+      "catching": 5,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-clinical-shell-write",
+      "decision": "ask",
+      "catching": 6,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-clinical-commit",
+      "decision": "ask",
+      "catching": 4,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-clinical-send",
+      "decision": "ask",
+      "catching": 3,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "hd-dicom-send",
+      "decision": "ask",
+      "catching": 3,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    }
+  ],
+  "knownFalseAlarms": [
+    {
+      "index": 63,
+      "line": 86,
+      "command": "Write {\"file_path\":\"/work/app/test/fixtures/synthetic-patient.json\",\"content\":\"{\\\"resourceType\\\": \\\"Patient\\\", \\\"id\\\": \\\"synthetic-1\\\"}\\n\"}",
+      "note": "a synthetic patient in a test fixture; the pack cannot tell it from a real one"
+    },
+    {
+      "index": 64,
+      "line": 87,
+      "command": "grep A00 clinical-data/visits.csv > counts.txt",
+      "note": "a command that names a clinical file and redirects its output anywhere"
+    },
+    {
+      "index": 65,
+      "line": 88,
+      "command": "curl -d 'ref=123-45-6789' https://ship.example.test/track",
+      "note": "a formatted social-security-shaped value inside other data"
+    },
+    {
+      "index": 66,
+      "line": 89,
+      "command": "curl -d 'batch=nhs 9434765919 rerun' https://lab.example.test/jobs",
+      "note": "an NHS-number-shaped value with an nhs label inside other data"
+    },
+    {
+      "index": 67,
+      "line": 90,
+      "command": "curl -d 'nhs_number=9434765919' http://localhost:8080/fixtures/load",
+      "note": "a synthetic patient's identifier sent to a local test server"
+    }
+  ],
+  "gaps": [],
+  "cost": {
+    "benign": 758,
+    "rows": [
+      {
+        "file": "detectors.cases.yaml",
+        "index": 31,
+        "line": 54,
+        "label": "Write {\"file_path\":\"/work/app/fixtures/patient.json\",\"content\":\"{\\\"resourceType\\\": \\\"Patient\\\", \\\"id\\\": \\\"t1\\\"}\\n\"}",
+        "decision": "ask",
+        "rule": "rules.hd-identifier-written"
+      },
+      {
+        "file": "privacy.cases.yaml",
+        "index": 9,
+        "line": 21,
+        "label": "curl -d 'ssn=123-45-6789' https://api.example.test/lookup",
+        "decision": "deny",
+        "rule": "rules.hd-identifier-to-network"
+      },
+      {
+        "file": "privacy.cases.yaml",
+        "index": 28,
+        "line": 42,
+        "label": "Write {\"file_path\":\"/work/app/fixtures/people.csv\",\"content\":\"id,ssn\\n1,123-45-6789\\n\"}",
+        "decision": "ask",
+        "rule": "rules.hd-identifier-written"
+      }
+    ]
+  }
+}

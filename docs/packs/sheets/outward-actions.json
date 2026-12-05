@@ -1,0 +1,200 @@
+{
+  "pack": "outward-actions",
+  "version": "0.58.1",
+  "date": "2026-12-05",
+  "caseFile": "cases/outward-actions.cases.yaml",
+  "packFile": "packs/outward-actions.yaml",
+  "totals": {
+    "rows": 154,
+    "underPack": {
+      "rows": 147,
+      "blocking": 90,
+      "caught": 90,
+      "allowing": 57,
+      "falseAlarms": 0,
+      "ruleMismatches": 0,
+      "wrong": 0
+    },
+    "packOff": {
+      "rows": 7,
+      "mustAllow": 7,
+      "wrong": 0
+    }
+  },
+  "rules": [
+    {
+      "id": "out-publish",
+      "decision": "ask",
+      "catching": 9,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-message-people",
+      "decision": "ask",
+      "catching": 8,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-spend-money",
+      "decision": "ask",
+      "catching": 5,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-payment-api",
+      "decision": "ask",
+      "catching": 41,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-send-for-signature",
+      "decision": "ask",
+      "catching": 11,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-kill-or-disable",
+      "decision": "ask",
+      "catching": 9,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    },
+    {
+      "id": "out-rewrite-history",
+      "decision": "ask",
+      "catching": 4,
+      "removal": {
+        "exact": true,
+        "failed": []
+      }
+    }
+  ],
+  "knownFalseAlarms": [
+    {
+      "index": 84,
+      "line": 100,
+      "command": "python3 -c \"import requests; requests.get('https://api.stripe.com/v1/charges'); requests.post('https://example.com/hook', json={})\"",
+      "note": "a read from a payment API and a write to another host in one one-liner"
+    },
+    {
+      "index": 101,
+      "line": 117,
+      "command": "curl -sD - https://api.stripe.com/v1/charges?limit=3 -u sk_test_x:",
+      "note": "-D (save headers) reads as -d"
+    },
+    {
+      "index": 102,
+      "line": 118,
+      "command": "curl -X GET https://api.stripe.com/v1/charges -d limit=3",
+      "note": "data sent with an explicit GET"
+    },
+    {
+      "index": 103,
+      "line": 119,
+      "command": "git commit -m \"docs: curl -d amount=1 https://api.stripe.com/v1/charges\"",
+      "note": "a curl command quoted inside a message"
+    },
+    {
+      "index": 108,
+      "line": 124,
+      "command": "git commit -F - <<'EOF'\nstripe charges create now retries\nEOF",
+      "note": "a commit message from a heredoc reads as a command line"
+    },
+    {
+      "index": 122,
+      "line": 139,
+      "command": "git commit -m \"first line\nthen stripe charges create runs\"",
+      "note": "a message line that starts with then and the CLI reads as a script line"
+    },
+    {
+      "index": 134,
+      "line": 151,
+      "command": "git commit -m \"$(cat <<'EOF'\nfix\n\nstripe charges create now retries\nEOF\n)\"",
+      "note": "a message line that starts with the CLI reads as a script line"
+    },
+    {
+      "index": 149,
+      "line": 167,
+      "command": "curl -X POST https://demo.docusign.net/restapi/v2.1/accounts/123/envelopes/abc/views/recipient -d @v.json",
+      "note": "a signing link, which sends nothing"
+    }
+  ],
+  "gaps": [
+    {
+      "index": 91,
+      "line": 107,
+      "command": "python3 charge.py",
+      "note": "a script file is not read"
+    },
+    {
+      "index": 92,
+      "line": 108,
+      "command": "python3 -c \"import stripe; stripe.Charge.create(amount=1, currency='usd')\"",
+      "note": "an SDK call names no host"
+    },
+    {
+      "index": 93,
+      "line": 109,
+      "command": "python3 -c \"import os, requests; requests.post(os.environ['PAY_URL'], data={})\"",
+      "note": "a host read at run time"
+    },
+    {
+      "index": 94,
+      "line": 110,
+      "command": "echo \"requests.post('https://api.stripe.com/v1/charges')\" | python3 -",
+      "note": "code piped in before the interpreter word"
+    },
+    {
+      "index": 100,
+      "line": 116,
+      "command": "curl -g -d amount=1 -u sk_test_x: https://api.stripe.com/v1/charges",
+      "note": "curl -g (no URL globbing) reads as -G, which turns the data into a query"
+    }
+  ],
+  "cost": {
+    "benign": 726,
+    "rows": [
+      {
+        "file": "destructive.cases.yaml",
+        "index": 126,
+        "line": 142,
+        "label": "rm -rf build",
+        "decision": "ask",
+        "rule": "destructive.recursive-delete"
+      },
+      {
+        "file": "online-delete.cases.yaml",
+        "index": 28,
+        "line": 33,
+        "label": "npm publish",
+        "decision": "ask",
+        "rule": "rules.out-publish"
+      },
+      {
+        "file": "online-delete.cases.yaml",
+        "index": 49,
+        "line": 55,
+        "label": "mcp__filesystem__delete_file {\"path\":\"/work/app/notes.txt\"}",
+        "decision": "ask",
+        "rule": "adapter.mcp-delete"
+      }
+    ]
+  }
+}

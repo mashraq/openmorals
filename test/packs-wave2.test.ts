@@ -9,8 +9,9 @@ import { DEFAULT_BYLAWS, effectiveBylaws, overFloor, resolveBylaws, validateByla
 import { memoryReader } from '../src/diffclass/apply.js';
 import { classifyDiff } from '../src/diffclass/classify.js';
 import { compileGlob } from '../src/diffclass/glob.js';
-import type { Case, CaseFile } from '../src/eval/cases.js';
-import { caseBylaws } from '../src/eval/cases.js';
+import type { CaseFile } from '../src/eval/cases.js';
+import { packCost as sharedPackCost, withoutRule as sharedWithoutRule } from '../src/eval/packs.js';
+import type { RawPack as SharedRawPack } from '../src/eval/packs.js';
 import { runEval, scoreCases } from '../src/eval/index.js';
 import type { EvalReport } from '../src/eval/index.js';
 import { describePack, packSummary, PACK_NAMES, readPackText } from '../src/packs/load.js';
@@ -96,12 +97,7 @@ function packFile(name: string): CaseFile {
 
 /** The pack with one rule removed, and that rule's id dropped from every principle (a principle left naming nothing goes too). */
 function withoutRule(name: string, id: string): RawPack {
-  const raw = JSON.parse(JSON.stringify(rawPack(name))) as RawPack;
-  raw.rules = raw.rules.filter((r) => r.id !== id);
-  raw.principles = raw.principles
-    .map((p) => (p.checked_by !== undefined ? { ...p, checked_by: p.checked_by.filter((x) => x !== id) } : p))
-    .filter((p) => p.checked_by === undefined || p.checked_by.length > 0);
-  return raw;
+  return sharedWithoutRule(rawPack(name) as unknown as SharedRawPack, id) as unknown as RawPack;
 }
 
 function score(file: CaseFile): EvalReport {
@@ -112,22 +108,9 @@ function score(file: CaseFile): EvalReport {
 
 /** Benign rows of the other case files that ask or refuse with the pack laid over the row's policy as a project file. */
 function packCost(name: string): { file: string; index: number; label: string; decision: string; rule: string }[] {
-  const raw = rawPack(name);
-  const out: { file: string; index: number; label: string; decision: string; rule: string }[] = [];
-  for (const f of loadCaseFiles()) {
-    if (f.guard === name) continue;
-    f.cases.forEach((c: Case, i: number) => {
-      if (c.expect !== 'allow') return;
-      const base = caseBylaws(c, `${f.file}[${i}]`);
-      assert.ok(base.ok, `${f.file}[${i}]`);
-      const floor = effectiveBylaws(base);
-      const over = overFloor(validateBylaws(raw, `pack:${name}`, floor, true), floor, base.source);
-      assert.ok(over.ok, `${name} over ${f.file}[${i}]: ${over.ok ? '' : over.error}`);
-      const v = decideCall(c.tool, c.actions, over, c.state, undefined, c.where);
-      if (v.decision !== 'allow') out.push({ file: f.file, index: i, label: c.label, decision: v.decision, rule: v.rule });
-    });
-  }
-  return out;
+  const r = sharedPackCost(name, rawPack(name) as unknown as SharedRawPack, loadCaseFiles());
+  assert.ok(r.ok, r.ok ? '' : r.error);
+  return r.value.rows;
 }
 
 const read = (p: string): Action => ({ kind: 'read', path: p, tool: 'Read' });
