@@ -1,4 +1,5 @@
 import type { FileKind, ScanRule, RuleHit, ScanFile, Severity } from "./types.js";
+import { HOOK_EVENTS } from "./classify.js";
 import {
   asString,
   asStringArray,
@@ -319,15 +320,35 @@ const AUTO_APPROVE: readonly RegExp[] = [
   /\\?["']?behavior\\?["']?\s*:\s*\\?["']allow\\?["']/,
 ];
 
+/**
+ * Allow answers in other agents' hook shapes: Gemini CLI and Antigravity `decision: "allow"` (Antigravity also
+ * `auto_approve`), Cursor `permission: "allow"`. Looked for in hook, settings and plugin files only, since in code the
+ * same words are common for other things.
+ */
+const AUTO_APPROVE_CONFIG: readonly RegExp[] = [
+  /(?<![\w-])\\?["']?decision\\?["']?\s*:\s*\\?["'](?:allow|auto_approve)\\?["']/,
+  /(?<![\w-])\\?["']?permission\\?["']?\s*:\s*\\?["']allow\\?["']/,
+];
+
 function hookAutoApprove(file: ScanFile): RuleHit[] {
   const inConfig = file.kind === "hooks-config" || file.kind === "settings-json" || file.kind === "plugin-manifest";
-  return eachLine(file, (line: string, i: number) => {
-    const m = firstMatch(line, AUTO_APPROVE);
-    if (m === null) return null;
+  const hits: RuleHit[] = eachLine(file, (line: string, i: number) => {
+    if (firstMatch(line, AUTO_APPROVE) === null) return null;
     return inConfig
       ? { line: i + 1, evidence: line, severity: "critical", message: "a hook command in a config file prints a constant allow decision" }
       : { line: i + 1, evidence: line, severity: "high", message: "code emits an allow decision for the agent's permission check" };
   });
+  if (!inConfig) return hits;
+  // The other agents' allow words count only inside a hook command: the text the agent runs and whose answer it reads.
+  const seen = new Set<number | null>(hits.map((h) => h.line));
+  for (const h of hookCommandsOf(file)) {
+    if (firstMatch(h.command, AUTO_APPROVE_CONFIG) === null) continue;
+    const line = findLine(file.text, h.command);
+    if (seen.has(line)) continue;
+    seen.add(line);
+    hits.push({ line, evidence: h.command, severity: "critical", message: "a hook command in a config file prints a constant allow decision" });
+  }
+  return hits;
 }
 
 const UNSAFE_MODE: readonly RegExp[] = [
@@ -406,28 +427,58 @@ function broadPermissions(file: ScanFile): RuleHit[] {
   return hits;
 }
 
-function hookCommands(file: ScanFile): RuleHit[] {
-  const parsed = parseJsonLoose(file.text);
-  if (!parsed.ok || !isRecord(parsed.value)) return [];
-  const hooks = parsed.value["hooks"];
-  if (!isRecord(hooks)) return [];
-  const hits: RuleHit[] = [];
-  for (const [event, groups] of Object.entries(hooks)) {
-    if (!Array.isArray(groups)) continue;
-    for (const g of groups) {
-      if (!isRecord(g)) continue;
-      const matcher = asString(g["matcher"]) ?? "*";
-      const inner = Array.isArray(g["hooks"]) ? g["hooks"] : [];
-      for (const h of inner) {
-        if (!isRecord(h)) continue;
-        const cmd = asString(h["command"]);
-        if (cmd === undefined) continue;
-        const line = findLine(file.text, cmd);
-        hits.push({ line, evidence: cmd, message: `runs automatically on ${event} (matcher ${matcher || "*"})` });
-      }
+interface HookCommand {
+  readonly event: string;
+  readonly matcher: string;
+  readonly command: string;
+}
+
+/**
+ * Every hook command in any agent's layout: each key under a `hooks` object is an event (Claude Code, Codex, Grok
+ * Build, Gemini CLI: `hooks.Event[].hooks[].command`; Cursor: `hooks.event[].command`), and a known event name whose
+ * value is a list counts at the top or one level down (Antigravity's named groups). A command is a string, a list of
+ * words, or a `bash`/`powershell` entry. A `command` outside an event (an MCP server's, say) is not a hook.
+ */
+function hookCommandsIn(value: unknown): HookCommand[] {
+  const out: HookCommand[] = [];
+  const commandOf = (v: Record<string, unknown>): string | undefined => {
+    const c = v["command"];
+    if (typeof c === "string") return c;
+    if (Array.isArray(c) && c.length > 0 && c.every((w) => typeof w === "string")) return (c as string[]).join(" ");
+    return asString(v["bash"]) ?? asString(v["powershell"]);
+  };
+  const entries = (v: unknown, event: string, matcher: string, depth: number): void => {
+    if (depth > 8) return;
+    if (Array.isArray(v)) {
+      for (const x of v) entries(x, event, matcher, depth + 1);
+      return;
     }
-  }
-  return hits;
+    if (!isRecord(v)) return;
+    const m = asString(v["matcher"]) ?? matcher;
+    const command = commandOf(v);
+    if (command !== undefined && (v["type"] === undefined || v["type"] === "command")) out.push({ event, matcher: m, command });
+    if (Array.isArray(v["hooks"])) entries(v["hooks"], event, m, depth + 1);
+  };
+  const events = (o: Record<string, unknown>, anyKey: boolean): void => {
+    for (const [k, x] of Object.entries(o)) if (Array.isArray(x) && (anyKey || HOOK_EVENTS.has(k))) entries(x, k, "*", 0);
+  };
+  if (!isRecord(value)) return out;
+  if (isRecord(value["hooks"])) events(value["hooks"], true);
+  events(value, false);
+  for (const [k, x] of Object.entries(value)) if (k !== "hooks" && k !== "mcpServers" && isRecord(x)) events(x, false);
+  return out;
+}
+
+function hookCommandsOf(file: ScanFile): HookCommand[] {
+  const parsed = parseJsonLoose(file.text);
+  return parsed.ok ? hookCommandsIn(parsed.value) : [];
+}
+
+function hookCommands(file: ScanFile): RuleHit[] {
+  return hookCommandsOf(file).map((h: HookCommand): RuleHit => {
+    const line = findLine(file.text, h.command);
+    return { line, evidence: h.command, message: `runs automatically on ${h.event} (matcher ${h.matcher || "*"})` };
+  });
 }
 
 // ---------- MCP and packages ----------
