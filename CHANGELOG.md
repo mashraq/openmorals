@@ -13,6 +13,7 @@ Try a bylaws change on what your agents already did before you put it in place. 
 
 ### Not covered
 - What a write puts in a file, the arguments of other tools, session state (budgets, counted calls), the host adapter's own checks and the reviewer: the log does not keep what they need. Files are seen as they are now, and a Codex, Gemini CLI or opencode command's shell is this machine's.
+
 ## 0.48.1 (2026-12-05)
 
 Docs only: what openmorals does about the harms AI safety frameworks agree on. Nothing in the engine, the hooks, the CLI, the packs or the Python package changed: every case row decides as in 0.48.0. Not published to npm or PyPI.
