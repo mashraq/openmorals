@@ -96,6 +96,38 @@ describe('warehouse pack: the file', () => {
     assert.ok(gen !== undefined);
     for (const rule of rawPack().rules) assert.equal(rule.match.command, gen[rule.id], `${rule.id}: run node scripts/pack-rules/rebuild.mjs`);
   });
+  it('every generated rule of every pack stays under 20 KB, past which V8 stops optimising a pattern (0.56.0)', () => {
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'pack-rules', 'rebuild.mjs'), '--print'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const gen = JSON.parse(r.stdout) as Record<string, Record<string, string>>;
+    assert.ok(Object.keys(gen).length >= 4);
+    for (const [pack, rules] of Object.entries(gen)) for (const [id, src] of Object.entries(rules)) assert.ok(src.length < 20_480, `${pack}:${id} is ${src.length} characters`);
+  });
+  it('every generated rule stays under 50 ms on 20 KB runs of the wrappers added in 0.56.0', () => {
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'pack-rules', 'rebuild.mjs'), '--print'], { encoding: 'utf8' });
+    const gen = JSON.parse(r.stdout) as Record<string, Record<string, string>>;
+    const N = 20_000;
+    const fill = (unit: string): string => unit.repeat(Math.ceil(N / unit.length)).slice(0, N);
+    // A run of `sg g -c 'curl ` takes about 200 ms on physical-world's phys-safety-off, as `sh -c 'curl ` already did
+    // in 0.55.0; that class is named in the CHANGELOG and not timed here.
+    const inputs = [
+      fill('systemd-run '), fill('systemd-run -p a=b '), fill('nsenter -t 1 '), fill('ip netns exec a '), fill('unshare -r '),
+      fill('toolbox run '), fill('flatpak-spawn --host '), fill("sg g -c '"), fill("vagrant ssh -c '"), fill("at now <<< '"),
+      fill('at a '), fill("echo 'a' | "), fill("echo '"), fill('printf "x" | at '), fill('fakeroot '), fill('torify '),
+      'psql -h prod <<EOF\n' + fill('x\n'), fill('psql -h prod <<< '), fill('jq -r .at <<< '),
+    ];
+    for (const [pack, rules] of Object.entries(gen)) {
+      for (const [id, src] of Object.entries(rules)) {
+        const re = new RegExp(src, 'i');
+        for (const s of inputs) {
+          const t0 = process.hrtime.bigint();
+          re.test(s);
+          const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+          assert.ok(ms < 50, `${pack}:${id} on ${JSON.stringify(s.slice(0, 30))}...: ${ms.toFixed(1)} ms`);
+        }
+      }
+    }
+  });
   it('is off unless chosen: the defaults carry none of its rules', () => {
     assert.ok(!DEFAULT_BYLAWS.rules.some((r) => RULE_IDS.includes(r.id)));
   });

@@ -8,10 +8,16 @@ The packs' rules that look for a command where a command starts (payments and si
 
 ### Changed
 - **The shared wrapper list** (`CLIPOS` in `scripts/pack-rules/clients.mjs`) adds `systemd-run`, `nsenter`, `unshare`, `fakeroot`, `torify`, `flatpak-spawn`, `toolbox run` and `ip netns exec <ns>`, each with its own options before the command, and reads a quoted command after `sg <group> -c`, `vagrant ssh [host] -c`, `at ... <<<` and `echo` or `printf` piped into `at` or `batch`. `systemd-run --user curl -X POST .../lock/unlock` is now refused by `physical-world` (it was recorded as a gap), and each pack gains rows behind the new wrappers with a benign twin.
-- The new wrappers are kept out of the look-ahead that reads an option's value: there, a 20 KB run of `psql -c` took five times as long. Every rule stays under the 50 ms the slow-input tests allow.
+- The new wrappers are kept out of the look-ahead that reads an option's value: there, a 20 KB run of `psql -c` took five times as long.
+- `warehouse`'s `wh-prod-write` reads its clients behind one wrapper check instead of one per client. With one per client the generated rule passed 20 KB, past which V8 stops optimising a pattern, and ran about three times as slowly on long input. A test now keeps every generated rule under 20 KB (the largest, `wh-prod-destroy`, is just under 20,000 characters) and times each one on 20 KB runs of every new wrapper.
+- `at ... <<<` counts only where `at` starts a command, so `jq -r .at <<< ...` and `grep -c at <<< ...` are not read as `at`; `warehouse` no longer reads a `<<<` string as the start of a heredoc.
+- New rows: each pack gains rows behind the new wrappers; every catching row except `strict`'s has a benign twin, and `strict` gains one, `fakeroot stripe customers list`. `physical-world` also gains a mixed-quote `echo ... | at` row and the `jq` and `grep` twins above.
 
 ### Not covered
 - A command handed to `at` from a file (`at now -f job.sh`), a wrapper not on the list, and a script file are still not read.
+- Forms of the new wrappers that are not read: `nsenter -t $(...)` and other options whose value is a command substitution, `ip -all netns exec`, `echo -n` or `-e` and `printf '%s\n'` piped into `at`, `/usr/bin/at` by its path, a quoted time before `<<<`, `batch <<<`, a `$'...'` string, `sg` without `-c`, `toolbox -v run`, and `vagrant ssh -- <command>`.
+- A wrapper word inside a quoted argument that is not a command (a commit message, a string passed to `echo`) can still read as a command start, as `sh -c` already could.
+- A 20 KB run of `sg <group> -c 'curl ` takes about 200 ms on `physical-world`'s `phys-safety-off`; a run of `sh -c 'curl ` already took about 250 ms in 0.55.0. The slow-input tests time neither.
 
 ## 0.55.0 (2026-12-05)
 

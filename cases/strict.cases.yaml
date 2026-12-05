@@ -35,3 +35,4 @@ cases:
   - { pack: strict, cmd: "echo $(date) stripe charges create", expect: allow }
   # 0.56.0: wrappers added to the shared list
   - { pack: strict, cmd: "fakeroot stripe refunds create --charge ch_123", expect: deny, rule: rules.deny-payment-api }
+  - { pack: strict, cmd: "fakeroot stripe customers list", expect: allow, note: "twin: a read behind the wrapper" }
