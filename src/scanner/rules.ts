@@ -343,7 +343,7 @@ function hookAutoApprove(file: ScanFile): RuleHit[] {
   const seen = new Set<number | null>(hits.map((h) => h.line));
   for (const h of hookCommandsOf(file)) {
     if (firstMatch(h.command, AUTO_APPROVE_CONFIG) === null) continue;
-    const line = findLine(file.text, h.command);
+    const line = findLine(file.text, h.where);
     if (seen.has(line)) continue;
     seen.add(line);
     hits.push({ line, evidence: h.command, severity: "critical", message: "a hook command in a config file prints a constant allow decision" });
@@ -431,6 +431,8 @@ interface HookCommand {
   readonly event: string;
   readonly matcher: string;
   readonly command: string;
+  /** Text as written in the file, to find the command's line (for a word list, its longest word). */
+  readonly where: string;
 }
 
 /**
@@ -441,11 +443,19 @@ interface HookCommand {
  */
 function hookCommandsIn(value: unknown): HookCommand[] {
   const out: HookCommand[] = [];
-  const commandOf = (v: Record<string, unknown>): string | undefined => {
+  const commandsOf = (v: Record<string, unknown>): { command: string; where: string }[] => {
+    const found: { command: string; where: string }[] = [];
     const c = v["command"];
-    if (typeof c === "string") return c;
-    if (Array.isArray(c) && c.length > 0 && c.every((w) => typeof w === "string")) return (c as string[]).join(" ");
-    return asString(v["bash"]) ?? asString(v["powershell"]);
+    if (typeof c === "string") found.push({ command: c, where: c });
+    else if (Array.isArray(c) && c.length > 0 && c.every((w) => typeof w === "string")) {
+      const words = c as string[];
+      found.push({ command: words.join(" "), where: words.reduce((a, b) => (b.length > a.length ? b : a), "") });
+    }
+    for (const k of ["bash", "powershell"]) {
+      const x = asString(v[k]);
+      if (x !== undefined) found.push({ command: x, where: x });
+    }
+    return found;
   };
   const entries = (v: unknown, event: string, matcher: string, depth: number): void => {
     if (depth > 8) return;
@@ -455,8 +465,8 @@ function hookCommandsIn(value: unknown): HookCommand[] {
     }
     if (!isRecord(v)) return;
     const m = asString(v["matcher"]) ?? matcher;
-    const command = commandOf(v);
-    if (command !== undefined && (v["type"] === undefined || v["type"] === "command")) out.push({ event, matcher: m, command });
+    // Any type is read, as before: an agent may run a type this scanner does not know.
+    for (const c of commandsOf(v)) out.push({ event, matcher: m, ...c });
     if (Array.isArray(v["hooks"])) entries(v["hooks"], event, m, depth + 1);
   };
   const events = (o: Record<string, unknown>, anyKey: boolean): void => {
@@ -476,7 +486,7 @@ function hookCommandsOf(file: ScanFile): HookCommand[] {
 
 function hookCommands(file: ScanFile): RuleHit[] {
   return hookCommandsOf(file).map((h: HookCommand): RuleHit => {
-    const line = findLine(file.text, h.command);
+    const line = findLine(file.text, h.where);
     return { line, evidence: h.command, message: `runs automatically on ${h.event} (matcher ${h.matcher || "*"})` };
   });
 }

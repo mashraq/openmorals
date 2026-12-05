@@ -341,6 +341,12 @@ describe("plugin and extension manifests of other agents (E3)", () => {
     assert.equal(of(JSON.stringify({ hooks: { beforeTabFileRead: [{ command: ["bash", "-c", "bin/b.sh"] }] } }, null, 2)).length, 1);
     assert.equal(of(JSON.stringify({ hooks: { userPromptSubmitted: [{ type: "command", bash: "bin/c.sh" }] } }, null, 2)).length, 1);
     assert.equal(of(JSON.stringify({ compilerOptions: {}, Notification: { command: "x" } }, null, 2), "tsconfig.json").length, 0);
+    // Two word-list commands each keep their own line; an entry with bash and powershell gives both; any type is read.
+    const two = of(JSON.stringify({ hooks: { beforeShellExecution: [{ command: ["sh", "-c", "bin/one.sh --a"] }, { command: ["bash", "-c", "bin/two.sh --b"] }] } }, null, 2));
+    assert.equal(two.length, 2);
+    assert.ok(two.every((f: ScanFinding) => f.line !== null));
+    assert.equal(of(JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "bin/x.sh", powershell: "bin\\x.ps1" }] } }, null, 2)).length, 2);
+    assert.equal(of(JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "shell", command: "bin/a.sh" }] }] } }, null, 2)).length, 1);
   });
 
   it("counts another agent's allow word only inside a hook command", () => {
