@@ -6,7 +6,7 @@ export const DEFAULT_HOOK_COMMAND = 'openmorals hook claude-code';
 
 type Json = Record<string, unknown>;
 
-export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'UserPromptSubmit';
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'UserPromptSubmit' | 'PreSkillShellCommand';
 
 export type MergeResult = { ok: true; settings: Json; changed: boolean } | { ok: false; error: string };
 
@@ -29,9 +29,11 @@ function ourHooks(entries: unknown[], command: string): Json[] {
  * The events whose hook must block when it fails (0.36.0): Claude Code runs a PreToolUse call whose hook crashed, timed
  * out or printed something unreadable, and passes a prompt the same way, unless the hook sets `onFailure: "block"`
  * (hooks reference, Claude Code v2.1.295 and later; older versions ignore the field). The post-tool hooks run after
- * the call, so there is nothing left to block.
+ * the call, so there is nothing left to block. `PreSkillShellCommand` (a shell command a skill runs while it loads,
+ * Claude Code v2.1.332 and later) is the same: a failed hook lets the command run unless it sets `onFailure: "block"`,
+ * and the hooks reference says to set it (read 7 Dec 2026).
  */
-export const FAIL_CLOSED_EVENTS: readonly HookEvent[] = ['PreToolUse', 'UserPromptSubmit'];
+export const FAIL_CLOSED_EVENTS: readonly HookEvent[] = ['PreToolUse', 'UserPromptSubmit', 'PreSkillShellCommand'];
 
 function hasOurHook(entries: unknown[], command: string, ev: HookEvent): boolean {
   const ours = ourHooks(entries, command);
@@ -42,8 +44,8 @@ function hasOurHook(entries: unknown[], command: string, ev: HookEvent): boolean
 /**
  * True when a parsed Claude Code settings object already runs the openmorals hook for every listed
  * event (default PreToolUse), by the same test `mergeClaudeSettings` uses to decide whether to add it:
- * a command hook equal to `command`, or any command that runs `openmorals ... hook claude-code`; for PreToolUse and
- * UserPromptSubmit it must also block on failure (`onFailure: "block"`, 0.36.0).
+ * a command hook equal to `command`, or any command that runs `openmorals ... hook claude-code`; for PreToolUse,
+ * UserPromptSubmit and PreSkillShellCommand it must also block on failure (`onFailure: "block"`, 0.36.0).
  */
 export function hasOpenMoralsHook(settings: unknown, events: readonly HookEvent[] = ['PreToolUse'], command: string = DEFAULT_HOOK_COMMAND): boolean {
   if (!isObj(settings)) return false;
@@ -55,7 +57,12 @@ export function hasOpenMoralsHook(settings: unknown, events: readonly HookEvent[
   });
 }
 
-export const ALL_HOOK_EVENTS: readonly HookEvent[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit'];
+/**
+ * Every event `openmorals init` installs. `PreSkillShellCommand` (0.59.0) is the event Claude Code sends before a shell
+ * command a skill or command runs while it loads; PreToolUse does not fire for those. Its matcher filters on the tool
+ * that runs the command (`Bash` or `PowerShell`), and `"*"` matches both (hooks reference, read 7 Dec 2026).
+ */
+export const ALL_HOOK_EVENTS: readonly HookEvent[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'PreSkillShellCommand'];
 
 export function mergeClaudeSettings(existing: unknown, command: string = DEFAULT_HOOK_COMMAND, events: readonly HookEvent[] = ['PreToolUse']): MergeResult {
   if (existing !== undefined && !isObj(existing)) return { ok: false, error: 'settings.json is not a JSON object' };

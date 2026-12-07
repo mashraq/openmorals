@@ -108,6 +108,9 @@ const COMMAND_USAGE: Readonly<Record<string, string>> = {
       JSON (and, when reviewer.enabled is true, asks the reviewer about every ask);
       PostToolUse and PostToolUseFailure record the outcome for the loop detector and
       scan the tool result for hidden instructions; UserPromptSubmit scans the prompt.
+      PreSkillShellCommand (a shell command a skill runs while it loads; Claude Code
+      v2.1.332 and later) is judged by the shell rules; the host cannot ask there, so
+      an ask is sent as a block.
   openmorals hook codex|gemini-cli|opencode|openclaw [--unattended]
       The same judgement for Codex (PreToolUse; an ask is sent as a block, because
       Codex hooks cannot ask; PostToolUse and UserPromptSubmit scan content;
@@ -118,7 +121,8 @@ const COMMAND_USAGE: Readonly<Record<string, string>> = {
                   [--hook-command "<cmd>"] [--no-hook]
       Write a commented openmorals.yaml (or the named pack) and install the hook for
       the agent (default claude-code: DIR/.claude/settings.json for PreToolUse,
-      PostToolUse, PostToolUseFailure and UserPromptSubmit; codex: DIR/.codex/hooks.json;
+      PostToolUse, PostToolUseFailure, UserPromptSubmit and PreSkillShellCommand;
+      codex: DIR/.codex/hooks.json;
       gemini-cli: DIR/.gemini/settings.json; opencode: DIR/.opencode/plugins/openmorals.js;
       openclaw: the plugin folder DIR/.openclaw/plugins/openmorals, which you then
       install with openclaw plugins install).
@@ -562,7 +566,8 @@ function cmdInit(args: Args): number {
   if (res.bylawsWritten) floorHint(dir);
   if (res.settingsPath !== null) {
     if (res.settingsChanged) {
-      out(`added the hook (PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit) to ${res.settingsPath}`);
+      out(`added the hook (PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PreSkillShellCommand) to ${res.settingsPath}`);
+      out('PreSkillShellCommand needs Claude Code v2.1.332 or later; an older version ignores that entry and warns about it at session start');
       if (res.backupPath !== null) out(`backed up the previous settings to ${res.backupPath}`);
     } else out(`the hook is already in ${res.settingsPath}; nothing changed`);
   }

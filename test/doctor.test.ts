@@ -42,13 +42,14 @@ function editSettings(dir: string, f: (s: Record<string, any>) => void): void {
 }
 
 const ASK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'r' } });
+const BLOCK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'r' } });
 
-/** Answers like a working hook: nothing for ls and the prompt, ask for rm -rf. */
+/** Answers like a working hook: nothing for ls and the prompt, ask for rm -rf, and a block for rm -rf in a skill's shell command. */
 function goodSpawn(calls: string[] = []): Spawner {
   return (_file, _args, input): SpawnResult => {
     calls.push(input);
     const risky = input.includes('rm -rf');
-    return { status: 0, stdout: risky ? ASK : '', stderr: '', timedOut: false, ms: 5 };
+    return { status: 0, stdout: risky ? (input.includes('PreSkillShellCommand') ? BLOCK : ASK) : '', stderr: '', timedOut: false, ms: 5 };
   };
 }
 
@@ -74,7 +75,7 @@ describe('openmorals doctor', () => {
     const r = run(project());
     assert.equal(r.problems, 0, JSON.stringify(r.checks, null, 1));
     assert.deepEqual(r.hosts, ['claude-code']);
-    assert.equal(find(r, /^self-test/).filter((c) => c.status === 'ok').length, 3);
+    assert.equal(find(r, /^self-test/).filter((c) => c.status === 'ok').length, 5);
     assert.deepEqual(r.failOpenHosts, []);
   });
 
@@ -133,12 +134,12 @@ describe('openmorals doctor', () => {
     assert.ok(find(r, /hook command found/).some((c) => c.status === 'problem' && /does not exist/.test(c.detail)));
   });
 
-  it('runs the self-test with three made-up events and checks each answer', () => {
+  it('runs the self-test with five made-up events and checks each answer', () => {
     const calls: string[] = [];
     run(project(), { spawn: goodSpawn(calls) });
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 5);
     const events = calls.map((c) => (JSON.parse(c) as Record<string, unknown>)['hook_event_name']);
-    assert.deepEqual(events, ['PreToolUse', 'PreToolUse', 'UserPromptSubmit']);
+    assert.deepEqual(events, ['PreToolUse', 'PreToolUse', 'UserPromptSubmit', 'PreSkillShellCommand', 'PreSkillShellCommand']);
     for (const c of calls) assert.match(String((JSON.parse(c) as Record<string, unknown>)['session_id']), /^openmorals-doctor-/);
   });
 
@@ -251,7 +252,7 @@ describe('openmorals doctor', () => {
     const home = tempDir('om-doctor-env');
     const dir = project('openmorals hook claude-code --unattended');
     runDoctor(dir, { env: { PATH: STUB_BIN, HOME: home, OPENMORALS_HOME: join(home, 'om'), ANTHROPIC_API_KEY: 'sk-ant-secret', SOME_TOKEN: 'x' }, home, platform: 'linux', spawn: spy, self: STUB_SELF, system: { claudeManagedDir: null, codexRequirements: null } });
-    assert.equal(seen.length, 3);
+    assert.equal(seen.length, 5);
     for (const s of seen) {
       assert.equal(s.file, process.execPath);
       assert.deepEqual(s.args, [...STUB_SELF.args, 'hook', 'claude-code', '--unattended']);
@@ -304,7 +305,7 @@ describe('openmorals doctor', () => {
     assert.ok(!text.includes(token), text);
     assert.ok(!find(r, /hook command found/).some((c) => /not on PATH/.test(c.detail)));
     assert.equal(find(r, /^hook is this openmorals$/)[0]?.status, 'ok');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 5);
     const shell = run(project(`GITHUB_TOKEN=${token} openmorals hook claude-code; true`));
     assert.ok(!(formatDoctor(shell) + JSON.stringify(shell)).includes(token));
   });

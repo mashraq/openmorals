@@ -32,7 +32,7 @@ When releases start, the same engine will also come as an npm package, a single-
 
 | Host | File | Events | Then |
 |---|---|---|---|
-| Claude Code (default) | `.claude/settings.json` | PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit | see below |
+| Claude Code (default) | `.claude/settings.json` | PreToolUse, PostToolUse, PostToolUseFailure, UserPromptSubmit, PreSkillShellCommand (0.59.0; built from documentation, not run live) | see below |
 | Codex | `.codex/hooks.json` | PreToolUse, PostToolUse, UserPromptSubmit, PostModelRequest | trust the hook in `/hooks` |
 | Gemini CLI | `.gemini/settings.json` | BeforeTool, AfterTool, BeforeAgent | accept the hook fingerprint |
 | opencode | `.opencode/plugins/openmorals.js` | before and after each tool, permission, prompt | restart opencode |
@@ -40,11 +40,11 @@ When releases start, the same engine will also come as an npm package, a single-
 
 ### Claude Code
 
-`openmorals init` (0.36.0 and later) sets `"onFailure": "block"` on the openmorals tool and prompt hooks in `.claude/settings.json`, so a hook that crashes or times out stops the call instead of letting it run; run `init` again to upgrade an older install. Keep hooks enabled.
+`openmorals init` (0.36.0 and later) sets `"onFailure": "block"` on the openmorals tool and prompt hooks (and, since 0.59.0, on the hook for a skill's shell commands) in `.claude/settings.json`, so a hook that crashes or times out stops the call instead of letting it run; run `init` again to upgrade an older install. Keep hooks enabled.
 
 ### Check that it is live
 
-Run `openmorals doctor` in the project after `init`, and again after upgrading openmorals or the agent. On Claude Code it checks that the hook is installed for every event, that the tool hook blocks the call when it fails, and that its command is this openmorals, then runs its own hook on three made-up events (a harmless call, a risky one and a prompt). On Codex, Gemini CLI, opencode and OpenClaw it checks only that the hook or plugin is there and how the agent treats a failed hook. Exit 0 when nothing needs fixing, 1 when something does; `--no-run` skips the self-test and `--json` is for scripts. A pass means the guard is installed and answering, not that the project is safe. Details: [host-settings.md](../host-settings.md#check-the-guard-is-live-openmorals-doctor).
+Run `openmorals doctor` in the project after `init`, and again after upgrading openmorals or the agent. On Claude Code it checks that the hook is installed for every event, that the tool hook blocks the call when it fails, and that its command is this openmorals, then runs its own hook on three made-up events (a harmless call, a risky one and a prompt), and on two more where the hook for a skill's shell commands is registered. On Codex, Gemini CLI, opencode and OpenClaw it checks only that the hook or plugin is there and how the agent treats a failed hook. Exit 0 when nothing needs fixing, 1 when something does; `--no-run` skips the self-test and `--json` is for scripts. A pass means the guard is installed and answering, not that the project is safe. Details: [host-settings.md](../host-settings.md#check-the-guard-is-live-openmorals-doctor).
 
 ### Unattended runs
 

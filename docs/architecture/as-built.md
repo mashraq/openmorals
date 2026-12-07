@@ -35,7 +35,7 @@ openmorals is a local program that a coding agent's host starts once per hook ev
 
 | Host | Judged before the call | Also read | How an ask comes back | Source |
 |---|---|---|---|---|
-| Claude Code | PreToolUse | PostToolUse, PostToolUseFailure (outcome, result scan); UserPromptSubmit (prompt scan, deferred-ask approvals) | a real ask | [`claude-code.ts`](../../src/adapters/claude-code.ts) |
+| Claude Code | PreToolUse; PreSkillShellCommand (0.59.0: a shell command a skill runs while it loads; built from documentation, not run live) | PostToolUse, PostToolUseFailure (outcome, result scan); UserPromptSubmit (prompt scan, deferred-ask approvals) | a real ask; on PreSkillShellCommand the host cannot ask, so an ask is a block that tells the model to take it to the person | [`claude-code.ts`](../../src/adapters/claude-code.ts) |
 | Codex | PreToolUse | PostToolUse, UserPromptSubmit (scan); PostModelRequest (token counts) | Codex cannot ask, so an ask is a deny that tells the user why | [`codex/`](../../src/adapters/codex/) |
 | Gemini CLI | BeforeTool | AfterTool, BeforeAgent (scan) | a real ask, or deny if `OPENMORALS_GEMINI_ASK=deny` | [`gemini-cli/`](../../src/adapters/gemini-cli/) |
 | opencode | `tool.execute.before`, `permission.evaluate` (2.x) | `tool.execute.after`, prompt | 1.x blocks; 2.x asks through its permission hook | [`opencode/`](../../src/adapters/opencode/) |

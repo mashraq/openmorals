@@ -43,7 +43,7 @@ describe('package entry point', () => {
   });
   it('exports token control (0.36.0)', () => {
     for (const k of ['tokenControl', 'readTranscripts', 'countAgentCall', 'agentFindings', 'stopSessions', 'stopVerdict', 'stopCommand', 'sessionsCommand', 'withStop'] as const) assert.equal(typeof om[k], 'function', k);
-    assert.deepEqual([...om.FAIL_CLOSED_EVENTS], ['PreToolUse', 'UserPromptSubmit']);
+    assert.deepEqual([...om.FAIL_CLOSED_EVENTS], ['PreToolUse', 'UserPromptSubmit', 'PreSkillShellCommand']);
   });
   it('exports the session, network and unattended helpers', () => {
     assert.equal(typeof om.loadSession, 'function');

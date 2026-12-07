@@ -19,7 +19,8 @@ function fakeBin(): string {
 const BIN = fakeBin();
 const SELF: SelfCli = { file: process.execPath, args: [join(BIN, 'openmorals')], identity: realpathSync(join(BIN, 'openmorals')) };
 const ASK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'r' } });
-const spawn: Spawner = (_f, _a, input): SpawnResult => ({ status: 0, stdout: input.includes('rm -rf') ? ASK : '', stderr: '', timedOut: false, ms: 5 });
+const BLOCK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'r' } });
+const spawn: Spawner = (_f, _a, input): SpawnResult => ({ status: 0, stdout: input.includes('rm -rf') ? (input.includes('PreSkillShellCommand') ? BLOCK : ASK) : '', stderr: '', timedOut: false, ms: 5 });
 
 interface Settings { hooks: Record<string, { hooks: Record<string, unknown>[] }[]> }
 
@@ -84,9 +85,10 @@ describe('openmorals doctor: host safety (E1)', () => {
 
     assert.deepEqual(r.hosts, ['claude-code', 'codex']);
     assert.deepEqual(r.failOpenHosts, ['claude-code', 'codex', 'grok-build']);
-    // Claude Code: no onFailure on the two events that can block, Code Mode on, ask works.
+    // Claude Code: no onFailure on the three events that can block, Code Mode on, ask works.
     assert.equal(check(r, 'claude-code', /^PreToolUse blocks on failure$/)[0]?.status, 'problem');
     assert.equal(check(r, 'claude-code', /^UserPromptSubmit blocks on failure$/)[0]?.status, 'problem');
+    assert.equal(check(r, 'claude-code', /^PreSkillShellCommand blocks on failure$/)[0]?.status, 'problem');
     const cm = check(r, 'claude-code', /^Code Mode$/)[0];
     assert.equal(cm?.status, 'warn');
     assert.match(cm?.detail ?? '', /settings\.json/);
@@ -103,7 +105,7 @@ describe('openmorals doctor: host safety (E1)', () => {
     assert.equal(check(r, 'grok-build', /^UserPromptSubmit blocks on failure$/)[0]?.status, 'problem');
     assert.match(check(r, 'grok-build', /^PreToolUse blocks on failure$/)[0]?.fix ?? '', /doctor --fix/);
     assert.equal(check(r, 'grok-build', /^ask$/)[0]?.status, 'warn');
-    assert.equal(r.problems, 4);
+    assert.equal(r.problems, 5);
   });
 
   it("each other agent's 'on failure' line is the capability table's own text, warned when the agent runs the call", () => {

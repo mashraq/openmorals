@@ -2,6 +2,28 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.59.0 (2026-12-07)
+
+On Claude Code, a shell command a skill runs while it loads is now judged. Built from Claude Code's documentation (hooks reference, https://code.claude.com/docs/en/hooks, read 7 Dec 2026) and not run live: no Claude Code session has been seen sending this event to the hook or obeying its answer. No rule changes; every existing case row decides as before.
+
+### Added
+- **`openmorals init` registers the hook for `PreSkillShellCommand`.** A skill or a custom command can hold shell commands that Claude Code runs while it loads, and `PreToolUse` does not fire for them, so until now openmorals did not see them. Claude Code v2.1.332 and later send `PreSkillShellCommand` before each one. `init` writes the entry with matcher `*` and `"onFailure": "block"`, so a hook that crashes or times out blocks the command instead of letting it run. Running `init` again in a project set up before 0.59.0 adds the entry and keeps every other hook. An older Claude Code ignores the entry and warns about the unknown event at session start; `init` says so.
+- **The command is judged by the same rules as a `Bash` or `PowerShell` tool call**: the guards, your rules, the taint judge, the loop detector and the audit log (`event: PreSkillShellCommand`). An allowed command prints nothing and runs. A refused one is blocked with the reason.
+- **An ask is sent as a block.** Claude Code cannot ask on this event (an ask from a hook is treated there as a block). So openmorals does what it does on Codex and on opencode's V1 API: the verdict stays `ask` in the audit log, the answer is a block, and the reason tells the model to tell you what the skill wanted to run and why, and that the command can be run as a normal tool call, where openmorals can ask. No new refusal rule: what asks in a tool call is what is blocked here. A blocked command adds no taint and leaves nothing waiting for an outcome.
+- **`openmorals doctor`** reports `PreSkillShellCommand hook: hook registered` (it read the settings entry; it did not see a session use it), warns when the hook is missing or its matcher does not cover both `Bash` and `PowerShell`, and reports a problem when the hook does not block on failure. Its self-test sends two more made-up events where the hook is registered: a harmless skill command that must run and a delete that must come back as a block. `openmorals doctor --fix` sets `"onFailure": "block"` on this hook too.
+- `test/skill-shell.test.ts`: registration (new settings, existing settings kept, twice adds nothing), the answer for an allowed, a refused and an ask-class command, the same verdict as the tool call for eight commands, input with no command, input that cannot be read, taint and held state, the reviewer left out, and doctor's report, self-test and fix.
+
+### Changed
+- `openmorals init` prints the five events it adds. `openmorals doctor --fix` reads the events that must block on failure from one list, so it cannot fall behind `init`.
+- The generated table in [docs/host-settings.md](docs/host-settings.md) says which Claude Code event cannot ask.
+
+### Not covered
+- **You are not shown the question when it comes up.** A command that would only ask in a tool call is dropped from the skill, and you hear of it only if the model passes the reason on. While Remote Control is connected, the hooks reference says neither you nor the model sees the reason; it is in the audit log.
+- **Not run live.** The event's input and output shapes are taken from the documentation. Whether Claude Code accepts the entry as written, sends the event, and blocks on the answer has not been seen. See [ROADMAP.md](ROADMAP.md).
+- **Claude Code before v2.1.332** runs these commands without calling the hook.
+- **`doctor --fix` adds no hook.** A missing `PreSkillShellCommand` hook is added by running `openmorals init` again, as for the other events.
+- What the command printed is not scanned (no post-tool event carries it), and the other hosts are unchanged.
+
 ## 0.58.2 (2026-12-05)
 
 A rule's reason is one line on every host. No decision changes.
