@@ -178,7 +178,7 @@ session start.
   where openmorals can ask. The skill's name is in the reason. No new refusal rule was added; what asks in a tool call
   is what is blocked here.
 - **A blocked command marks nothing.** It did not run, so it adds no taint and nothing waits for a post-tool event. An
-  allowed command is counted at once (what it reads or fetches marks the session), since no post-tool event follows it.
+  allowed command is counted at once (what it reads or fetches marks the session), since the hooks reference names no post-tool event for it.
 - **Left out on this event:** the first-activity guidance, the unknown-tool memory and the reviewer model. The host
   documents only a decision and its reason here, and an ask is already a block.
 - **`doctor`** reports `PreSkillShellCommand hook: hook registered`, warns when the hook is missing or its matcher does
@@ -198,8 +198,8 @@ session start.
   `disableSkillShellExecution` switches them off altogether.
 - **Only the command text is judged**, as for any shell command: not what a script it starts goes on to do. The sandbox
   is the layer for that.
-- **What the command printed is not scanned.** Its output goes into the prompt, and no post-tool event carries it to
-  the hook. A command that fetches or reads something marks the session when it is allowed, as a tool call does.
+- **What the command printed is not scanned.** Its output goes into the prompt, and the hooks reference names no post-tool event
+  that would carry it to the hook. A command that fetches or reads something marks the session when it is allowed, as a tool call does.
 - **The other hosts.** Codex CLI, Gemini CLI, opencode and OpenClaw are unchanged; whether they run a skill's commands
   outside their tool hooks was not checked here.
 

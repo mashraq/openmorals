@@ -22,7 +22,7 @@ On Claude Code, a shell command a skill runs while it loads is now judged. Built
 - **Not run live.** The event's input and output shapes are taken from the documentation. Whether Claude Code accepts the entry as written, sends the event, and blocks on the answer has not been seen. See [ROADMAP.md](ROADMAP.md).
 - **Claude Code before v2.1.332** runs these commands without calling the hook.
 - **`doctor --fix` adds no hook.** A missing `PreSkillShellCommand` hook is added by running `openmorals init` again, as for the other events.
-- What the command printed is not scanned (no post-tool event carries it), and the other hosts are unchanged.
+- What the command printed is not scanned (the hooks reference names no post-tool event for it), and the other hosts are unchanged.
 
 ## 0.58.2 (2026-12-05)
 
