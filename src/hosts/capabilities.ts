@@ -42,7 +42,7 @@ export const HOST_CAPABILITIES: readonly HostCapability[] = [
     name: 'Claude Code',
     adapter: true,
     ask: 'yes',
-    askDetail: 'Claude Code shows the ask to the person.',
+    askDetail: 'Claude Code shows the ask to the person. One event cannot ask: a shell command a skill runs while it loads (`PreSkillShellCommand`, v2.1.332 and later; hooks reference read 7 Dec 2026). There openmorals blocks the command and tells the model to take the question to the person.',
     failOpen: true,
     failDetail: 'Claude Code runs the call when the hook crashes, times out or cannot start, unless the hook has `"onFailure": "block"` (v2.1.295 and later). In Code Mode (experimental, v2.1.329 and later) a timeout refuses the call and any other failure goes on to the permission checks, unless the hook has `"onFailure": "block"`.',
     failFlag: '"onFailure": "block"',

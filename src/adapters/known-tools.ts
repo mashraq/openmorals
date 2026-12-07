@@ -28,7 +28,8 @@ export interface HostTools {
 /**
  * Claude Code: the tools reference's table (code.claude.com/docs/en/tools-reference, read 27 Nov 2026), plus older names
  * the adapter still maps (`Task`, `MultiEdit`, `NotebookRead`, `LS`) and two older shell helpers (`BashOutput`,
- * `KillShell`). Events: the hooks reference (code.claude.com/docs/en/hooks, read 27 Nov 2026). MCP: `mcp__<server>__<tool>`.
+ * `KillShell`). Events: the hooks reference (code.claude.com/docs/en/hooks, read 27 Nov 2026; the same 34 names on
+ * 7 Dec 2026). MCP: `mcp__<server>__<tool>`.
  */
 const CLAUDE_CODE: HostTools = Object.freeze({
   label: 'Claude Code',
@@ -49,7 +50,7 @@ const CLAUDE_CODE: HostTools = Object.freeze({
     'CwdChanged', 'DirectoryAdded', 'FileChanged', 'WorktreeCreate', 'WorktreeRemove', 'PreCompact', 'PostCompact', 'PreModelSwitch',
     'PostModelSwitch', 'Elicitation', 'ElicitationResult', 'SessionEnd',
   ]),
-  judged: Object.freeze(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit']),
+  judged: Object.freeze(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'PreSkillShellCommand']),
   mcp: (name: string): boolean => name.startsWith('mcp__'),
 });
 

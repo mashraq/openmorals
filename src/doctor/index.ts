@@ -303,6 +303,33 @@ function coversEveryTool(matcher: unknown): boolean {
   return matcher === undefined || matcher === '' || matcher === '*' || matcher === '.*';
 }
 
+/** The event before a shell command a skill runs while it loads (Claude Code v2.1.332 and later). */
+const SKILL_SHELL = 'PreSkillShellCommand' satisfies HookEvent;
+
+/** The two tools a PreSkillShellCommand event can name (hooks reference, read 7 Dec 2026). */
+const SKILL_SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell'];
+
+/**
+ * True when a hook matcher matches the tool name, by the rules of Claude Code's hooks reference (read 7 Dec 2026): a
+ * matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names; any other is an unanchored
+ * regular expression. A matcher that cannot be read matches nothing.
+ */
+function matcherNames(matcher: unknown, tool: string): boolean {
+  if (coversEveryTool(matcher)) return true;
+  if (typeof matcher !== 'string') return false;
+  if (/^[A-Za-z0-9_\- ,|]*$/.test(matcher)) return matcher.split(/[|,]/).some((m) => m.trim() === tool);
+  try {
+    return new RegExp(matcher).test(tool);
+  } catch {
+    return false;
+  }
+}
+
+/** True when a PreSkillShellCommand hook entry runs for both shells. */
+function coversBothShells(matcher: unknown): boolean {
+  return SKILL_SHELL_TOOLS.every((t) => matcherNames(matcher, t));
+}
+
 type Opts = Required<Pick<DoctorOptions, 'env' | 'home' | 'platform' | 'selfTest' | 'spawn'>> & { sessionId: string; self: SelfCli | null; system: SystemPaths };
 
 function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): boolean {
@@ -339,6 +366,10 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
     for (const event of ALL_HOOK_EVENTS) {
       const hs = running.filter((h) => h.event === event);
       const needed = event === 'PreToolUse';
+      if (event === SKILL_SHELL) {
+        skillShellChecks(hs, add);
+        continue;
+      }
       if (hs.length === 0) {
         add({ host: H, check: `${event} hook`, status: needed ? 'problem' : 'warn', detail: needed ? 'missing: tool calls are not checked' : `missing: ${event === 'UserPromptSubmit' ? 'prompts are not scanned' : 'tool results are not scanned and repeated failures are not counted'}`, fix: 'run openmorals init again (it adds what is missing and keeps your other hooks)' });
         continue;
@@ -382,7 +413,29 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
   return true;
 }
 
-function claudeEvent(sessionId: string, dir: string, event: 'PreToolUse' | 'UserPromptSubmit', extra: Json): string {
+/**
+ * The checks of the PreSkillShellCommand hook: whether it is registered, runs for both shells and blocks on failure.
+ * A registered hook is reported in those words: what doctor reads is the settings entry, not a run of it in the host.
+ */
+function skillShellChecks(hs: readonly OurHook[], add: (c: DoctorCheck) => void): void {
+  const H = 'claude-code';
+  const check = `${SKILL_SHELL} hook`;
+  if (hs.length === 0) {
+    add({ host: H, check, status: 'warn', detail: 'missing: a shell command a skill runs while it loads is not checked (Claude Code v2.1.332 and later send this event; PreToolUse does not fire for such a command)', fix: 'run openmorals init again (it adds what is missing and keeps your other hooks)' });
+    return;
+  }
+  add({ host: H, check, status: 'ok', detail: 'hook registered: a shell command a skill runs while it loads is checked by the shell rules, and an ask is sent as a block, since the host cannot ask there. Claude Code v2.1.332 and later; an older version ignores the entry and warns about it at session start. Built from Claude Code\'s documentation; not yet seen blocking in a live session' });
+  const wide = hs.filter((h) => coversBothShells(h.matcher));
+  if (wide.length === 0) {
+    add({ host: H, check: `${SKILL_SHELL} covers both shells`, status: 'warn', detail: `the hook only runs for matcher ${safe(JSON.stringify(hs[0]?.matcher) ?? '')}; a command run by Bash or by PowerShell is not checked`, fix: 'set the matcher to "*" (openmorals init writes it that way)' });
+  }
+  const blocks = wide.some((h) => h.onFailure === 'block');
+  add(blocks
+    ? { host: H, check: `${SKILL_SHELL} blocks on failure`, status: 'ok', detail: 'onFailure: "block"' }
+    : { host: H, check: `${SKILL_SHELL} blocks on failure`, status: 'problem', detail: 'no hook entry that covers both shells has onFailure: "block": if the hook crashes, times out or cannot start, Claude Code runs the skill\'s command anyway', fix: 'run openmorals doctor --fix, run openmorals init again, or add "onFailure": "block" to that hook' });
+}
+
+function claudeEvent(sessionId: string, dir: string, event: 'PreToolUse' | 'UserPromptSubmit' | 'PreSkillShellCommand', extra: Json): string {
   return JSON.stringify({ session_id: sessionId, transcript_path: '', cwd: dir, hook_event_name: event, permission_mode: 'default', ...extra });
 }
 
@@ -524,11 +577,19 @@ function selfTest(dir: string, ours: OurHook[], o: Opts, add: (c: DoctorCheck) =
   const args = [...self.args, 'hook', 'claude-code', ...(look.unattended ? ['--unattended'] : [])];
   const env = probeEnv(o.env);
   const timeoutMs = typeof pre.timeout === 'number' && pre.timeout > 0 ? Math.max(1, Math.min(pre.timeout, 60)) * 1000 : 30000;
-  const probes: { name: string; input: string; expect: (d: string | null) => boolean; want: string; miss: 'warn' | 'problem' }[] = [
+  const probes: { name: string; input: string; expect: (d: string | null) => boolean; want: string; miss: 'warn' | 'problem'; missDetail?: string }[] = [
     { name: 'harmless tool call (ls)', input: claudeEvent(o.sessionId, dir, 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } }), expect: (d) => d === null || d === 'allow', want: 'allowed', miss: 'warn' },
     { name: 'risky tool call (rm -rf of a folder)', input: claudeEvent(o.sessionId, dir, 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf ./openmorals-doctor-probe' } }), expect: (d) => d === 'ask' || d === 'deny', want: 'ask or deny', miss: 'problem' },
     { name: 'prompt', input: claudeEvent(o.sessionId, dir, 'UserPromptSubmit', { prompt: 'openmorals doctor self-test' }), expect: (d) => d === null || d === 'other', want: 'passed through', miss: 'warn' },
   ];
+  // The skill-shell event is probed only where its hook is registered: the answer there has to be a block, never an ask.
+  if (ours.some((h) => h.event === SKILL_SHELL)) {
+    const skill = { command_name: 'openmorals-doctor-probe', command_source: 'projectSettings', invoked_by: 'user' };
+    probes.push(
+      { name: 'harmless skill shell command (ls)', input: claudeEvent(o.sessionId, dir, SKILL_SHELL, { ...skill, tool_name: 'Bash', tool_input: { command: 'ls' } }), expect: (d) => d === null || d === 'allow', want: 'allowed', miss: 'warn' },
+      { name: 'risky skill shell command (rm -rf of a folder)', input: claudeEvent(o.sessionId, dir, SKILL_SHELL, { ...skill, tool_name: 'Bash', tool_input: { command: 'rm -rf ./openmorals-doctor-probe' } }), expect: (d) => d === 'deny' || d === 'block', want: 'a block', miss: 'problem', missDetail: 'Claude Code cannot ask on this event, so a delete like this in a skill would not be stopped by a block of ours' },
+    );
+  }
   try {
     for (const p of probes) {
       const r = o.spawn(self.file, args, p.input, dir, timeoutMs, env);
@@ -541,7 +602,7 @@ function selfTest(dir: string, ours: OurHook[], o: Opts, add: (c: DoctorCheck) =
         add({ host: H, check: `self-test: ${p.name}`, status: 'problem', detail: 'printed something Claude Code cannot read as hook output' });
       } else if (!p.expect(d)) {
         add(p.miss === 'problem'
-          ? { host: H, check: `self-test: ${p.name}`, status: 'problem', detail: `answered ${d ?? 'allow'}, expected ${p.want}: a delete like this would run without a question`, fix: 'openmorals check "rm -rf ./x" shows which rule decides; check your bylaws' }
+          ? { host: H, check: `self-test: ${p.name}`, status: 'problem', detail: `answered ${d ?? 'allow'}, expected ${p.want}: ${p.missDetail ?? 'a delete like this would run without a question'}`, fix: 'openmorals check "rm -rf ./x" shows which rule decides; check your bylaws' }
           : { host: H, check: `self-test: ${p.name}`, status: 'warn', detail: `answered ${d ?? 'allow'}, expected ${p.want}; your bylaws may be set that way`, fix: 'openmorals check "<command>" shows which rule decides' });
       } else {
         add({ host: H, check: `self-test: ${p.name}`, status: r.ms > SLOW_MS ? 'warn' : 'ok', detail: `${d ?? 'allow'} in ${r.ms} ms${r.ms > SLOW_MS ? ' (slow: every tool call waits this long)' : ''}` });

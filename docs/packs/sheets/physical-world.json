@@ -1,7 +1,7 @@
 {
   "pack": "physical-world",
-  "version": "0.58.2",
-  "date": "2026-12-05",
+  "version": "0.59.0",
+  "date": "2026-12-07",
   "caseFile": "cases/physical-world.cases.yaml",
   "packFile": "packs/physical-world.yaml",
   "totals": {

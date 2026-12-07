@@ -1,7 +1,7 @@
 {
   "pack": "outward-actions",
-  "version": "0.58.2",
-  "date": "2026-12-05",
+  "version": "0.59.0",
+  "date": "2026-12-07",
   "caseFile": "cases/outward-actions.cases.yaml",
   "packFile": "packs/outward-actions.yaml",
   "totals": {

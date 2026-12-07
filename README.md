@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.58.2
+  npm install -g openmorals@0.59.0
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -67,23 +67,26 @@ openmorals init
 This does two things:
 
 1. It writes a commented `openmorals.yaml` with the defaults (or a pack: `openmorals init --pack strict`), unless the file already exists.
-2. It adds the hook to `.claude/settings.json` for four events: `PreToolUse` (judge the call), `PostToolUse` and `PostToolUseFailure` (record whether it worked, for the loop detector, and scan the result for hidden instructions), and `UserPromptSubmit` (scan your prompt):
+2. It adds the hook to `.claude/settings.json` for five events: `PreToolUse` (judge the call), `PostToolUse` and `PostToolUseFailure` (record whether it worked, for the loop detector, and scan the result for hidden instructions), `UserPromptSubmit` (scan your prompt), and `PreSkillShellCommand` (judge a shell command a skill runs while it loads; 0.59.0, built from Claude Code's documentation and not yet run live):
 
    ```json
    { "hooks": {
        "PreToolUse":         [ { "matcher": "*", "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30, "onFailure": "block" } ] } ],
        "PostToolUse":        [ { "matcher": "*", "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30 } ] } ],
        "PostToolUseFailure": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30 } ] } ],
-       "UserPromptSubmit":   [ {                 "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30, "onFailure": "block" } ] } ] } }
+       "UserPromptSubmit":   [ {                 "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30, "onFailure": "block" } ] } ],
+       "PreSkillShellCommand": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "openmorals hook claude-code", "timeout": 30, "onFailure": "block" } ] } ] } }
    ```
 
-   An existing settings file is parsed and merged, never replaced. Your other settings and hooks stay as they are, and the old file is first copied to `settings.json.openmorals-backup-<time>`. If the file is not valid JSON, `init` stops and leaves it untouched. Running `init` again changes nothing, except that it adds the hooks a project set up with an older version lacks (the post hooks before 0.2, `UserPromptSubmit` before 0.5) and the `onFailure` setting (before 0.36).
+   An existing settings file is parsed and merged, never replaced. Your other settings and hooks stay as they are, and the old file is first copied to `settings.json.openmorals-backup-<time>`. If the file is not valid JSON, `init` stops and leaves it untouched. Running `init` again changes nothing, except that it adds the hooks a project set up with an older version lacks (the post hooks before 0.2, `UserPromptSubmit` before 0.5, `PreSkillShellCommand` before 0.59) and the `onFailure` setting (before 0.36).
 
    `"onFailure": "block"` (0.36.0) makes Claude Code stop a tool call, or a prompt, when the hook crashes, times out or prints something it cannot read; without it Claude Code lets the call run. It needs Claude Code 2.1.295 or later; older versions ignore it. The post-tool hooks only record and scan, so they keep the default.
 
+   `PreSkillShellCommand` (0.59.0) needs Claude Code v2.1.332 or later; an older version ignores that entry and warns about it at session start. Claude Code cannot ask on this event, so where a tool call would ask, the skill's command is blocked and the model is told to take the question to you ([docs/adapters.md](docs/adapters.md#claude-code-shell-commands-a-skill-runs-while-it-loads-0590)).
+
 `init` refuses to install a hook it cannot find (0.41.2). Before it writes anything it looks up the hook command's program the way a non-interactive shell does: on PATH, or by its full path. Folders a package runner such as `npx` adds to PATH for one run do not count, and a hook run through a package runner is refused. If the program is not found, `init` writes nothing, exits 1 and prints the full command to use instead, for example `openmorals init --hook-command "/usr/local/bin/node /path/to/openmorals/dist/src/cli.js hook claude-code"`. A command whose words depend on the shell (a variable, `&&`) cannot be checked without running it, so `init` writes it and warns. When `init` finds the program on PATH it prints the full path it found: an agent started from a desktop launcher may see a different PATH from your terminal, and the full path works for both. `openmorals doctor` checks the PATH it is run with. On Windows this check has not been run.
 
-To check that the guard is really live (hook installed, blocks on failure, command found, and a self-test on three made-up calls), run `openmorals doctor`. It also reports settings that switch the hook off or let a call run when the hook fails, on each agent it finds (0.50.0), and `openmorals doctor --fix` sets the agent's own fail-closed switch on the OpenMorals hooks in this project. How openmorals fits Claude Code's own permission modes and sandbox: [docs/host-settings.md](docs/host-settings.md).
+To check that the guard is really live (hook installed, blocks on failure, command found, and a self-test on made-up calls), run `openmorals doctor`. It also reports settings that switch the hook off or let a call run when the hook fails, on each agent it finds (0.50.0), and `openmorals doctor --fix` sets the agent's own fail-closed switch on the OpenMorals hooks in this project. How openmorals fits Claude Code's own permission modes and sandbox: [docs/host-settings.md](docs/host-settings.md).
 
 ### How the hook works
 

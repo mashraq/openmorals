@@ -31,8 +31,9 @@ const BIN = ((): string => {
 })();
 const SELF: SelfCli = { file: process.execPath, args: [join(BIN, 'openmorals')], identity: realpathSync(join(BIN, 'openmorals')) };
 const ASK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'r' } });
-/** Answers like a working hook: nothing for ls and the prompt, ask for rm -rf. */
-const goodHook: Spawner = (_f, _a, input): SpawnResult => ({ status: 0, stdout: input.includes('rm -rf') ? ASK : '', stderr: '', timedOut: false, ms: 1 });
+const BLOCK = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny', permissionDecisionReason: 'r' } });
+/** Answers like a working hook: nothing for ls and the prompt, ask for rm -rf, and a block for rm -rf in a skill's shell command. */
+const goodHook: Spawner = (_f, _a, input): SpawnResult => ({ status: 0, stdout: input.includes('rm -rf') ? (input.includes('PreSkillShellCommand') ? BLOCK : ASK) : '', stderr: '', timedOut: false, ms: 1 });
 const deadHook: Spawner = (): SpawnResult => ({ status: 1, stdout: '', stderr: 'cannot start', timedOut: false, ms: 1 });
 
 interface Started {

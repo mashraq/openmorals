@@ -140,6 +140,71 @@ with the same functions (`argActions` and `mcpDeleteVerdict` from `src/adapters/
   The case rows in `cases/secrets.cases.yaml` and `cases/online-delete.cases.yaml` that name an `mcp__` tool are judged by
   `decideCall`, the hook's own judgement of one call, and turn red when either call is removed.
 
+## Claude Code: shell commands a skill runs while it loads (0.59.0)
+
+Built from Claude Code's documentation and not run live: no Claude Code session has been seen sending this event to the
+hook or obeying its answer. Source: the hooks reference (https://code.claude.com/docs/en/hooks, section
+`PreSkillShellCommand`) and the skills page (https://code.claude.com/docs/en/skills), both read 7 Dec 2026.
+
+**What the host does (from those pages).** A skill or a custom command can hold shell commands (a line starting with
+`!` and a command in backticks, or a fenced block marked `!`) that Claude Code runs while the skill loads; their output
+is put into the prompt. `PreToolUse` does not fire for such a command. Since Claude Code v2.1.332 the event
+`PreSkillShellCommand` fires before each one, after Claude Code's own permission check on it. The hook input carries
+`tool_name` (`Bash` or `PowerShell`), `tool_input.command`, `tool_use_id`, the skill's name (`command_name`), where the
+skill comes from (`command_source`) and who invoked it (`invoked_by`). The event can only block: a deny, exit code 2 or
+a top-level block stops the command and the skill loads without its output; an `ask`, a `defer` or a changed input is
+treated as a block; anything else lets the command run. A hook that fails or times out lets the command run, unless the
+hook entry has `"onFailure": "block"`. An older Claude Code ignores the entry and warns about the unknown event at
+session start.
+
+**What openmorals does.**
+
+- **`init` registers the hook** for the event, as `{ "matcher": "*", "hooks": [ { "type": "command", "command":
+  "openmorals hook claude-code", "timeout": 30, "onFailure": "block" } ] }`. `"*"` matches both tool names. It blocks on
+  failure because a guard that lets the command run when it crashes is no guard. Running `init` again in a project set
+  up before 0.59.0 adds the entry and keeps every other hook, also another hook on the same event.
+- **The command is judged by the shell rules, unchanged.** The hook turns the event into the same actions as a `Bash` or
+  `PowerShell` tool call, so the guards, your rules, the taint judge and the loop detector see it as they see that call,
+  and the audit log gets a record with `event: PreSkillShellCommand`. Under any other tool name the command is still
+  read as a shell command. Input with no command, or an empty one, is blocked (`hook.bad-input`). Input that cannot be
+  read is blocked too, and that answer is sent under the name `PreToolUse`, which the host accepts on both events:
+  text that does not parse cannot say for certain which event it came from.
+- **Allow prints nothing**, so the command runs unless another hook blocks it.
+- **Deny is a block** with the reason: `hookSpecificOutput` with `hookEventName: "PreSkillShellCommand"`,
+  `permissionDecision: "deny"` and `permissionDecisionReason`.
+- **Ask is sent as a block.** The host cannot ask on this event, so openmorals does what it does on Codex and on
+  opencode's V1 API: the verdict stays `ask` in the audit log, the answer to the host is a block, and the reason tells
+  the model to tell you what the skill wanted to run and why, and that the command can be run as a normal tool call,
+  where openmorals can ask. The skill's name is in the reason. No new refusal rule was added; what asks in a tool call
+  is what is blocked here.
+- **A blocked command marks nothing.** It did not run, so it adds no taint and nothing waits for a post-tool event. An
+  allowed command is counted at once (what it reads or fetches marks the session), since the hooks reference names no post-tool event for it.
+- **Left out on this event:** the first-activity guidance, the unknown-tool memory and the reviewer model. The host
+  documents only a decision and its reason here, and an ask is already a block.
+- **`doctor`** reports `PreSkillShellCommand hook: hook registered`, warns when the hook is missing or its matcher does
+  not cover both `Bash` and `PowerShell`, and reports a problem when it does not block on failure (`doctor --fix` sets
+  the switch; `init` adds a missing hook). Its self-test sends two more made-up events through the installed command: a
+  harmless one that must run and a delete that must come back as a block. "Hook registered" means the settings entry is
+  there; it does not mean a Claude Code session was seen using it.
+
+**What it does not cover.**
+
+- **You are not shown the question when it comes up.** A command that would only ask in a tool call is dropped from the
+  skill, and you hear of it only if the model passes the reason on. This is stricter than the same command in a tool
+  call.
+- **Remote Control.** While it is connected, the hooks reference says the command is still blocked but neither you nor
+  the model sees the reason; it is in Claude Code's debug log and in the openmorals audit log.
+- **Claude Code before v2.1.332** runs these commands without calling the hook. The host setting
+  `disableSkillShellExecution` switches them off altogether.
+- **Only the command text is judged**, as for any shell command: not what a script it starts goes on to do. The sandbox
+  is the layer for that.
+- **What the command printed is not scanned.** Its output goes into the prompt, and the hooks reference names no post-tool event
+  that would carry it to the hook. A command that fetches or reads something marks the session when it is allowed, as a tool call does.
+- **The other hosts.** Codex CLI, Gemini CLI, opencode and OpenClaw are unchanged; whether they run a skill's commands
+  outside their tool hooks was not checked here.
+
+Tests: `test/skill-shell.test.ts`.
+
 ## Tools and events openmorals does not know (0.41.0)
 
 Built from documentation, not run live. Until 0.40.1 a tool name an adapter had no mapping for was judged only by its
@@ -182,14 +247,15 @@ arguments (the content check above and `argActions`), and a hook event it did no
   hook events. An event outside it that carries `tool_name` and an object `tool_input` is judged like the pre-tool event
   (counted, judged, audited) and answered in the pre-tool shape under its own event name. Whether a host reads an answer
   to an event openmorals does not know is not known (INFERRED). A documented event openmorals does not judge
-  (`SessionStart`, `PreCompact`, `PermissionRequest`, ...) is still `hook.other-event`, as before. An event without a tool
+  (`SessionStart`, `PreCompact`, `PermissionRequest`, ...) is still `hook.other-event`, as before (since 0.59.0
+  `PreSkillShellCommand` is judged; see the section above). An event without a tool
   call is as before (`hook.bad-input` when it has no `tool_name`).
 - **Settings.** `guards.unknown-tools: { decision: ask|deny|allow, allow: [names] }`. Absent means ask with no names, so
   the default bylaws are unchanged. `allow` lists names that pass without the ask; `decision: allow` switches the check
   off; `deny` blocks every unknown name, even one that ran. Under the user floor a project file may raise the decision
   and may list only names the user-level file already allows; anything looser is dropped and named in the loosening note.
 
-Where the lists come from (read 27 Nov 2026):
+Where the lists come from (read 27 Nov 2026; the Claude Code hooks page listed the same 34 events on 7 Dec 2026):
 
 | Host | Built-in tools | Events | MCP names | Source |
 |---|---|---|---|---|

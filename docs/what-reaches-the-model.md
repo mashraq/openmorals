@@ -26,7 +26,7 @@ Status words are those of the [docs index](README.md). Facts about Claude Code's
 
 ## Events openmorals does not install
 
-`openmorals init` installs four Claude Code events: `PreToolUse`, `PostToolUse`, `PostToolUseFailure` and `UserPromptSubmit`. It does not install `SessionStart`, `InstructionsLoaded`, `PostToolBatch`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Stop`, `SessionEnd` or `PermissionRequest`. So:
+`openmorals init` installs five Claude Code events: `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and, since 0.59.0, `PreSkillShellCommand` (a shell command a skill runs while it loads; there the hook can only block the command or let it run, and it gives the model nothing but the reason for a block). It does not install `SessionStart`, `InstructionsLoaded`, `PostToolBatch`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `Stop`, `SessionEnd` or `PermissionRequest`. So:
 
 - Nothing is given back to the model after a compaction or when a sub-agent starts. The session's state (taint, counts, history) lives on disk, so it survives both.
 - Session rows in `openmorals eval` send compaction and sub-agent events to the hook to test that state is kept ([eval.md](eval.md#session-rows-sessionsyaml-0340)); a live host with the default install does not send them.

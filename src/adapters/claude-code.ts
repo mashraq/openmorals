@@ -62,6 +62,8 @@ export interface ClaudeCodeHookInput {
   transcript_path: string | null;
   /** True when the event carries `tool_input` as an object (0.41.0): with `tool_name`, it is a tool call. */
   has_tool_input: boolean;
+  /** PreSkillShellCommand (0.59.0): the skill or command that is loading, such as `pr-summary`. */
+  command_name: string | null;
 }
 
 export type HookInputResult = { ok: true; input: ClaudeCodeHookInput } | { ok: false; error: string };
@@ -104,6 +106,7 @@ export function parseHookInput(text: string): HookInputResult {
       agent_type: strField(o, 'agent_type'),
       transcript_path: strField(o, 'transcript_path'),
       has_tool_input: typeof ti === 'object' && ti !== null && !Array.isArray(ti),
+      command_name: strField(o, 'command_name'),
     },
   };
 }
@@ -227,6 +230,47 @@ export function toHookOutput(v: Verdict, event: string = 'PreToolUse'): string |
 }
 
 /**
+ * The event Claude Code sends before a shell command a skill or command runs while it loads (0.59.0; Claude Code v2.1.332
+ * and later). PreToolUse does not fire for such a command. The event carries `tool_name` (`Bash` or `PowerShell`) and
+ * `tool_input.command`, and its hook can only block: an `ask` from the hook is blocked the same way as a `deny`, and
+ * nothing it returns can approve or change the command (hooks reference, read 7 Dec 2026). Not seen in a live run.
+ */
+export const SKILL_SHELL_EVENT = 'PreSkillShellCommand';
+
+/** The longest skill name shown in a reason. */
+const SKILL_NAME_MAX = 80;
+
+/**
+ * The PreSkillShellCommand answer (0.59.0): nothing for allow, so the command runs unless another hook blocks it; the
+ * PreToolUse deny shape under the event's own name for ask and deny. The event cannot ask, so an ask is sent as a block
+ * whose reason tells the model to take the question to the person, as on the hosts that cannot ask. The verdict keeps
+ * its own decision in the audit log. `eventName` is `PreToolUse` where the event was not read from parsed input: the
+ * hooks reference accepts that name on this event too, and a block under it is also right for a tool call.
+ */
+export function toSkillShellOutput(v: Verdict, skill: string | null = null, eventName: 'PreSkillShellCommand' | 'PreToolUse' = SKILL_SHELL_EVENT): string | null {
+  if (v.decision === 'allow') return null;
+  const base = `openmorals ${v.decision} [${oneLine(v.rule)}]: ${oneLine(v.reason)}`;
+  const named = skill !== null && skill !== '' ? ` (here: ${oneLine(skill).slice(0, SKILL_NAME_MAX)})` : '';
+  const reason =
+    v.decision === 'ask'
+      ? `${base}. Claude Code cannot ask about a command a skill runs while it loads${named}, so openmorals blocked it: tell the user what the skill wanted to run and why, and let them decide. If they want it run, run it as a normal tool call, where openmorals can ask.`
+      : base;
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: eventName, permissionDecision: 'deny', permissionDecisionReason: reason } });
+}
+
+/**
+ * The actions of a PreSkillShellCommand event (0.59.0): for `Bash` and `PowerShell`, the two tools the hooks reference
+ * names, exactly what a tool call of that tool is judged as. Under any other tool name the command is still read as a
+ * shell command, beside what the name is judged as on its own (more checked, never less).
+ */
+export function skillShellActions(toolName: string, input: Record<string, unknown>): Action[] {
+  const usual = toActions(toolName, input);
+  const command = input['command'];
+  if (toolName === 'Bash' || toolName === 'PowerShell' || typeof command !== 'string' || usual.some((a) => a.kind === 'exec')) return usual;
+  return [{ kind: 'exec', command, shell: 'posix', tool: toolName }, ...usual];
+}
+
+/**
  * A call of a session the person stopped (0.36.0): besides the refusal, `continue: false` ends the agent's turn (the
  * hooks reference's common output field), so it stops instead of trying other tools.
  */
@@ -256,10 +300,20 @@ export interface HookOptions {
 
 export const POST_EVENTS: readonly string[] = ['PostToolUse', 'PostToolUseFailure'];
 
-function failClosed(reason: string, rule: string, unattended: boolean): HookRun {
+/**
+ * True when the hook's input text names the PreSkillShellCommand event, read from the text itself so it holds for input
+ * that did not parse. The text can also be a tool call that only holds those words in its arguments, so the answer built
+ * on this is one that is right for both events: a block under the name `PreToolUse`.
+ */
+function saysSkillShell(stdinText: string): boolean {
+  return /"hook_event_name"\s*:\s*"PreSkillShellCommand"/.test(stdinText);
+}
+
+function failClosed(reason: string, rule: string, unattended: boolean, stdinText: string = ''): HookRun {
   const base: Verdict = { decision: 'ask', rule, reason };
   const verdict = unattended ? unattendedVerdict(base) : base;
-  return { stdout: toHookOutput(verdict) ?? '', exitCode: 0, verdict };
+  // On PreSkillShellCommand the answer is a block in its own words, not an ask the host turns into one (0.59.0).
+  return { stdout: (saysSkillShell(stdinText) ? toSkillShellOutput(verdict, null, 'PreToolUse') : toHookOutput(verdict)) ?? '', exitCode: 0, verdict };
 }
 
 export type InboundHookEvent = 'PostToolUse' | 'PostToolUseFailure' | 'UserPromptSubmit';
@@ -393,6 +447,8 @@ interface Judged {
   /** The run budget's 90% line for the agent (0.37.0), added to an allowed call's context. */
   runNotice?: string;
   where: Where;
+  /** True for a PreSkillShellCommand event (0.59.0): the host cannot ask there, so an ask is sent as a block. */
+  skillShell: boolean;
 }
 
 /**
@@ -426,7 +482,7 @@ type PreResult = { kind: 'done'; run: HookRun } | Judged;
 function judgePre(stdinText: string, opts: HookOptions, unattended: boolean): PreResult {
   const env = opts.env ?? process.env;
   const parsed = parseHookInput(stdinText);
-  if (!parsed.ok) return { kind: 'done', run: failClosed(parsed.error, 'hook.bad-input', unattended) };
+  if (!parsed.ok) return { kind: 'done', run: failClosed(parsed.error, 'hook.bad-input', unattended, stdinText) };
   const input = parsed.input;
   const cwd = input.cwd ?? opts.cwd ?? process.cwd();
   if (input.hook_event_name !== null && POST_EVENTS.includes(input.hook_event_name)) {
@@ -453,15 +509,19 @@ function judgePre(stdinText: string, opts: HookOptions, unattended: boolean): Pr
       return { kind: 'done', run: { stdout: toClaudeInboundOutput('UserPromptSubmit', failed) ?? '', exitCode: 0, verdict: failed.verdict } };
     }
   }
+  // A shell command a skill runs while it loads is judged as that shell command (0.59.0).
+  const skillShell = input.hook_event_name === SKILL_SHELL_EVENT;
   // An event Claude Code does not document that carries a tool call is judged like PreToolUse (0.41.0); a documented one is left alone.
-  if (input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' && !(isUnknownEvent('claude-code', input.hook_event_name) && input.has_tool_input)) {
-    return { kind: 'done', run: { stdout: '', exitCode: 0, verdict: { decision: 'allow', rule: 'hook.other-event', reason: `openmorals judges PreToolUse and scans PostToolUse, PostToolUseFailure and UserPromptSubmit, got ${input.hook_event_name}` } } };
+  if (input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' && !skillShell && !(isUnknownEvent('claude-code', input.hook_event_name) && input.has_tool_input)) {
+    return { kind: 'done', run: { stdout: '', exitCode: 0, verdict: { decision: 'allow', rule: 'hook.other-event', reason: `openmorals judges PreToolUse and PreSkillShellCommand and scans PostToolUse, PostToolUseFailure and UserPromptSubmit, got ${input.hook_event_name}` } } };
   }
   const dir = configDir(env);
   const bylaws = resolveBylaws(cwd, env);
   const effective = effectiveBylaws(bylaws);
-  const actions = toActions(input.tool_name, input.tool_input);
+  const actions = skillShell ? skillShellActions(input.tool_name, input.tool_input) : toActions(input.tool_name, input.tool_input);
   const action = actions[0] ?? toAction(input.tool_name, input.tool_input);
+  // The event exists to carry a command: without one nothing was judged, so it fails closed.
+  const noCommand: Verdict[] = skillShell && !(typeof input.tool_input['command'] === 'string' && input.tool_input['command'].trim() !== '') ? [{ decision: 'ask', rule: 'hook.bad-input', reason: 'the PreSkillShellCommand input has no command, so openmorals cannot tell what the skill runs' }] : [];
   const loaded = loadSession(input.session_id ?? 'unknown', dir);
   const persist = countToolCall(loaded.state);
   const tc = tokenControl({ session: input.session_id, agent: input.agent_id, agentType: input.agent_type, tool: input.tool_name, transcriptPath: input.transcript_path, memory: loaded.memory, state: persist, bylaws: effective, dir, run: runFromEnv(env['OPENMORALS_RUN']) });
@@ -470,13 +530,13 @@ function judgePre(stdinText: string, opts: HookOptions, unattended: boolean): Pr
   const order = namedOrder(env);
   const where = makeWhere({ configDir: dir, cwd, outbound: outboundView(loaded.memory, opts.now), ...(loaded.memory.wrote !== undefined ? { wrote: loaded.memory.wrote } : {}), ...(order !== undefined ? { order } : {}) }, env);
   const guarded = decideCall(input.tool_name, actions, bylaws, state, BUILTIN_GUARDS, where, { host: 'claude-code', ran: loaded.memory.toolsRan ?? [] });
-  let verdict = combineVerdict(guarded, [...actions.flatMap((a) => sessionFindings(a, loaded.memory, effective, ctx)), ...unreadableFindings(loaded.memory), ...tc.findings]);
+  let verdict = combineVerdict(guarded, [...actions.flatMap((a) => sessionFindings(a, loaded.memory, effective, ctx)), ...unreadableFindings(loaded.memory), ...tc.findings, ...noCommand]);
   const held = deferAt({ input, cwd, dir, bylaws, effective, actions, state, memory: loaded.memory, ctx, where, verdict, unattended, now: opts.now });
   verdict = held.verdict;
   if (unattended) verdict = unattendedVerdict(verdict);
   // A stopped session refuses every call, approved or not (0.36.0).
   if (tc.stop !== null) verdict = tc.stop;
-  const j: Judged = { kind: 'judged', input, cwd, dir, bylaws, effective, action, actions, state, persist, memory: tc.memory, loaded, ctx, verdict, unattended, where };
+  const j: Judged = { kind: 'judged', input, cwd, dir, bylaws, effective, action, actions, state, persist, memory: tc.memory, loaded, ctx, verdict, unattended, where, skillShell };
   if (tc.notice !== null) j.runNotice = tc.notice;
   if (held.kind === 'held') j.userNotice = held.userNotice;
   else if (held.kind === 'granted') j.userNotice = `openmorals: ${held.id} runs now, as you approved; that approval is used.`;
@@ -554,7 +614,8 @@ function handoffField(actions: readonly Action[], taint: SessionMemory['taint'],
 function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
   const { input, dir, state, unattended } = j;
   // When the unknown-tool ask ties with another ask that wins, the person is still told the tool is unknown (0.41.0).
-  const unknown = unknownToolVerdict('claude-code', input.tool_name, j.effective, j.memory.toolsRan ?? []);
+  // On PreSkillShellCommand nobody is asked, so nothing is approved along with the call and no name is remembered (0.59.0).
+  const unknown = j.skillShell ? null : unknownToolVerdict('claude-code', input.tool_name, j.effective, j.memory.toolsRan ?? []);
   let verdict = withUnknownToolNote(judged, unknown, input.tool_name);
   // The tripwire (0.57.0): a refusal by a rule marked stop, or the after_denies-th refusal, stops the session.
   const tripped = tripwire({ dir, session: input.session_id, verdict, bylaws: j.effective, state: j.persist, ...(opts.now !== undefined ? { now: opts.now } : {}) });
@@ -571,15 +632,17 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
     );
   let chained = auditOn ? line(verdict) : null;
   let memory = j.memory;
-  const guide = firstActivity(j, verdict);
+  // The PreSkillShellCommand answer carries a decision and its reason only, so no guidance is added there (0.59.0).
+  const guide = j.skillShell ? null : firstActivity(j, verdict);
   if (guide !== null) memory = { ...memory, guided: [...(memory.guided ?? []), ...guide.activities] };
   // Claude Code sends PostToolUse or PostToolUseFailure for every call that runs, so an ask's taint waits for it (0.36.2).
+  // An ask on PreSkillShellCommand is a block: the command does not run, so it adds no taint and nothing is held (0.59.0).
   j.actions.forEach((a, i) => {
-    memory = recordAction(memory, a, verdict, j.ctx, input.tool_use_id, mask, i);
+    memory = recordAction(memory, a, verdict, j.ctx, input.tool_use_id, mask, i, j.skillShell);
   });
   // The person is asked about an unknown tool: only the post-tool event of this call id then remembers the name.
   if (unknown !== null && verdict.decision === 'ask') memory = noteToolAsked(memory, input.tool_use_id, input.tool_name);
-  memory = withOutboundPending(memory, j, verdict);
+  if (!j.skillShell) memory = withOutboundPending(memory, j, verdict);
   for (const t of outbound.taint) memory = { ...memory, taint: reduceTaint(memory.taint, t, j.ctx) };
   try {
     saveSession(input.session_id ?? 'unknown', settleBudget(tripped.state), chained?.head !== undefined ? { ...memory, chain: chained.head } : memory, dir, opts.now, j.loaded);
@@ -596,8 +659,9 @@ function finishPre(j: Judged, judged: Verdict, opts: HookOptions): HookRun {
       verdict = { decision: d, rule: verdict.decision === 'allow' ? 'audit.unwritable' : verdict.rule, reason: `${verdict.decision === 'allow' ? '' : `${verdict.reason}; `}the audit log could not be written (${err instanceof Error ? err.message : String(err)})` };
     }
   }
-  const stdout = withStop(withUserNotice(toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse'), j.userNotice), verdict, tripped.trip !== null, tripped.trip?.written !== false);
-  const context = verdict.decision === 'allow' ? [...(guide !== null ? [guide.text] : []), ...(j.runNotice !== undefined ? [j.runNotice] : [])] : [];
+  const answer = j.skillShell ? toSkillShellOutput(verdict, input.command_name) : toHookOutput(verdict, input.hook_event_name !== null && input.hook_event_name !== 'PreToolUse' ? input.hook_event_name : 'PreToolUse');
+  const stdout = withStop(withUserNotice(answer, j.userNotice), verdict, tripped.trip !== null, tripped.trip?.written !== false);
+  const context = verdict.decision === 'allow' && !j.skillShell ? [...(guide !== null ? [guide.text] : []), ...(j.runNotice !== undefined ? [j.runNotice] : [])] : [];
   return { stdout: context.length > 0 ? withActivityContext(stdout, context.join('\n\n')) : stdout, exitCode: 0, verdict };
 }
 
@@ -647,8 +711,8 @@ export function withUserNotice(stdout: string | null, notice: string | undefined
   return JSON.stringify(isRecord(o) ? { ...o, systemMessage: notice } : o);
 }
 
-function internalError(err: unknown, unattended: boolean): HookRun {
-  return failClosed(`openmorals hit an internal error (${err instanceof Error ? err.message : String(err)}) and fails closed`, 'engine.error', unattended);
+function internalError(err: unknown, unattended: boolean, stdinText: string = ''): HookRun {
+  return failClosed(`openmorals hit an internal error (${err instanceof Error ? err.message : String(err)}) and fails closed`, 'engine.error', unattended, stdinText);
 }
 
 /** Synchronous hook: the guards, the loop detector and the taint judge. It never calls the reviewer. */
@@ -659,7 +723,7 @@ export function runClaudeCodeHook(stdinText: string, opts: HookOptions = {}): Ho
     const pre = judgePre(stdinText, opts, unattended);
     return pre.kind === 'done' ? pre.run : finishPre(pre, pre.verdict, opts);
   } catch (err: unknown) {
-    return internalError(err, unattended);
+    return internalError(err, unattended, stdinText);
   }
 }
 
@@ -678,7 +742,8 @@ function recentContext(j: Judged): string {
 /**
  * The hook as the CLI runs it: runClaudeCodeHook, plus the independent reviewer when the bylaws
  * switch it on and the verdict is `ask`. The reviewer can only keep or tighten the verdict, a
- * failure keeps the `ask`, and in unattended runs it is skipped (an ask is already a deny there).
+ * failure keeps the `ask`, and in unattended runs and on PreSkillShellCommand it is skipped (an ask is already a deny or
+ * a block there).
  */
 export async function runClaudeCodeHookReviewed(stdinText: string, opts: ReviewedHookOptions = {}): Promise<HookRun> {
   let unattended = opts.unattended === true;
@@ -697,11 +762,12 @@ export async function runClaudeCodeHookReviewed(stdinText: string, opts: Reviewe
     if (pre.kind === 'done') return pre.run;
     let verdict = pre.verdict;
     const cfg = pre.effective.reviewer;
-    if (pre.bylaws.ok && cfg.enabled && verdict.decision === 'ask' && !unattended) {
+    // On PreSkillShellCommand an ask is already a block, so the reviewer is not asked (0.59.0).
+    if (pre.bylaws.ok && cfg.enabled && verdict.decision === 'ask' && !unattended && !pre.skillShell) {
       verdict = (await reviewVerdict(maskAction(pre.action, namedDetectors(pre.effective.rules)), verdict, cfg, { env, provider: opts.reviewProvider, context: recentContext(pre) })).verdict;
     }
     return finishPre(pre, verdict, opts);
   } catch (err: unknown) {
-    return internalError(err, unattended);
+    return internalError(err, unattended, stdinText);
   }
 }

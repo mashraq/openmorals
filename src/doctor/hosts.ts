@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { hostCapability, type HostId } from '../hosts/capabilities.js';
+import { FAIL_CLOSED_EVENTS } from '../init.js';
 import { isObj, readJson, readText, safe } from './read.js';
 import type { DoctorCheck } from './index.js';
 
@@ -376,7 +377,8 @@ function inLayout(original: string, value: unknown): string {
 
 /**
  * `openmorals doctor --fix`: sets each host's own fail-closed switch on the OpenMorals hooks in this project's files
- * (Claude Code `onFailure: "block"` on PreToolUse and UserPromptSubmit; Grok Build `failClosed: true` on the same two).
+ * (Claude Code `onFailure: "block"` on PreToolUse, UserPromptSubmit and PreSkillShellCommand; Grok Build
+ * `failClosed: true` on PreToolUse and UserPromptSubmit). It adds no hook: `openmorals init` adds a missing one.
  * Never touches another hook, a user file, managed settings or a file reached through a link. Each changed file is first
  * copied to `<file>.openmorals-backup-<time>`; a file it leaves alone is named in `skipped` with the reason.
  */
@@ -387,9 +389,9 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
   const userSettings = realOrSelf(guard.userSettings);
   const userGrok = realOrSelf(join(guard.home, '.grok'));
   const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
-  const targets: { file: string; set: (h: Record<string, unknown>) => boolean; match: RegExp }[] = [
-    ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, match: claudeOurs, set: (h: Record<string, unknown>): boolean => (h['onFailure'] === 'block' ? false : ((h['onFailure'] = 'block'), true)) })),
-    ...grokHookFiles(dir).map((file) => ({ file, match: OURS, set: (h: Record<string, unknown>): boolean => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)) })),
+  const targets: { file: string; events: readonly string[]; set: (h: Record<string, unknown>) => boolean; match: RegExp }[] = [
+    ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, events: FAIL_CLOSED_EVENTS, match: claudeOurs, set: (h: Record<string, unknown>): boolean => (h['onFailure'] === 'block' ? false : ((h['onFailure'] = 'block'), true)) })),
+    ...grokHookFiles(dir).map((file) => ({ file, events: GROK_FAIL_EVENTS, match: OURS, set: (h: Record<string, unknown>): boolean => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)) })),
   ];
   for (const t of targets) {
     if (!existsSync(t.file)) continue;
@@ -417,7 +419,7 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
       skipped.push({ file: t.file, why: 'it is not valid JSON' });
       continue;
     }
-    const changed = setOnOurs(value, GROK_FAIL_EVENTS, t.match, t.set);
+    const changed = setOnOurs(value, t.events, t.match, t.set);
     if (changed.length === 0) continue;
     if (/\d{16,}/.test(outsideStrings(text))) {
       skipped.push({ file: t.file, why: 'it holds a number too long to write back exactly' });
