@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.62.0
+  npm install -g openmorals@0.63.0
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -251,7 +251,7 @@ openmorals guidance --file CLAUDE.md   # or GEMINI.md; --remove takes the block 
 
 This writes your bylaws as plain instructions between `<!-- openmorals:begin -->` and `<!-- openmorals:end -->`, and never touches text outside the block. An agent that knows the rules asks less and wastes fewer calls hitting guards.
 
-**Daily guidance (0.29.0), advice only, not checked.** For documents, online forms, email and links, `openmorals init --pack daily` writes six short always-on lines into `CLAUDE.md` (779 characters, about 195 tokens per model call) and three skills into `.claude/skills/` (a one-line description each, about 35 to 38 tokens, and a body of about 225 to 274 tokens only when used). With `guidance: { first_activity: true }` in your own user-level file, the Claude Code hook adds an activity's guidance once per session, on its first allowed call. It is text for the agent: openmorals does not check that the agent follows it, and `openmorals packs show daily` says which lines a guard also checks. Nothing is written or sent unless you choose it. Details, sizes and how to remove each part: [docs/daily.md](docs/daily.md); the 29 risks it covers and what is checked for each: [docs/daily-risks.md](docs/daily-risks.md).
+**Daily guidance (0.29.0), advice only, not checked.** For documents, online forms, email and links, `openmorals init --pack daily` writes six short always-on lines into `CLAUDE.md` (779 characters, about 195 tokens per model call) and three skills into `.claude/skills/` (`.agents/skills/` for Codex, Gemini CLI and opencode since 0.63.0; a one-line description each, about 35 to 38 tokens, and a body of about 225 to 274 tokens only when used). With `guidance: { first_activity: true }` in your own user-level file, the Claude Code hook adds an activity's guidance once per session, on its first allowed call. It is text for the agent: openmorals does not check that the agent follows it, and `openmorals packs show daily` says which lines a guard also checks. Nothing is written or sent unless you choose it. Details, sizes and how to remove each part: [docs/daily.md](docs/daily.md); the 29 risks it covers and what is checked for each: [docs/daily-risks.md](docs/daily-risks.md).
 
 ## Packs
 

@@ -150,10 +150,59 @@ export function dailyInstructionsFile(agent: string): string {
 
 export type DailyInstall = { ok: true; lines: string[] } | { ok: false; error: string; lines: string[] };
 
+const CLAUDE_SKILLS = '.claude/skills';
+const SHARED_SKILLS = '.agents/skills';
+
+/**
+ * The project folder `init` writes the three skills into for each agent (0.63.0), or null where it writes none. Codex,
+ * Gemini CLI and opencode read `.agents/skills/` in the project (each vendor's documentation, read 8 Dec 2026; not
+ * live-checked). OpenClaw reads it only in its own workspace folder, which is not the project.
+ */
+export function skillsFolder(agent: string): string | null {
+  if (agent === 'claude-code') return CLAUDE_SKILLS;
+  if (agent === 'codex' || agent === 'gemini-cli' || agent === 'opencode') return SHARED_SKILLS;
+  return null;
+}
+
+/**
+ * Agents that read both `.claude/skills/` and `.agents/skills/` in a project, so may list a skill held in both twice
+ * (each vendor's documentation, read 8 Dec 2026; not live-checked).
+ */
+export const READS_BOTH_SKILL_FOLDERS: readonly string[] = ['Cursor', 'Devin', 'GitHub Copilot', 'opencode', 'Amp', 'goose'];
+
+/** The first folder on the way from `dir` to `dir/rel` that is a link, or null (a missing folder ends the walk). */
+function linkedPart(dir: string, rel: string): string | null {
+  let cur = dir;
+  for (const part of rel.split('/')) {
+    cur = path.join(cur, part);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      return null;
+    }
+    if (st.isSymbolicLink()) return cur;
+  }
+  return null;
+}
+
+/** True when every one of the three skill folders under `root` carries the openmorals mark. */
+function holdsOurSkills(root: string): boolean {
+  return DAILY_ACTIVITIES.every((a) => {
+    const readme = path.join(root, a.skill, 'README.md');
+    try {
+      return fs.lstatSync(readme).isFile() && fs.readFileSync(readme, 'utf8').includes(GENERATED_MARK);
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * What `openmorals init` writes for a pack with daily guidance (0.29.0), and only then: the tier 0 block in the agent's
- * instructions file, and for Claude Code the three skills under `.claude/skills/`. Returns the lines `init` prints, each
- * size measured from the text written.
+ * instructions file, and the three skills in the project folder the agent reads them from: `.claude/skills/` for Claude
+ * Code, and since 0.63.0 `.agents/skills/` for Codex, Gemini CLI and opencode. A folder on the way that is a link is
+ * refused. Returns the lines `init` prints, each size measured from the text written.
  */
 export function installDaily(dir: string, agent: string, principles: readonly Principle[]): DailyInstall {
   const lines: string[] = [];
@@ -163,14 +212,21 @@ export function installDaily(dir: string, agent: string, principles: readonly Pr
   const w = writeGuidanceBlock(file, t0.text);
   if (!w.ok) return { ok: false, error: `${file}: ${w.message}; no guidance was written`, lines };
   lines.push(`${w.changed ? (w.created ? 'created' : 'updated') : 'kept'} the daily guidance block in ${file}: ${t0.text.length} characters, about ${estimateTokens(t0.text.length)} tokens re-sent with every model call`);
-  if (agent !== 'claude-code') {
-    lines.push(`skills are written for Claude Code only; for ${agent}, copy the skills folder of the openmorals package if your agent reads skills`);
+  const rel = skillsFolder(agent);
+  if (rel === null) {
+    lines.push(`skills are not written for ${agent}: ${agent} reads .agents/skills in its own workspace folder, not in this project; copy the skills folder of the openmorals package there if you want them`);
     return { ok: true, lines };
   }
-  const root = path.join(dir, '.claude', 'skills');
+  const link = linkedPart(dir, rel);
+  if (link !== null) return { ok: false, error: `${link} is a link; refusing to write skills through it; no skill was written`, lines };
+  const root = path.join(dir, ...rel.split('/'));
   const sk = writeSkills(root, renderSkills(principles), GENERATED_MARK);
   if (!sk.ok) return { ok: false, error: `${sk.message}; the other skills were ${sk.written.length > 0 ? 'partly ' : 'not '}written`, lines };
   const desc = DAILY_ACTIVITIES.map((a) => estimateTokens(a.description.length));
   lines.push(`${sk.written.length > 0 ? 'wrote' : 'kept'} ${DAILY_ACTIVITIES.length} skills in ${root} (${DAILY_ACTIVITIES.map((a) => a.skill).join(', ')}): descriptions about ${Math.min(...desc)}-${Math.max(...desc)} tokens each whenever skills are listed; a body only when used`);
+  const other = rel === CLAUDE_SKILLS ? SHARED_SKILLS : CLAUDE_SKILLS;
+  if (linkedPart(dir, other) === null && holdsOurSkills(path.join(dir, ...other.split('/')))) {
+    lines.push(`both ${CLAUDE_SKILLS} and ${SHARED_SKILLS} in ${dir} now hold the openmorals skills; agents that read both folders may list each skill twice: ${READS_BOTH_SKILL_FOLDERS.join(', ')} (from each vendor's documentation, not live-checked). Delete one copy if that matters to you`);
+  }
   return { ok: true, lines };
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { describe, it } from 'node:test';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { decideCall, runClaudeCodeHook, toActions } from '../src/adapters/claude-code.js';
@@ -14,6 +14,7 @@ import {
   DAILY_ACTIVITIES,
   DESCRIPTION_MAX_CHARS,
   firstActivityText,
+  GENERATED_MARK,
   readDailyPrinciples,
   REFERENCE_MAX_CHARS,
   renderRepoFiles,
@@ -26,6 +27,7 @@ import {
   TIER0_MAX_CHARS,
   tierZero,
 } from '../src/guidance/index.js';
+import { READS_BOTH_SKILL_FOLDERS, skillsFolder } from '../src/guidance/shell.js';
 import { loosenings } from '../src/packs/compare.js';
 import { formatPackSummary, packSummary, readPackText } from '../src/packs/load.js';
 import { GUARD_NAMES, type Principle } from '../src/packs/schema.js';
@@ -449,12 +451,14 @@ describe('daily guidance: what init writes', () => {
     assert.equal(readFileSync(join(dir, '.claude', 'skills', 'openmorals-forms', 'SKILL.md'), 'utf8'), 'mine\n');
   });
 
-  it('init --agent codex --pack daily writes tier 0 into AGENTS.md and no skills', () => {
+  it('init --agent codex --pack daily writes tier 0 into AGENTS.md and the three skills into .agents/skills, none into .claude/skills', () => {
     const dir = tempDir('d7-init-codex');
     const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(readFileSync(join(dir, 'AGENTS.md'), 'utf8').includes('## Safety rules (openmorals)'));
     assert.equal(existsSync(join(dir, '.claude', 'skills')), false);
+    assertSharedSkills(dir);
+    assert.match(r.stdout, /wrote 3 skills in .*\.agents[\\/]skills/);
   });
 
   it('guidance --remove takes the daily block out again, leaving the person\'s text', () => {
@@ -466,4 +470,125 @@ describe('daily guidance: what init writes', () => {
     assert.equal(readFileSync(join(dir, 'CLAUDE.md'), 'utf8').includes('openmorals:begin'), false);
     assert.ok(readFileSync(join(dir, 'CLAUDE.md'), 'utf8').includes('# Mine'));
   });
+
+  it('init --agent gemini-cli --pack daily writes tier 0 into GEMINI.md and the three skills into .agents/skills', () => {
+    const dir = tempDir('p2-init-gemini');
+    const r = cli(['init', dir, '--agent', 'gemini-cli', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(readFileSync(join(dir, 'GEMINI.md'), 'utf8').includes('## Safety rules (openmorals)'));
+    assert.equal(existsSync(join(dir, '.claude', 'skills')), false);
+    assertSharedSkills(dir);
+  });
+
+  it('init --agent opencode --pack daily writes the three skills into .agents/skills', () => {
+    const dir = tempDir('p2-init-opencode');
+    const r = cli(['init', dir, '--agent', 'opencode', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assertSharedSkills(dir);
+  });
+
+  it('init --agent openclaw --pack daily writes no skills into the project and says why', () => {
+    const dir = tempDir('p2-init-openclaw');
+    const r = cli(['init', dir, '--agent', 'openclaw', '--pack', 'daily', '--no-hook'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(join(dir, '.agents')), false);
+    assert.equal(existsSync(join(dir, '.claude', 'skills')), false);
+    assert.match(r.stdout, /openclaw reads \.agents\/skills in its own workspace folder/);
+  });
+
+  it('a second init into .agents/skills changes nothing and says kept', () => {
+    const dir = tempDir('p2-init-again');
+    assert.equal(cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home).status, 0);
+    const before = snapshot(join(dir, '.agents'));
+    const again = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /kept 3 skills in .*\.agents[\\/]skills/);
+    assert.deepEqual(snapshot(join(dir, '.agents')), before);
+  });
+
+  it('a folder of the same name in .agents/skills that openmorals did not write is left alone', () => {
+    const dir = tempDir('p2-init-foreign');
+    mkdirSync(join(dir, '.agents', 'skills', 'openmorals-forms'), { recursive: true });
+    writeFileSync(join(dir, '.agents', 'skills', 'openmorals-forms', 'SKILL.md'), 'mine\n');
+    const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /openmorals-forms exists and was not written by openmorals; it was left as it is/);
+    assert.deepEqual(snapshot(join(dir, '.agents', 'skills', 'openmorals-forms')), { 'SKILL.md': 'mine\n' });
+  });
+
+  it('the person\'s own skills in .agents/skills are not touched', () => {
+    const dir = tempDir('p2-init-own');
+    mkdirSync(join(dir, '.agents', 'skills', 'release-notes'), { recursive: true });
+    writeFileSync(join(dir, '.agents', 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: mine\n---\nMine.\n');
+    const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(snapshot(join(dir, '.agents', 'skills', 'release-notes')), { 'SKILL.md': '---\nname: release-notes\ndescription: mine\n---\nMine.\n' });
+    assertSharedSkills(dir);
+  });
+
+  it('a skill folder in .agents/skills that is a link is refused, and nothing is written where it points', { skip: process.platform === 'win32' }, () => {
+    const dir = tempDir('p2-init-linked-skill');
+    const outside = tempDir('p2-outside-skill');
+    mkdirSync(join(dir, '.agents', 'skills'), { recursive: true });
+    symlinkSync(outside, join(dir, '.agents', 'skills', 'openmorals-documents'));
+    const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /openmorals-documents exists and is not a folder/);
+    assert.deepEqual(readdirSync(outside), []);
+  });
+
+  it('a .agents or .agents/skills folder that is a link is refused, and nothing is written where it points', { skip: process.platform === 'win32' }, () => {
+    for (const linked of ['.agents', join('.agents', 'skills')]) {
+      const dir = tempDir('p2-init-linked-root');
+      const outside = tempDir('p2-outside-root');
+      mkdirSync(join(dir, '.agents'), { recursive: true });
+      if (linked !== '.agents') symlinkSync(outside, join(dir, linked));
+      else {
+        rmSync(join(dir, '.agents'), { recursive: true });
+        symlinkSync(outside, join(dir, '.agents'));
+      }
+      const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+      assert.equal(r.status, 1, linked);
+      assert.match(r.stderr, /is a link; refusing to write skills through it/, linked);
+      assert.deepEqual(readdirSync(outside), [], linked);
+    }
+  });
+
+  it('when both .claude/skills and .agents/skills hold the skills, init says so and names the agents that read both', () => {
+    const dir = tempDir('p2-init-both');
+    const first = cli(['init', dir, '--pack', 'daily'], dir, home);
+    assert.equal(first.status, 0, first.stderr);
+    assert.doesNotMatch(first.stdout, /read both/);
+    const r = cli(['init', dir, '--agent', 'codex', '--pack', 'daily'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /both \.claude\/skills and \.agents\/skills .* now hold the openmorals skills/);
+    for (const name of READS_BOTH_SKILL_FOLDERS) assert.ok(r.stdout.includes(name), name);
+    assert.match(r.stdout, /not live-checked/);
+    const back = cli(['init', dir, '--pack', 'daily'], dir, home);
+    assert.match(back.stdout, /read both/);
+  });
+
+  it('the folder each agent gets its skills in', () => {
+    assert.deepEqual(['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw'].map((a) => skillsFolder(a)), ['.claude/skills', '.agents/skills', '.agents/skills', '.agents/skills', null]);
+  });
 });
+
+/** The three skills, exactly as rendered, under DIR/.agents/skills. */
+function assertSharedSkills(dir: string): void {
+  for (const a of DAILY_ACTIVITIES) {
+    assert.equal(readFileSync(join(dir, '.agents', 'skills', a.skill, 'SKILL.md'), 'utf8'), skillFile(principles(), a));
+    assert.ok(readFileSync(join(dir, '.agents', 'skills', a.skill, 'README.md'), 'utf8').includes(GENERATED_MARK));
+    assert.equal(existsSync(join(dir, '.agents', 'skills', a.skill, 'references', 'risks.md')), a.references);
+  }
+}
+
+/** Every file under a folder with its text, by relative path, for byte-for-byte comparisons. */
+function snapshot(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const full = join(e.parentPath, e.name);
+    out[relative(root, full).split(sep).join('/')] = readFileSync(full, 'utf8');
+  }
+  return out;
+}

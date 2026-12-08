@@ -134,8 +134,11 @@ const COMMAND_USAGE: Readonly<Record<string, string>> = {
       --hook-command to use.
       --pack daily also writes the daily guidance (advice only, not checked): a
       short always-on block in DIR/CLAUDE.md (AGENTS.md, or GEMINI.md for
-      gemini-cli) and, for Claude Code, three skills in DIR/.claude/skills/. No
-      other init writes them.`,
+      gemini-cli) and three skills: in DIR/.claude/skills/ for Claude Code, in
+      DIR/.agents/skills/ for codex, gemini-cli and opencode (none for openclaw,
+      which reads that folder in its own workspace). A folder of the same name
+      that openmorals did not write, or a folder on the way that is a link, is
+      left alone. No other init writes them.`,
   sandbox: `  openmorals sandbox plan [--json] [--platform darwin|linux|win32]
       Print the OS sandbox the bylaws describe: a Seatbelt profile on macOS,
       bubblewrap arguments on Linux, a written plan on Windows, and srt settings.

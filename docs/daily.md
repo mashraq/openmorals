@@ -11,7 +11,7 @@ Source: [`packs/daily.yaml`](../packs/daily.yaml) (every line), [`src/guidance/d
 | Tier | What | When the agent gets it | Written or sent by |
 |---|---|---|---|
 | 0 | Six short lines in a marked block of `CLAUDE.md` (`AGENTS.md`, or `GEMINI.md` for Gemini CLI) | with every model call, as part of the instructions file | `openmorals init --pack daily`, or `openmorals guidance --daily` |
-| 1 | Three skills: `openmorals-documents`, `openmorals-forms`, `openmorals-email-and-links` | the one-line description whenever the host lists skills; the body when the agent decides the task matches | `openmorals init --pack daily` (Claude Code: `.claude/skills/`); for another host, copy [`skills/`](../skills/) where it reads skills |
+| 1 | Three skills: `openmorals-documents`, `openmorals-forms`, `openmorals-email-and-links` | the one-line description whenever the host lists skills; the body when the agent decides the task matches | `openmorals init --pack daily` (Claude Code: `.claude/skills/`; since 0.63.0 Codex, Gemini CLI and opencode: `.agents/skills/`); for another host, copy [`skills/`](../skills/) where it reads skills |
 | 1b | The same body as the matching skill, added to the agent's context by the hook | once per activity per session, on the first call of that activity the hook allows | the Claude Code hook, only with `guidance: { first_activity: true }` in your user-level file |
 | 2 | The risk list, `references/risks.md` in the forms and email skills | only when the skill tells the agent to open it ("if something looks wrong") | with the skills |
 
@@ -49,9 +49,10 @@ The design estimate before building was about 210 tokens per call for tier 0 and
 
 ## Turning it on and off
 
-- **On, for a project:** `openmorals init --pack daily` writes the pack as `openmorals.yaml`, the tier 0 block into `CLAUDE.md` (merged into a marked block; your own text is never touched), and the three skills into `.claude/skills/`. With `--agent codex`, `opencode` or `openclaw` the block goes into `AGENTS.md`, with `--agent gemini-cli` into `GEMINI.md`, and no skills are written. A skill folder of the same name that openmorals did not write is left alone and `init` says so. No other `init` writes any of this.
+- **On, for a project:** `openmorals init --pack daily` writes the pack as `openmorals.yaml`, the tier 0 block into `CLAUDE.md` (merged into a marked block; your own text is never touched), and the three skills into `.claude/skills/`. With `--agent codex`, `opencode` or `openclaw` the block goes into `AGENTS.md`, with `--agent gemini-cli` into `GEMINI.md`. Since 0.63.0 `--agent codex`, `gemini-cli` and `opencode` write the three skills into `.agents/skills/`, the project folder many agents read skills from; `--agent openclaw` writes none, because OpenClaw reads that folder in its own workspace and not in the project. A skill folder of the same name that openmorals did not write is left alone and `init` says so; a `.agents`, `.agents/skills`, `.claude` or `.claude/skills` folder that is a link is refused, and nothing is written through it. A second run changes nothing. No other `init` writes any of this.
+- **Which agents read `.agents/skills/` in a project**, by each vendor's documentation page read 8 Dec 2026, not live-checked: Codex, Gemini CLI, Cursor, Devin (and Windsurf), GitHub Copilot, Roo Code, opencode, Amp, Zed, OpenHands, goose, Mistral Vibe (trusted folders only), Factory Droid, Antigravity, Junie (trusted projects only) and Pi. Claude Code, Cline and Kiro do not read it. Cursor, Devin, GitHub Copilot, opencode, Amp and goose read both `.claude/skills/` and `.agents/skills/`, so when both hold the skills they may list each one twice; `init` says so when it leaves both folders holding them.
 - **Tier 0 only:** `openmorals guidance --daily --file CLAUDE.md` writes or refreshes the block.
-- **Off:** `openmorals guidance --file CLAUDE.md --remove` takes the block out; delete the `.claude/skills/openmorals-*` folders to remove the skills.
+- **Off:** `openmorals guidance --file CLAUDE.md --remove` takes the block out; delete the `.claude/skills/openmorals-*` and `.agents/skills/openmorals-*` folders to remove the skills.
 - **First-activity guidance:** in your user-level file (`$OPENMORALS_HOME/openmorals.yaml`, else your config folder):
 
   ```yaml
