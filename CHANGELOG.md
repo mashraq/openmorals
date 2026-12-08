@@ -2,6 +2,26 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.62.0 (2026-12-08)
+
+The learn guard now knows the skill, sub-agent and memory folders of more agents. Some of these agents write skills and memory notes by themselves (Qwen Code's `/learn`, OpenClaw's Skill Workshop), and until now nothing asked when an agent wrote there. Built from each agent's documentation (read 8 Dec 2026; the page for each folder is named beside it in `src/guards/learn.ts`) and not run live. No rule changes for the paths guarded before; every 0.61.0 case row decides as before.
+
+### Added
+- **More skill and sub-agent folders**, in the project and the home folder. A file written there is scanned as one under `.claude/skills/` is: a critical finding is refused, another finding asks, and a write from the shell asks. The reason names the kind of file.
+  - Cursor `.cursor/skills/`, `.cursor/agents/`; Grok Build `.grok/skills/`, `.grok/agents/`; Devin `.devin/skills/`, `.windsurf/skills/`, `~/.config/devin/skills/`; GitHub Copilot `.github/skills/`, `.github/agents/`, `~/.copilot/skills/`, `~/.copilot/agents/`; Kiro `.kiro/skills/`, `.kiro/agents/`; Cline `.cline/skills/`, `.clinerules/skills/` (before, a script there was scanned only as a rules file); Roo Code `.roo/skills/`; opencode `.opencode/skills/`, `.opencode/agents/`, `~/.config/opencode/skills/`, `~/.config/opencode/agents/`; Amp `~/.config/agents/skills/`, `~/.config/amp/skills/`; OpenHands `.openhands/skills/`, `.openhands/microagents/`; goose `.goose/skills/`; Mistral Vibe `.vibe/skills/`, `.vibe/agents/`; Qwen Code `.qwen/skills/` (where `/learn` writes a skill), `.qwen/agents/`; Factory Droid `.factory/skills/`, `.agent/skills/`, `.factory/droids/`; Antigravity `.agents/agents/`, `~/.gemini/config/skills/`, `~/.gemini/config/agents/`; Junie `.junie/skills/`; Codex `.codex/agents/`.
+  - OpenClaw: `skills/` and `workshop-skills/` folders below a `.openclaw` or `.openclaw-<profile>` folder (the workspace's skills and those the Skill Workshop keeps). A bare `skills/` folder elsewhere does not count.
+- **Memory folders outside `.claude`**: Codex's `~/.codex/memories/` and `~/.codex/memories_v2/`, Qwen Code's `memory` folder under `.qwen/` (`~/.qwen/projects/<project>/memory/`), Kiro Crew's `~/.kiro/crew/workspace/memory/`, and OpenClaw's `memory/` folder and `DREAMS.md` below a `.openclaw` folder. A note written there is scanned for hidden instructions and for a line that sends secrets out or downloads and runs code, which asks; a write from the shell asks.
+- 99 rows in `cases/learn.cases.yaml` (46 caught, 53 that allow: for each folder a look-alike such as `src/skills/index.ts`, `docs/qwen/skills.md`, `src/memory/cache.ts`, `opencode/skills/` without `.config`, `.openclawish/`, a bare `skills/` folder in a project, plus reads and ordinary skill scripts and notes). Written first: all 46 caught rows failed before the change. A unit test checks each folder, 22 look-alikes and that the reason names the kind.
+
+### Changed
+- `docs/learn.md` lists the new folders and, under what it misses, the folders left out. `docs/product/features.md` names them in the learn row. The pack pages count the 53 new benign rows (905 in all, in `docs/product/who-its-for.md`), and the pack sheets are regenerated. No pack asks on any of them: laid over the benign rows of the other files, every pack asks or refuses on as many rows as in 0.61.0 (for example `information-security` on 5 of 842, `strict` on 57 of 863), and `openmorals eval` counts 0 false alarms on 905 benign rows, as it counted 0 on 852.
+- Two tests that judge every row of the other case files with and without the write's content now leave out the one row that writes into a folder the learn guard watches (the self-protect row that writes a Factory droid, `.factory/droids/`), because the learn guard judges such a write on its content by design. The list of rows left out is pinned in both tests.
+
+### Not covered
+- **Not run live.** That each agent loads skills, sub-agents and memory from these folders is from its documentation.
+- **Folders set in an agent's own settings** (`CODEX_HOME` elsewhere, an OpenClaw workspace outside `.openclaw`, extra skill paths in Grok Build, Qwen Code, OpenClaw and Amp), Gemini CLI's private memory folder (its documentation does not say where it is), memory kept on a server, Roo Code's per-mode folders, a bare `skills/` folder in a project, and these agents' command, workflow and instruction files. The list is in `docs/learn.md`.
+- **Writes made outside the agent.** The guard sees only what the agent does; a skill or memory note another program writes is not checked.
+
 ## 0.61.0 (2026-12-08)
 
 The self-protect and learn guards now cover the folders an agent host loads hooks, skills and sub-agents from that they did not cover before. Built from each host's documentation (the pages are named below, read 26 Nov 2026) and not run live. No rule changes for the paths guarded before; every 0.60.0 case row decides as before.

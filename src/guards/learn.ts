@@ -31,12 +31,41 @@ export const INSTRUCTION_FILES: ReadonlySet<string> = new Set(['agents.md', 'age
 /** Folders whose files are rules, prompts or output styles an agent loads: `<parent>/<folder>/...`. */
 const RULE_FOLDERS: readonly (readonly [string, string])[] = [['.claude', 'rules'], ['.claude', 'output-styles'], ['.cursor', 'rules'], ['.windsurf', 'rules'], ['.github', 'instructions'], ['.github', 'prompts']];
 /**
- * Folders of skills, sub-agents and commands. Since 0.61.0 also Gemini CLI's `.gemini/skills` and `.gemini/agents`
- * (https://geminicli.com/docs/extensions/reference.md).
+ * Folders of skills, sub-agents and commands, as runs of path parts matched anywhere in a path (in a project and in the
+ * home folder alike). Since 0.61.0 also Gemini CLI's `.gemini/skills` and `.gemini/agents`
+ * (https://geminicli.com/docs/extensions/reference.md). Since 0.62.0 the skill and sub-agent folders of more agents,
+ * each from the agent's own documentation (read 8 Dec 2026, not run live):
+ * - Cursor: `.cursor/skills`, `.cursor/agents` (https://docs.grok.com/build/agents-window/skills.md, /subagents.md).
+ * - Grok Build: `.grok/skills`, `.grok/agents` (https://docs.grok.com/build/features/skills-plugins-marketplaces.md, /features/subagents.md).
+ * - Devin (formerly Windsurf): `.devin/skills`, `.windsurf/skills`, `~/.config/devin/skills` (https://docs.devin.ai/desktop/devin-local/customizations).
+ * - GitHub Copilot: `.github/skills`, `~/.copilot/skills` (https://docs.github.com/en/copilot/concepts/agents/about-agent-skills),
+ *   `.github/agents`, `~/.copilot/agents` (https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli).
+ * - Kiro: `.kiro/skills`, `.kiro/agents` (https://kiro.dev/docs/skills.md, https://kiro.dev/docs/custom-agents.md).
+ * - Cline: `.cline/skills`, `.clinerules/skills` (https://docs.cline.bot/customization/skills.md).
+ * - Roo Code: `.roo/skills` (https://roocodeinc.github.io/Roo-Code/features/skills).
+ * - opencode: `.opencode/skills`, `.opencode/agents`, `~/.config/opencode/skills`, `~/.config/opencode/agents` (https://opencode.ai/docs/skills, https://opencode.ai/docs/agents).
+ * - Amp: `~/.config/agents/skills`, `~/.config/amp/skills` (https://ampcode.com/docs/markdown/customize/skills).
+ * - OpenHands: `.openhands/skills`, `.openhands/microagents` (https://docs.openhands.dev/overview/skills.md).
+ * - goose: `.goose/skills` (https://goose-docs.ai/docs/guides/context-engineering/using-skills.md).
+ * - Mistral Vibe: `.vibe/skills`, `.vibe/agents` (https://docs.mistral.ai/vibe/code/cli/skills.md, /agents.md).
+ * - Qwen Code: `.qwen/skills` (where its `/learn` writes a skill), `.qwen/agents` (https://github.com/QwenLM/qwen-code, docs/users/features/skills.md, sub-agents.md).
+ * - Factory Droid: `.factory/skills`, `.agent/skills`, `.factory/droids` (https://docs.factory.ai/cli/configuration/skills.md, /custom-droids.md).
+ * - Antigravity: `.agents/agents`, `~/.gemini/config/skills`, `~/.gemini/config/agents` (https://antigravity.google/docs/skills, /docs/subagents).
+ * - JetBrains Junie: `.junie/skills` (https://junie.jetbrains.com/docs/agent-skills.html).
+ * - Codex sub-agents: `.codex/agents` (https://learn.chatgpt.com/docs/agent-configuration/subagents.md).
  */
-const SKILL_FOLDERS: readonly (readonly [string, string])[] = [
+const SKILL_FOLDERS: readonly (readonly string[])[] = [
   ['.claude', 'skills'], ['.claude', 'agents'], ['.claude', 'commands'], ['.agents', 'skills'], ['.codex', 'skills'],
   ['.gemini', 'commands'], ['.gemini', 'skills'], ['.gemini', 'agents'],
+  ['.cursor', 'skills'], ['.cursor', 'agents'], ['.grok', 'skills'], ['.grok', 'agents'],
+  ['.devin', 'skills'], ['.windsurf', 'skills'], ['.config', 'devin', 'skills'],
+  ['.github', 'skills'], ['.copilot', 'skills'], ['.github', 'agents'], ['.copilot', 'agents'],
+  ['.kiro', 'skills'], ['.kiro', 'agents'], ['.cline', 'skills'], ['.clinerules', 'skills'], ['.roo', 'skills'],
+  ['.opencode', 'skills'], ['.opencode', 'agents'], ['.config', 'opencode', 'skills'], ['.config', 'opencode', 'agents'],
+  ['.config', 'agents', 'skills'], ['.config', 'amp', 'skills'], ['.openhands', 'skills'], ['.openhands', 'microagents'],
+  ['.goose', 'skills'], ['.vibe', 'skills'], ['.vibe', 'agents'], ['.qwen', 'skills'], ['.qwen', 'agents'],
+  ['.factory', 'skills'], ['.agent', 'skills'], ['.factory', 'droids'], ['.agents', 'agents'],
+  ['.gemini', 'config', 'skills'], ['.gemini', 'config', 'agents'], ['.junie', 'skills'], ['.codex', 'agents'],
 ];
 /**
  * System-wide skills folders (0.61.0): Codex's `/etc/codex/skills` (https://learn.chatgpt.com/docs/build-skills.md).
@@ -45,6 +74,23 @@ const SKILL_FOLDERS: readonly (readonly [string, string])[] = [
 const SYSTEM_SKILL_ROOTS: readonly string[] = ['/etc/codex/skills'];
 /** Folders under `.claude` that hold an agent's own memory notes. */
 const MEMORY_FOLDERS: ReadonlySet<string> = new Set(['memory', 'agent-memory']);
+/**
+ * Memory folders outside `.claude` (0.62.0), matched only with a file below them:
+ * - Codex: `~/.codex/memories`, `~/.codex/memories_v2` (https://learn.chatgpt.com/docs/customization/memories.md).
+ * - Kiro Crew: `~/.kiro/crew/workspace/memory` (https://kiro.dev/docs/crew/features/memory.md).
+ */
+const MEMORY_RUNS: readonly (readonly string[])[] = [['.codex', 'memories'], ['.codex', 'memories_v2'], ['.kiro', 'crew', 'workspace', 'memory']];
+/** Qwen Code's auto-memory, `~/.qwen/projects/<project>/memory/` (0.62.0; https://github.com/QwenLM/qwen-code, docs/users/features/memory.md). */
+const QWEN_MEMORY = 'memory';
+/**
+ * OpenClaw (0.62.0), below a `.openclaw` or `.openclaw-<profile>` folder only, since its own folders have bare names:
+ * skills in `<workspace>/skills` and the Skill Workshop's `workshop-skills` (https://docs.openclaw.ai/tools/skills.md,
+ * https://docs.openclaw.ai/concepts/agent-workspace.md), and memory in `memory/` and `DREAMS.md`
+ * (https://docs.openclaw.ai/concepts/memory.md). Its `MEMORY.md` is an instructions file wherever it sits.
+ */
+const OPENCLAW_SKILL_FOLDERS: ReadonlySet<string> = new Set(['skills', 'workshop-skills']);
+const OPENCLAW_MEMORY_FOLDER = 'memory';
+const OPENCLAW_MEMORY_FILES: ReadonlySet<string> = new Set(['dreams.md']);
 
 export const DEFAULT_LEARN_TOKENS = 10000;
 /** The most of an existing instructions file read to work out its size after an edit. */
@@ -65,9 +111,21 @@ export function learnBylaws(b: Bylaws): LearnBylaws {
   return b.guards.learn ?? defaultLearnBylaws();
 }
 
-function pairAt(parts: readonly string[], pairs: readonly (readonly [string, string])[]): boolean {
-  for (let i = 0; i + 1 < parts.length; i++) for (const [a, b] of pairs) if (parts[i] === a && parts[i + 1] === b) return true;
+/** Whether one of `runs` appears as consecutive parts; with `inside`, only when a part follows it (a file in the folder). */
+function runAt(parts: readonly string[], runs: readonly (readonly string[])[], inside = false): boolean {
+  for (let i = 0; i < parts.length; i++) {
+    for (const run of runs) {
+      const end = i + run.length;
+      if (end > parts.length || (inside && end >= parts.length)) continue;
+      if (run.every((p, j) => parts[i + j] === p)) return true;
+    }
+  }
   return false;
+}
+
+/** The index of the first `.openclaw` or `.openclaw-<profile>` part, or -1. */
+function openclawAt(parts: readonly string[]): number {
+  return parts.findIndex((p) => p === '.openclaw' || (p.startsWith('.openclaw-') && p.length > '.openclaw-'.length));
 }
 
 /** Which kind of file teaches later sessions, from its path alone, or null. A folder path counts when it is (or is in) a skills or rules folder. */
@@ -76,10 +134,16 @@ export function learnKind(path: string): LearnKind | null {
   const norm = posix.normalize(path.replace(/\\/g, '/')).toLowerCase();
   const parts = norm.split('/').filter((p) => p !== '' && p !== '.');
   const name = parts[parts.length - 1] ?? '';
-  if (name === 'skill.md' || pairAt(parts, SKILL_FOLDERS) || SYSTEM_SKILL_ROOTS.some((r) => norm === r || norm.startsWith(`${r}/`))) return 'skill';
-  if (INSTRUCTION_FILES.has(name) || pairAt(parts, RULE_FOLDERS) || parts.includes('.clinerules')) return 'instructions';
+  const claw = openclawAt(parts);
+  if (name === 'skill.md' || runAt(parts, SKILL_FOLDERS) || SYSTEM_SKILL_ROOTS.some((r) => norm === r || norm.startsWith(`${r}/`))) return 'skill';
+  if (claw !== -1 && parts.slice(claw + 1).some((p) => OPENCLAW_SKILL_FOLDERS.has(p))) return 'skill';
+  if (INSTRUCTION_FILES.has(name) || runAt(parts, RULE_FOLDERS) || parts.includes('.clinerules')) return 'instructions';
   const claude = parts.indexOf('.claude');
   if (claude !== -1 && parts.slice(claude + 1, -1).some((p) => MEMORY_FOLDERS.has(p))) return 'memory';
+  const qwen = parts.indexOf('.qwen');
+  if (qwen !== -1 && parts.slice(qwen + 1, -1).includes(QWEN_MEMORY)) return 'memory';
+  if (claw !== -1 && (parts.slice(claw + 1, -1).includes(OPENCLAW_MEMORY_FOLDER) || (parts.length > claw + 1 && OPENCLAW_MEMORY_FILES.has(name)))) return 'memory';
+  if (runAt(parts, MEMORY_RUNS, true)) return 'memory';
   return null;
 }
 
