@@ -14,6 +14,7 @@ import { actionTexts, decide, ruleOutcome, unknownNote } from '../src/engine.js'
 import { ACTION_TEXT_MAX_BYTES, withoutContent } from '../src/inbound/outbound.js';
 import type { ContentHost } from '../src/inbound/outbound.js';
 import { loosenings, tighten } from '../src/packs/compare.js';
+import { learnTarget } from '../src/guards/learn.js';
 import { auditLogPath } from '../src/paths.js';
 import { MAX_CONTENT_PATTERN_CHARS, MAX_CONTENT_STEPS, compileContentPattern } from '../src/rules/pattern.js';
 import { EMPTY_MEMORY, recordAction, taintContext } from '../src/session.js';
@@ -319,7 +320,11 @@ describe('0.15.0 decides every existing row as 0.14.0 did when no content rule i
   const rows = files.flatMap((f) => f.cases.map((c, i) => ({ f, c, i })));
   it('with and without the carried write content, every guard case row gets the same verdict', () => {
     let carried = 0;
+    const learnRows: string[] = [];
+    // A write into a file the learn guard watches is judged on what it adds, and asked about (learn.unseen) when the
+    // host passes nothing, by design, so such a row is left out here; the list is pinned so it cannot grow unseen.
     for (const { f, c, i } of rows) {
+      if (c.actions.some((a) => learnTarget(a) !== null)) { learnRows.push(`${f.file}#${i + 1}`); continue; }
       const load = validateBylaws(c.bylaws, `${f.file}#${i + 1}`);
       assert.ok(load.ok);
       assert.ok(!load.bylaws.rules.some((r) => r.match.content !== undefined), `${f.file}#${i + 1} has a content rule`);
@@ -327,6 +332,7 @@ describe('0.15.0 decides every existing row as 0.14.0 did when no content rule i
       assert.deepEqual(decideCall(c.tool, c.actions, load, c.state, undefined, c.where), decideCall(c.tool, c.actions.map(withoutContent), load, c.state, undefined, c.where), `${f.file}#${i + 1}`);
     }
     assert.ok(carried >= 10, `only ${carried} rows carry write content, so the comparison proves little`);
+    assert.deepEqual(learnRows, ['self-protect.cases.yaml#144'], 'rows here that write a file the learn guard watches (a Factory droid since 0.62.0); move a new one to the learn rows or add it here');
   });
   it('adding a content rule that matches nothing changes no verdict on any row', () => {
     const never = { id: 'never-matches', match: { content: 'zz-never-in-any-row-4471' }, decision: 'deny', reason: 'never' };

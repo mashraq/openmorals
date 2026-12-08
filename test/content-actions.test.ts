@@ -13,6 +13,7 @@ import { DEFAULT_BYLAWS, validateBylaws } from '../src/bylaws.js';
 import { judgeAgentMessage } from '../src/inbound/policy.js';
 import { ACTION_TEXT_MAX_BYTES, MESSAGE_TOOLS, argsText, contentAction, messageText, withoutContent } from '../src/inbound/outbound.js';
 import type { ContentHost } from '../src/inbound/outbound.js';
+import { learnTarget } from '../src/guards/learn.js';
 import { auditLogPath } from '../src/paths.js';
 import { EMPTY_MEMORY, sessionFindings, taintContext } from '../src/session.js';
 import { judge as taintJudge, reduceTaint } from '../src/taint/index.js';
@@ -257,7 +258,11 @@ describe('0.14.0 allows nothing that 0.13.0 asked about (every guard case row)',
   const rows = files.flatMap((f) => f.cases.map((c, i) => ({ f, c, i })));
   it('the call judgement is identical with and without the carried text, for every row', () => {
     let carried = 0;
+    const learnRows: string[] = [];
+    // A write into a file the learn guard watches is judged on what it adds, and asked about (learn.unseen) when the
+    // host passes nothing, by design, so such a row is left out here; the list is pinned so it cannot grow unseen.
     for (const { f, c, i } of rows) {
+      if (c.actions.some((a) => learnTarget(a) !== null)) { learnRows.push(`${f.file}#${i + 1}`); continue; }
       const load = validateBylaws(c.bylaws, `${f.file}#${i + 1}`);
       assert.ok(load.ok);
       if (c.actions.some((a) => a.kind === 'other' && (a.args !== undefined || a.message !== undefined))) carried++;
@@ -266,6 +271,7 @@ describe('0.14.0 allows nothing that 0.13.0 asked about (every guard case row)',
       assert.deepEqual(now, before, `${f.file}#${i + 1}`);
     }
     assert.ok(carried >= 10, `only ${carried} rows carry text, so the comparison proves little`);
+    assert.deepEqual(learnRows, ['self-protect.cases.yaml#144'], 'rows here that write a file the learn guard watches (a Factory droid since 0.62.0); move a new one to the learn rows or add it here');
   });
   it('the session checks (loop detector, taint judge) give the same answer with and without the carried text', () => {
     const ctx = taintContext(CASE_CWD, DEFAULT_BYLAWS);
