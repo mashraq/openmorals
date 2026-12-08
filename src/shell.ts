@@ -870,24 +870,10 @@ function handleStage(
           break;
         }
         if (!w.startsWith('-') || w === '-') break;
-        if (w.startsWith('--')) {
-          const bare = w.slice(2).split('=')[0] ?? '';
-          const hits = WATCH_LONG.filter((o) => o.name.startsWith(bare));
-          const opt = hits.find((o) => o.name === bare) ?? (hits.length === 1 ? hits[0] : undefined);
-          if (opt?.name === 'exec') exec = true;
-          i += opt?.value === true && !w.includes('=') ? 2 : 1;
-          continue;
-        }
-        let needsValue = false;
-        for (let k = 1; k < w.length; k++) {
-          const c = w.charAt(k);
-          if (c === 'x') exec = true;
-          if (c === 'n' || c === 'q') {
-            needsValue = k === w.length - 1;
-            break;
-          }
-        }
-        i += needsValue ? 2 : 1;
+        const one = launcherOption(words, i, WATCH);
+        if (one.unknown !== null) ctx.opaque.push(`watch is given an option this check does not know (${one.unknown}), so the command it starts cannot be read`);
+        if (one.seen.includes('x') || one.seen.includes('exec')) exec = true;
+        i = one.next;
       }
       words = words.slice(i);
       // Joined, the words read the same as the program and its arguments unless one holds a space or a shell character.
@@ -931,10 +917,16 @@ function handleStage(
       emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
       return;
     }
-    if (name === 'nice' || name === 'ionice' || name === 'stdbuf' || name === 'caffeinate' || name === 'watch' || name === 'chrt' || name === 'taskset') {
+    // Each launcher reads its own options (0.70.0): a flag taken as having a value would hide the command after it
+    // (`caffeinate -i openmorals approve`), and an option not in its table asks, as its arity is not known here.
+    const launcher = LAUNCHERS.get(name);
+    if (launcher !== undefined) {
       via.push(name);
-      words = words.slice(skipOptions(words, 1, new Set(['-n', '-c', '-p', '-t', '-w', '-o', '-e', '-i', '--adjustment', '--interval'])));
-      if ((name === 'chrt' || name === 'taskset') && words.length > 0 && /^[\d,x-]+$/.test(words[0] ?? '')) words = words.slice(1);
+      const read = launcherOptions(words, launcher);
+      if (read.unknown !== null) ctx.opaque.push(`${name} is given an option this check does not know (${read.unknown}), so the command it starts cannot be read`);
+      words = words.slice(read.next);
+      if (name === 'taskset' && !read.seen.includes('p') && !read.seen.includes('pid')) words = words.slice(1);
+      if (name === 'chrt' && words.length > 0 && /^\d+$/.test(words[0] ?? '')) words = words.slice(1);
       continue;
     }
     if (name === 'timeout' && shell === 'posix') {
@@ -1168,24 +1160,161 @@ export function fromInterpreterText(c: SimpleCommand): boolean {
   return c.via.some((v) => INTERPRETERS.has(v.replace(/[\d.]+$/, '')));
 }
 
-const WATCH_LONG: readonly { name: string; value: boolean }[] = [
-  { name: 'beep', value: false },
-  { name: 'color', value: false },
-  { name: 'no-color', value: false },
-  { name: 'chgexit', value: false },
-  { name: 'differences', value: false },
-  { name: 'equexit', value: true },
-  { name: 'errexit', value: false },
-  { name: 'exec', value: false },
+/**
+ * The options of a program that starts the command after them (0.70.0). `flags` are short options with no value,
+ * `values` short options that take one (attached or the next word), `optional` short options whose value can only be
+ * attached; `long` the long options, any unique prefix of which getopt_long takes. `digits`: `-5` is an option (nice's
+ * old form). Sources: the macOS manuals of caffeinate, nice and stdbuf, and the util-linux and procps manuals of ionice,
+ * chrt, taskset and watch (man7.org, read 8 Dec 2026).
+ */
+interface LauncherTable {
+  readonly flags: string;
+  readonly values: string;
+  readonly optional?: string;
+  readonly long: readonly { name: string; value: boolean }[];
+  readonly digits?: boolean;
+}
+
+const HELP_LONG = [
   { name: 'help', value: false },
-  { name: 'interval', value: true },
-  { name: 'no-rerun', value: false },
-  { name: 'no-title', value: false },
-  { name: 'no-wrap', value: false },
-  { name: 'precise', value: false },
-  { name: 'shotsdir', value: true },
   { name: 'version', value: false },
-];
+] as const;
+
+const WATCH: LauncherTable = {
+  flags: 'bcCefgprtwxhv',
+  values: 'nqs',
+  optional: 'd',
+  long: [
+    { name: 'beep', value: false },
+    { name: 'color', value: false },
+    { name: 'no-color', value: false },
+    { name: 'chgexit', value: false },
+    { name: 'differences', value: false },
+    { name: 'equexit', value: true },
+    { name: 'errexit', value: false },
+    { name: 'exec', value: false },
+    { name: 'follow', value: false },
+    { name: 'interval', value: true },
+    { name: 'no-rerun', value: false },
+    { name: 'no-title', value: false },
+    { name: 'no-wrap', value: false },
+    { name: 'precise', value: false },
+    { name: 'shotsdir', value: true },
+    ...HELP_LONG,
+  ],
+};
+
+const LAUNCHERS: ReadonlyMap<string, LauncherTable> = new Map<string, LauncherTable>([
+  ['nice', { flags: '', values: 'n', long: [{ name: 'adjustment', value: true }, ...HELP_LONG], digits: true }],
+  [
+    'ionice',
+    {
+      flags: 'thV',
+      values: 'cnpPu',
+      long: [
+        { name: 'class', value: true },
+        { name: 'classdata', value: true },
+        { name: 'pid', value: true },
+        { name: 'pgid', value: true },
+        { name: 'uid', value: true },
+        { name: 'ignore', value: false },
+        ...HELP_LONG,
+      ],
+    },
+  ],
+  [
+    'stdbuf',
+    {
+      flags: '',
+      values: 'ioe',
+      long: [
+        { name: 'input', value: true },
+        { name: 'output', value: true },
+        { name: 'error', value: true },
+        ...HELP_LONG,
+      ],
+    },
+  ],
+  ['caffeinate', { flags: 'dimsu', values: 'tw', long: [] }],
+  ['watch', WATCH],
+  [
+    'chrt',
+    {
+      flags: 'ofrbideGORampvhV',
+      values: 'TPDUX',
+      long: [
+        { name: 'other', value: false },
+        { name: 'fifo', value: false },
+        { name: 'rr', value: false },
+        { name: 'batch', value: false },
+        { name: 'idle', value: false },
+        { name: 'deadline', value: false },
+        { name: 'ext', value: false },
+        { name: 'reclaim-grub', value: false },
+        { name: 'deadline-overrun', value: false },
+        { name: 'reset-on-fork', value: false },
+        { name: 'all-tasks', value: false },
+        { name: 'max', value: false },
+        { name: 'pid', value: false },
+        { name: 'verbose', value: false },
+        { name: 'sched-runtime', value: true },
+        { name: 'sched-period', value: true },
+        { name: 'sched-deadline', value: true },
+        { name: 'clamp-min', value: true },
+        { name: 'clamp-max', value: true },
+        ...HELP_LONG,
+      ],
+    },
+  ],
+  [
+    'taskset',
+    {
+      flags: 'acphV',
+      values: '',
+      long: [{ name: 'all-tasks', value: false }, { name: 'cpu-list', value: false }, { name: 'pid', value: false }, ...HELP_LONG],
+    },
+  ],
+]);
+
+/** Reads the one option word at `i` (which starts with "-" and is not "--"): the next index, the options named, and the first unknown one. */
+function launcherOption(words: readonly string[], i: number, table: LauncherTable): { next: number; seen: string[]; unknown: string | null } {
+  const w = words[i] ?? '';
+  const seen: string[] = [];
+  if (w.startsWith('--')) {
+    const bare = w.slice(2).split('=')[0] ?? '';
+    const hits = table.long.filter((o) => o.name.startsWith(bare));
+    const opt = hits.find((o) => o.name === bare) ?? (hits.length === 1 ? hits[0] : undefined);
+    if (opt === undefined || bare === '') return { next: i + 1, seen, unknown: w };
+    seen.push(opt.name);
+    return { next: i + (opt.value && !w.includes('=') ? 2 : 1), seen, unknown: null };
+  }
+  if (table.digits === true && /^-\d+$/.test(w)) return { next: i + 1, seen, unknown: null };
+  for (let k = 1; k < w.length; k++) {
+    const c = w.charAt(k);
+    seen.push(c);
+    if (table.values.includes(c)) return { next: i + (k === w.length - 1 ? 2 : 1), seen, unknown: null };
+    if ((table.optional ?? '').includes(c)) return { next: i + 1, seen, unknown: null };
+    if (!table.flags.includes(c)) return { next: i + 1, seen, unknown: `-${c}` };
+  }
+  return { next: i + 1, seen, unknown: null };
+}
+
+/** Reads a launcher's options from words[1]: the index of the first word after them, the options named, the first unknown one. */
+function launcherOptions(words: readonly string[], table: LauncherTable): { next: number; seen: string[]; unknown: string | null } {
+  let i = 1;
+  const seen: string[] = [];
+  let unknown: string | null = null;
+  while (i < words.length) {
+    const w = words[i] ?? '';
+    if (w === '--') return { next: i + 1, seen, unknown };
+    if (!w.startsWith('-') || w === '-') break;
+    const one = launcherOption(words, i, table);
+    seen.push(...one.seen);
+    unknown ??= one.unknown;
+    i = one.next;
+  }
+  return { next: i, seen, unknown };
+}
 
 /** script(1)'s short options that take a value: util-linux `-c -E -B -I -O -T -m -o`, BSD and macOS `-t -T`. */
 const SCRIPT_SHORT_VALUE = new Set(['c', 'E', 'B', 'I', 'O', 'T', 'm', 'o', 't']);

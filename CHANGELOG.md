@@ -2,6 +2,14 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.70.0 (2026-12-08)
+
+Repairs to the guards, the scanner and `openmorals loads`.
+
+### Changed
+- **Each launcher is read with its own options.** `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `chrt` and `taskset` shared one list of options that take a value, so a flag of one was read as taking the next word: `caffeinate -i openmorals approve ...` was judged as a command named `approve` and allowed. Each now has its own table, from its manual (the macOS manuals of `caffeinate`, `nice` and `stdbuf`; the util-linux and procps manuals of `ionice`, `chrt`, `taskset` and `watch`): `caffeinate -d -i -m -s -u` and `ionice -t` are flags, `chrt -T -P -D -U -X` and `watch -s` take a value, `taskset`'s first word after its options is always the mask (`0xff` was read as the command). An option a launcher's table does not know asks (`parser.opaque`), because what it takes is not known here. This applies to every guard, not only self-protect.
+- Tests first: 25 new rows in `cases/self-protect.cases.yaml` (17 ask, 8 allow) and two parser tests in `test/parser-hygiene.test.ts` (28 launcher lines and 6 unknown options). Against 0.69.0, 5 rows were missed (`caffeinate -i`, `ionice -t` twice, `chrt -i` with no priority, an unknown `caffeinate` option) and both parser tests failed; the other new ask rows were already asked through the reading of a program given `openmorals` and its words. Putting the shared list back turns those 5 rows and both parser tests red.
+
 ## 0.69.0 (2026-12-08)
 
 `openmorals loads` shows each agent's hooks and MCP servers, and an estimate of how many tokens its instruction files and skills take. Hooks are shown as events and counts, with whether the OpenMorals hook is among them and what the agent's documentation says happens when a hook fails or times out; MCP servers by name only. A hook's command and a server's command, arguments, environment and address are never shown. It also takes `--project`, `--home` and `--help`.
