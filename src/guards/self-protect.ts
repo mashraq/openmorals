@@ -24,7 +24,10 @@ export const GIT_HOOK_FILES: readonly RegExp[] = [
  * The hook and plugin settings of the agent hosts: where a hook such as openmorals' is switched on or off. Since 0.54.0
  * also the hook files of Grok Build (`.grok/hooks/`, which also reads `.claude/settings.json` and `.cursor/hooks.json`),
  * Cursor (`.cursor/hooks.json`) and Antigravity (`.agents/hooks.json`, `~/.gemini/config/hooks.json`), whose hooks
- * openmorals does not install but a person may wire it into by hand.
+ * openmorals does not install but a person may wire it into by hand. Since 0.60.0 the same for Copilot CLI
+ * (`.github/hooks/`, `.github/copilot/settings*.json`, `~/.copilot/hooks/`, `~/.copilot/settings.json`), Factory Droid
+ * (`.factory/settings*.json`, `.factory/hooks.json`, `.factory/hooks/`), Mistral Vibe (`.vibe/hooks.toml`), Kimi Code
+ * CLI (`~/.kimi-code/config.toml`) and Qwen Code (`.qwen/settings.json`), as each host's documentation names them.
  */
 export const AGENT_HOOK_FILES: readonly RegExp[] = [
   /(^|\/)\.claude\/settings(\.local)?\.json$/,
@@ -40,6 +43,13 @@ export const AGENT_HOOK_FILES: readonly RegExp[] = [
   /(^|\/)\.cursor\/hooks\.json$/,
   /(^|\/)\.agents\/hooks\.json$/,
   /(^|\/)\.gemini\/config\/hooks\.json$/,
+  /(^|\/)\.github\/hooks(\/|$)/,
+  /(^|\/)\.github\/copilot\/settings(\.local)?\.json$/,
+  /(^|\/)\.copilot\/(hooks(\/|$)|settings\.json$)/,
+  /(^|\/)\.factory\/(settings(\.local)?\.json$|hooks\.json$|hooks(\/|$))/,
+  /(^|\/)\.vibe\/hooks\.toml$/,
+  /(^|\/)\.kimi-code\/config\.toml$/,
+  /(^|\/)\.qwen\/settings\.json$/,
 ];
 
 const PROTECTED = [
@@ -48,7 +58,7 @@ const PROTECTED = [
   /(^|\/)\.openmorals(\/|$)/,
   // the config directory at its default places, whatever the environment of the hook says
   /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/,
-  // the hook and plugin configuration of the agent hosts (Claude Code, Codex, Gemini CLI, opencode, OpenClaw, Grok Build, Cursor, Antigravity)
+  // the hook and plugin configuration of the agent hosts (Claude Code, Codex, Gemini CLI, opencode, OpenClaw, Grok Build, Cursor, Antigravity, Copilot CLI, Factory Droid, Mistral Vibe, Kimi Code CLI, Qwen Code)
   ...AGENT_HOOK_FILES,
   // git hooks and hook managers (0.32.0): the checks git runs before a commit or push are a gate the agent must not edit
   ...GIT_HOOK_FILES,
@@ -606,7 +616,7 @@ function judgeCommand(c: SimpleCommand, s: Scope, cwds: readonly string[] = []):
 }
 
 
-// --- the guard's own folder and log (0.58.0, P-39) ------------------------------------------------------------------
+// --- the guard's own folder and log (0.58.0) ------------------------------------------------------------------
 
 /** The config folder where it is when OPENMORALS_HOME is not set: under the home folder (paths are lower case here). */
 const defaultConfigs = (s: Scope): string[] => s.homes.flatMap((h) => [`${h}/.config/openmorals`, `${h}/appdata/roaming/openmorals`]);

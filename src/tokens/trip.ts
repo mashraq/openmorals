@@ -4,7 +4,7 @@ import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, DISABLE_MONITOR_RULE } from '../
 import { STOPPED_RULE, stopSessions } from './stop.js';
 
 /**
- * The tripwire (0.57.0, P-42): a refusal that stops the session. A rule with `stop: true` that refuses a call, a
+ * The tripwire (0.57.0): a refusal that stops the session. A rule with `stop: true` that refuses a call, a
  * built-in refusal in `TRIP_RULES`, or the `guards.stop.after_denies`-th refusal of one session stops that session
  * exactly as `openmorals stop <session>` does: every later call is refused under `budget.stopped` until a person runs
  * `openmorals stop --clear <session>`. It only adds refusals; nothing already done is undone.

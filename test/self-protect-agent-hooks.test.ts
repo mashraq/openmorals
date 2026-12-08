@@ -23,6 +23,23 @@ describe('self-protect: the hook files of agents without an adapter (0.54.0)', (
     '/work/app/.agents/hooks.json',
     '/home/u/.gemini/config/hooks.json',
     'C:\\Users\\u\\.cursor\\hooks.json',
+    // Copilot CLI, Factory Droid, Mistral Vibe, Kimi Code CLI and Qwen Code (0.60.0)
+    '/work/app/.github/hooks/openmorals.json',
+    '/work/app/.github/copilot/settings.json',
+    '/work/app/.github/copilot/settings.local.json',
+    '/home/u/.copilot/hooks/guard.json',
+    '/home/u/.copilot/settings.json',
+    '/work/app/.factory/settings.json',
+    '/work/app/.factory/settings.local.json',
+    '/work/app/.factory/hooks.json',
+    '/work/app/.factory/hooks/hooks.json',
+    '/home/u/.factory/settings.json',
+    '/work/app/.vibe/hooks.toml',
+    '/home/u/.vibe/hooks.toml',
+    '/home/u/.kimi-code/config.toml',
+    '/work/app/.qwen/settings.json',
+    '/home/u/.qwen/settings.json',
+    'C:\\Users\\u\\.factory\\hooks.json',
   ];
   for (const p of hooked) {
     it(`asks before a write to ${p}`, () => {
@@ -33,7 +50,9 @@ describe('self-protect: the hook files of agents without an adapter (0.54.0)', (
       assert.match(v.reason, /an agent's hook or plugin settings, which can switch openmorals off/);
     });
   }
-  for (const p of ['/work/app/.cursor/rules/style.mdc', '/work/app/.agents/skills/x/SKILL.md', '/work/app/.grok/settings.json', '/work/app/.cursor/hooks.json.bak', '/work/app/my.grok/hooks/x']) {
+  for (const p of ['/work/app/.cursor/rules/style.mdc', '/work/app/.agents/skills/x/SKILL.md', '/work/app/.grok/settings.json', '/work/app/.cursor/hooks.json.bak', '/work/app/my.grok/hooks/x',
+    '/work/app/.github/workflows/ci.yml', '/work/app/.github/copilot-instructions.md', '/work/app/.github/copilot/notes.md', '/home/u/.copilot/config.json',
+    '/work/app/.factory/droids/reviewer.md', '/work/app/.factory/settings.json.bak', '/work/app/.vibe/config.toml', '/home/u/.kimi-code/history.json', '/work/app/.qwen/QWEN.md', '/work/app/x.qwen/settings.json']) {
     it(`leaves ${p} alone`, () => assert.equal(isProtectedPath(p), false, p));
   }
   it('git hooks keep their own reason', () => {
@@ -50,6 +69,6 @@ describe('self-protect: the hook files of agents without an adapter (0.54.0)', (
     }
   });
   it('the sandbox keeps the project-level files read-only', () => {
-    for (const f of ['.grok/hooks', '.cursor/hooks.json', '.agents/hooks.json']) assert.ok(PROTECTED_IN_ROOT.includes(f), f);
+    for (const f of ['.grok/hooks', '.cursor/hooks.json', '.agents/hooks.json', '.github/hooks', '.github/copilot/settings.json', '.github/copilot/settings.local.json', '.factory/settings.json', '.factory/settings.local.json', '.factory/hooks.json', '.factory/hooks', '.vibe/hooks.toml', '.qwen/settings.json']) assert.ok(PROTECTED_IN_ROOT.includes(f), f);
   });
 });

@@ -12,7 +12,7 @@ import { heldNotice } from '../src/defer/index.js';
 import { oneLine, visibleLine } from '../src/oneline.js';
 import { tempDir } from './helpers.js';
 
-// P-12 (0.58.2): every host shows a rule's reason as one plain line, `openmorals <decision> [<rule>]: <reason>`.
+// 0.58.2: every host shows a rule's reason as one plain line, `openmorals <decision> [<rule>]: <reason>`.
 // A reason written as a YAML block (`reason: |`) used to carry its line breaks into the notice on every host.
 
 const BYLAWS = `version: 1
@@ -57,7 +57,7 @@ function notices(stdout: string, rule: string): string[] {
   return out;
 }
 
-describe('a rule reason is one line on every host (P-12)', () => {
+describe('a rule reason is one line on every host (0.58.2)', () => {
   it('oneLine folds every run of whitespace and control characters into one space and trims', () => {
     assert.equal(oneLine('  a\r\n b\t\tc\u2028d\u0007e\u0085f  '), 'a b c d e f');
     assert.equal(oneLine('one line'), 'one line');

@@ -7,7 +7,7 @@
  *
  */
 
-export type HostId = 'claude-code' | 'codex' | 'gemini-cli' | 'opencode' | 'openclaw' | 'grok-build' | 'antigravity';
+export type HostId = 'claude-code' | 'codex' | 'gemini-cli' | 'opencode' | 'openclaw' | 'grok-build' | 'antigravity' | 'copilot-cli' | 'factory-droid' | 'mistral-vibe' | 'kimi-code' | 'qwen-code';
 
 /** How the host takes openmorals' "ask": shown to the person (`yes`), sent as a block the model must take to the person (`as-block`), or not enforced by the host (`no`). */
 export type AskSupport = 'yes' | 'as-block' | 'some' | 'no';
@@ -49,7 +49,7 @@ export const HOST_CAPABILITIES: readonly HostCapability[] = [
     hooksOff: '`disableAllHooks` in any settings file; `allowManagedHooksOnly` in managed settings stops user, project, local and plugin hooks',
     hookFiles: ['.claude/settings.json', '.claude/settings.local.json', '~/.claude/settings.json', 'managed settings'],
     sources: ['https://code.claude.com/docs/en/hooks.md', 'https://code.claude.com/docs/en/code-mode.md'],
-    checked: '2026-12-05',
+    checked: '2026-12-07',
   },
   {
     id: 'codex',
@@ -134,6 +134,76 @@ export const HOST_CAPABILITIES: readonly HostCapability[] = [
     hookFiles: ['.agents/hooks.json', '~/.gemini/config/hooks.json'],
     sources: ['https://antigravity.google/docs/hooks.md', 'https://ai.google.dev/gemini-api/docs/agent-hooks'],
     checked: '2026-12-04',
+  },
+  {
+    id: 'copilot-cli',
+    name: 'Copilot CLI',
+    adapter: false,
+    ask: 'yes',
+    askDetail: 'Copilot CLI hooks can ask (`permissionDecision: "ask"`; in autopilot mode an ask is a deny), but openmorals has no Copilot CLI adapter yet.',
+    failOpen: true,
+    failDetail: 'Copilot CLI denies the call when a `preToolUse` command hook crashes or exits with an error, but runs it when the hook times out (30 seconds unless the hook sets `timeoutSec`) or prints output it cannot read. It has no setting to change that.',
+    failFlag: null,
+    hooksOff: '`disableAllHooks` at the top of a hooks file (that file\'s hooks) or of the repository\'s `.github/copilot/settings.json` (every hook but policy hooks); managed `allowManagedHooksOnly` and `strictPluginOnlyCustomization` stop user and repository hooks',
+    hookFiles: ['.github/hooks/*.json', '.github/copilot/settings.json', '.github/copilot/settings.local.json', '~/.copilot/hooks/*.json', '~/.copilot/settings.json', '.claude/settings.json', '.claude/settings.local.json'],
+    sources: ['https://docs.github.com/en/copilot/reference/hooks-reference'],
+    checked: '2026-12-07',
+  },
+  {
+    id: 'factory-droid',
+    name: 'Factory Droid',
+    adapter: false,
+    ask: 'no',
+    askDetail: 'Only a deny blocks: after an ask from a hook Droid applies its normal permissions, so a call they would run without asking runs. openmorals has no Factory Droid adapter, so it cannot turn an ask into a block there.',
+    failOpen: true,
+    failDetail: 'Droid runs the call when the hook cannot start, times out, exits with an error or prints JSON it cannot use, unless the hook has `"onFailure": "block"` (on `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `PreCompact`).',
+    failFlag: '"onFailure": "block"',
+    hooksOff: '`hooksDisabled` at the top of a `hooks.json` or inside the `hooks` key of a settings file; org `allowManagedHooksOnly` ignores user and project hooks',
+    hookFiles: ['.factory/settings.local.json', '.factory/hooks.json', '.factory/hooks/hooks.json', '.factory/settings.json', '~/.factory/settings.local.json', '~/.factory/hooks.json', '~/.factory/hooks/hooks.json', '~/.factory/settings.json'],
+    sources: ['https://docs.factory.ai/reference/hooks-reference.md'],
+    checked: '2026-12-07',
+  },
+  {
+    id: 'mistral-vibe',
+    name: 'Mistral Vibe',
+    adapter: false,
+    ask: 'no',
+    askDetail: 'Vibe hooks answer allow or deny; there is no ask. openmorals has no Vibe adapter, and an answer without Vibe\'s own `decision` field counts as allow.',
+    failOpen: true,
+    failDetail: 'Vibe warns and runs the call when the hook exits with an error, times out, cannot start or prints output it cannot use, unless the hook has `strict = true` (then a `pre_tool` failure denies the call and a `pre_agent` failure blocks the message).',
+    failFlag: 'strict = true',
+    hooksOff: null,
+    hookFiles: ['.vibe/hooks.toml', '~/.vibe/hooks.toml'],
+    sources: ['https://docs.mistral.ai/vibe/code/cli/hooks.md'],
+    checked: '2026-12-07',
+  },
+  {
+    id: 'kimi-code',
+    name: 'Kimi Code CLI',
+    adapter: false,
+    ask: 'no',
+    askDetail: 'Kimi\'s docs give a hook two answers, allow and deny; an ask is not documented. openmorals has no Kimi adapter, so it cannot turn an ask into a block there.',
+    failOpen: true,
+    failDetail: 'Kimi Code CLI runs the call when the hook cannot start, times out (30 seconds unless the hook sets `timeout`) or exits with any code but 0 or 2. Its docs call this fail-open by design, and a hook entry takes no field that changes it.',
+    failFlag: null,
+    hooksOff: null,
+    hookFiles: ['~/.kimi-code/config.toml'],
+    sources: ['https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks.html'],
+    checked: '2026-12-07',
+  },
+  {
+    id: 'qwen-code',
+    name: 'Qwen Code',
+    adapter: false,
+    ask: 'yes',
+    askDetail: 'Qwen Code shows a hook\'s ask to the person, and denies where it cannot prompt (headless runs, background subagents, IDE sessions), but openmorals has no Qwen Code adapter yet.',
+    failOpen: true,
+    failDetail: 'Qwen Code runs the call when the hook cannot start, times out, exits with a code other than 0 or 2 or prints JSON it cannot read, unless the hook has `"onFailure": "block"` (on `PreToolUse`, `UserPromptSubmit` and six other events).',
+    failFlag: '"onFailure": "block"',
+    hooksOff: '`disableAllHooks` at the top of a settings file; project hooks run only once the person approves them, and an edit asks again',
+    hookFiles: ['.qwen/settings.json', '~/.qwen/settings.json'],
+    sources: ['https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/'],
+    checked: '2026-12-07',
   },
 ];
 

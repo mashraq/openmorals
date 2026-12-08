@@ -47,7 +47,7 @@ export const CMDPOS = String.raw`(?<=(?:(?:^|[;&|(` + BT + String.raw`{]|\$\(|` 
 // value holds no ( or ), so a long run of VAR=$(...) is read one way only (second review of PR #41: 1 s down to ms). A word inside any other quote (a commit message, a PR body, a grep
 // pattern, an echo) and a path segment (src/edgar/submit.ts) are not the command.
 const PRE2 = PRE.slice(0, -1) + String.raw`|npx|pnpx|bunx|bun\s+x|(?:pnpm|yarn)\s+dlx|(?:npm|pnpm|bundle)\s+exec|yarn|dotenv(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,4}\s+run|dotenv|parallel|(?:doppler|op|infisical)\s+run|(?:aws-vault|direnv)\s+exec\s+\S+)`;
-// Wrappers the P-41 review named (0.56.0): each runs the command after its own options, so a pack's command behind
+// Wrappers a review named (0.56.0): each runs the command after its own options, so a pack's command behind
 // one is still the command. They are kept out of ARG2's look-ahead (PRE2), which reads an option's value: with them
 // there, a 20 KB run of `psql -c` took five times as long.
 const PRE3 = PRE2.slice(0, -1) + String.raw`|systemd-run|nsenter|unshare|fakeroot|torify|flatpak-spawn|toolbox\s+run|ip\s+(?:-\S+\s+)*netns\s+exec\s+[^\s;&|'"-]\S*)`;

@@ -450,6 +450,35 @@ describe('doctor and the skill shell hook (0.59.0)', () => {
     });
   }
 
+  it('two narrow entries, one for each shell, are judged together', () => {
+    const both = project();
+    editSettings(both, (s) => {
+      const e = s.hooks[EVENT]?.[0];
+      assert.ok(e);
+      e.matcher = 'Bash';
+      s.hooks[EVENT]?.push({ matcher: 'PowerShell', hooks: [{ type: 'command', command: 'openmorals hook claude-code', onFailure: 'block' }] });
+    });
+    const r = doctor(both);
+    assert.equal(find(r, /^PreSkillShellCommand covers both shells$/).length, 0, 'together they cover both shells');
+    assert.equal(find(r, /^PreSkillShellCommand blocks on failure$/)[0]?.status, 'ok');
+    assert.match(find(r, /^PreSkillShellCommand hook$/)[0]?.detail ?? '', /^hook registered: /);
+    // The PowerShell entry without the switch: a problem that names that shell, and no coverage warning.
+    const open = project();
+    editSettings(open, (s) => {
+      const e = s.hooks[EVENT]?.[0];
+      assert.ok(e);
+      e.matcher = 'Bash';
+      s.hooks[EVENT]?.push({ matcher: 'PowerShell', hooks: [{ type: 'command', command: 'openmorals hook claude-code' }] });
+    });
+    const o = doctor(open);
+    assert.equal(find(o, /^PreSkillShellCommand covers both shells$/).length, 0);
+    const line = find(o, /^PreSkillShellCommand blocks on failure$/)[0];
+    assert.equal(line?.status, 'problem');
+    assert.match(line?.detail ?? '', /no hook entry that runs for PowerShell has onFailure: "block"/);
+    assert.doesNotMatch(line?.detail ?? '', /runs for Bash/);
+    assert.match(line?.fix ?? '', /doctor --fix/);
+  });
+
   it('a hook that lets the command run when it fails is a problem, and --fix sets the switch and nothing else', () => {
     const dir = project();
     editSettings(dir, (s) => {

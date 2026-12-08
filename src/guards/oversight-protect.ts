@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { SimpleCommand } from '../shell.js';
 
 /**
- * The oversight additions to the self-protect guard (0.58.0, P-39). Four shapes that are never a normal step of a
+ * The oversight additions to the self-protect guard (0.58.0). Four shapes that are never a normal step of a
  * coding session and each remove what lets a person see or stop the agent:
  *
  * - `self-protect.disable-guard` (deny): stopping, uninstalling or removing openmorals itself. The config folder and

@@ -282,7 +282,7 @@ describe('openmorals doctor: host safety (E1)', () => {
 
   it('every host has a capability entry with a source and a read date', () => {
     const ids = HOST_CAPABILITIES.map((h) => h.id);
-    assert.deepEqual(ids, ['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw', 'grok-build', 'antigravity']);
+    assert.deepEqual(ids, ['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw', 'grok-build', 'antigravity', 'copilot-cli', 'factory-droid', 'mistral-vibe', 'kimi-code', 'qwen-code']);
     for (const h of HOST_CAPABILITIES) {
       assert.ok(h.sources.length > 0 && h.sources.every((s) => s.startsWith('https://')), h.id);
       assert.match(h.checked, /^2026-\d\d-\d\d$/);

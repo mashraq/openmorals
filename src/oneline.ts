@@ -1,5 +1,5 @@
 /**
- * Text for one line of a host's notice (P-12, 0.58.2). Hosts show a notice on one line, and a rule's reason written as
+ * Text for one line of a host's notice (0.58.2). Hosts show a notice on one line, and a rule's reason written as
  * a YAML block (`reason: |`) would otherwise carry its line breaks into it.
  */
 

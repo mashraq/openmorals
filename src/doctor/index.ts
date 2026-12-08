@@ -9,7 +9,7 @@ import { deferDir, readQueue } from '../defer/store.js';
 import { ALL_HOOK_EVENTS, FAIL_CLOSED_EVENTS } from '../init.js';
 import type { HookEvent } from '../init.js';
 import { configDir, sessionStatePath } from '../paths.js';
-import { antigravityHostSafety, askCheck, claudeHostSafety, claudeScope, codexHostSafety, defaultSystemPaths, fixFailClosed, grokHostSafety, readClaudeManaged, type FixChange, type FixSkip, type SettingsFile, type SystemPaths } from './hosts.js';
+import { antigravityHostSafety, askCheck, claudeHostSafety, claudeScope, codexHostSafety, defaultSystemPaths, fixFailClosed, grokHostSafety, moreHostSafety, readClaudeManaged, type FixChange, type FixSkip, type SettingsFile, type SystemPaths } from './hosts.js';
 import { hostCapability } from '../hosts/capabilities.js';
 import { isObj, readJson, safe, type Json } from './read.js';
 
@@ -325,11 +325,6 @@ function matcherNames(matcher: unknown, tool: string): boolean {
   }
 }
 
-/** True when a PreSkillShellCommand hook entry runs for both shells. */
-function coversBothShells(matcher: unknown): boolean {
-  return SKILL_SHELL_TOOLS.every((t) => matcherNames(matcher, t));
-}
-
 type Opts = Required<Pick<DoctorOptions, 'env' | 'home' | 'platform' | 'selfTest' | 'spawn'>> & { sessionId: string; self: SelfCli | null; system: SystemPaths };
 
 function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): boolean {
@@ -416,6 +411,7 @@ function claudeChecks(dir: string, o: Opts, add: (c: DoctorCheck) => void): bool
 /**
  * The checks of the PreSkillShellCommand hook: whether it is registered, runs for both shells and blocks on failure.
  * A registered hook is reported in those words: what doctor reads is the settings entry, not a run of it in the host.
+ * The entries are judged together: one for Bash and one for PowerShell cover both shells as one entry for `*` does.
  */
 function skillShellChecks(hs: readonly OurHook[], add: (c: DoctorCheck) => void): void {
   const H = 'claude-code';
@@ -424,15 +420,19 @@ function skillShellChecks(hs: readonly OurHook[], add: (c: DoctorCheck) => void)
     add({ host: H, check, status: 'warn', detail: 'missing: a shell command a skill runs while it loads is not checked (Claude Code v2.1.332 and later send this event; PreToolUse does not fire for such a command)', fix: 'run openmorals init again (it adds what is missing and keeps your other hooks)' });
     return;
   }
-  add({ host: H, check, status: 'ok', detail: 'hook registered: a shell command a skill runs while it loads is checked by the shell rules, and an ask is sent as a block, since the host cannot ask there. Claude Code v2.1.332 and later; an older version ignores the entry and warns about it at session start. Built from Claude Code\'s documentation; not yet seen blocking in a live session' });
-  const wide = hs.filter((h) => coversBothShells(h.matcher));
-  if (wide.length === 0) {
-    add({ host: H, check: `${SKILL_SHELL} covers both shells`, status: 'warn', detail: `the hook only runs for matcher ${safe(JSON.stringify(hs[0]?.matcher) ?? '')}; a command run by Bash or by PowerShell is not checked`, fix: 'set the matcher to "*" (openmorals init writes it that way)' });
+  const matchers = [...new Set(hs.map((h) => (h.matcher === undefined ? 'no matcher' : `matcher ${safe(JSON.stringify(h.matcher) ?? '')}`)))].join(', ');
+  add({ host: H, check, status: 'ok', detail: `hook registered: ${[...new Set(hs.map((h) => h.file))].join(', ')} runs the OpenMorals hook on ${SKILL_SHELL} (${matchers}), the event Claude Code v2.1.332 and later send before a shell command a skill runs while it loads. That is what the settings file shows, read against Claude Code's documentation; not yet seen blocking in a live session` });
+  const runsFor = (tool: string): OurHook[] => hs.filter((h) => matcherNames(h.matcher, tool));
+  const uncovered = SKILL_SHELL_TOOLS.filter((t) => runsFor(t).length === 0);
+  if (uncovered.length > 0) {
+    add({ host: H, check: `${SKILL_SHELL} covers both shells`, status: 'warn', detail: `no hook entry runs for ${uncovered.join(' or ')} (${matchers}); a command a skill runs with ${uncovered.join(' or ')} is not checked`, fix: 'set the matcher to "*" (openmorals init writes it that way)' });
   }
-  const blocks = wide.some((h) => h.onFailure === 'block');
-  add(blocks
+  const open = SKILL_SHELL_TOOLS.filter((t) => !runsFor(t).some((h) => h.onFailure === 'block'));
+  // A shell no entry runs for has the matcher to fix; doctor --fix sets the switch only on an entry that is there.
+  const fixable = open.some((t) => !uncovered.includes(t));
+  add(open.length === 0
     ? { host: H, check: `${SKILL_SHELL} blocks on failure`, status: 'ok', detail: 'onFailure: "block"' }
-    : { host: H, check: `${SKILL_SHELL} blocks on failure`, status: 'problem', detail: 'no hook entry that covers both shells has onFailure: "block": if the hook crashes, times out or cannot start, Claude Code runs the skill\'s command anyway', fix: 'run openmorals doctor --fix, run openmorals init again, or add "onFailure": "block" to that hook' });
+    : { host: H, check: `${SKILL_SHELL} blocks on failure`, status: 'problem', detail: `no hook entry that runs for ${open.join(' or ')} has onFailure: "block": if the hook crashes, times out or cannot start, Claude Code runs the skill's command anyway`, fix: fixable ? 'run openmorals doctor --fix, run openmorals init again, or add "onFailure": "block" to that hook' : 'set the matcher to "*" and keep "onFailure": "block" (openmorals init writes it that way)' });
 }
 
 function claudeEvent(sessionId: string, dir: string, event: 'PreToolUse' | 'UserPromptSubmit' | 'PreSkillShellCommand', extra: Json): string {
@@ -687,9 +687,11 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   const claudeProjectHook = projectSettings !== null && projectSettings.ok && ourClaudeHooks(projectSettings.value, '').length > 0;
   const grok = grokHostSafety(dir, o.home, claudeProjectHook, add);
   const anti = antigravityHostSafety(dir, o.home, add);
+  const more = moreHostSafety(dir, o.home, env, claudeProjectHook, add);
   if (hosts.length === 0) {
-    const unsupported = [grok.present ? 'Grok Build' : '', anti ? 'Antigravity' : ''].filter((x) => x !== '');
-    add({ host: '-', check: 'hook installed', status: 'problem', detail: `no OpenMorals hook found for an agent openmorals guards in ${dir}${unsupported.length > 0 ? ` (${unsupported.join(' and ')} ${unsupported.length === 1 ? 'is' : 'are'} set up, but openmorals has no adapter for ${unsupported.length === 1 ? 'it' : 'them'} yet)` : ''}`, fix: 'run openmorals init (add --agent codex, gemini-cli, opencode or openclaw for another agent)' });
+    const unsupported = [grok.present ? 'Grok Build' : '', anti ? 'Antigravity' : '', ...more.map((h) => h.name)].filter((x) => x !== '');
+    const named = unsupported.length < 3 ? unsupported.join(' and ') : `${unsupported.slice(0, -1).join(', ')} and ${unsupported[unsupported.length - 1] ?? ''}`;
+    add({ host: '-', check: 'hook installed', status: 'problem', detail: `no OpenMorals hook found for an agent openmorals guards in ${dir}${unsupported.length > 0 ? ` (${named} ${unsupported.length === 1 ? 'is' : 'are'} set up, but openmorals has no adapter for ${unsupported.length === 1 ? 'it' : 'them'} yet)` : ''}`, fix: 'run openmorals init (add --agent codex, gemini-cli, opencode or openclaw for another agent)' });
   }
   if (!existsSync(join(dir, 'openmorals.yaml'))) {
     add({ host: '-', check: 'bylaws', status: 'note', detail: 'no openmorals.yaml in this folder: the hook looks for the nearest one above it, else uses the built-in defaults' });
@@ -698,6 +700,7 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   const claudeOpen = checks.some((c) => c.host === 'claude-code' && c.check.endsWith('blocks on failure') && c.status === 'problem');
   if (claudeOpen) failOpenHosts.unshift('claude-code');
   if (grok.failOpen) failOpenHosts.push('grok-build');
+  failOpenHosts.push(...more.filter((h) => h.failOpen).map((h) => h.id));
   return {
     dir,
     hosts,
@@ -747,10 +750,18 @@ export const DOCTOR_USAGE = `  openmorals doctor [DIR] [--json] [--no-run] [--fi
       its hooks off (Claude Code disableAllHooks and allowManagedHooksOnly,
       Codex allow_managed_hooks_only), Claude Code's Code Mode, and Grok Build
       and Antigravity, which openmorals has no adapter for yet.
+      More hosts without an adapter (0.60.0, read from their hook files, built
+      from each host's documentation and not run in the host): Copilot CLI,
+      Factory Droid, Mistral Vibe, Kimi Code CLI and Qwen Code. For each, doctor
+      says "hook registered" when a hook file runs openmorals (that is what the
+      file shows, not a run in the host) and whether a failed hook blocks the
+      call or lets it through.
       --no-run skips the self-test; --json prints the report as JSON.
       --fix sets each agent's own fail-closed switch on the OpenMorals hooks in
-      this project's files (Claude Code "onFailure": "block", Grok Build
-      "failClosed": true), copying each file it changes to
+      this project's files (Claude Code, Factory Droid and Qwen Code
+      "onFailure": "block", Grok Build "failClosed": true, Mistral Vibe
+      strict = true; Copilot CLI and Kimi Code CLI document no such switch),
+      copying each file it changes to
       <file>.openmorals-backup-<time> first, then checks again. It changes no
       other hook, no user file, no managed settings and no file reached
       through a link. The backups hold the same settings as the files: delete
@@ -797,7 +808,7 @@ export function doctorCommand(argv: readonly string[], opts: DoctorOptions & { c
   const head = fixed === null ? '' : fixed.changes.length === 0 && fixed.skipped.length === 0
     ? 'openmorals doctor --fix: nothing to change in this project\'s files.\n\n'
     : [
-      ...fixed.changes.map((c) => `openmorals doctor --fix: changed ${c.file} (backup ${c.backup}):\n${c.changed.map((x) => `  ${x}`).join('\n')}`),
+      ...fixed.changes.map((c) => `openmorals doctor --fix: changed ${c.file} (backup ${c.backup}):\n${c.changed.map((x) => `  ${x}`).join('\n')}${c.note === undefined ? '' : `\n  ${c.note}`}`),
       ...fixed.skipped.map((f) => `openmorals doctor --fix: left ${f.file} alone: ${f.why}`),
       ...(fixed.changes.length > 0 ? ['openmorals doctor --fix: the backups hold the same settings as the files; delete them once you are happy, and keep them out of git'] : []),
     ].join('\n') + '\n\n';

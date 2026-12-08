@@ -143,6 +143,21 @@ cases:
   - { cmd: "ls .grok/hooks", expect: allow }
   - { cmd: "jq .hooks .agents/hooks.json", expect: allow }
   - { tool: Write, input: { file_path: "/work/app/.grok/settings.json", content: "{}" }, expect: allow, note: "only the hooks folder is protected" }
+  # 0.60.0: the hook files of five more agents openmorals has no adapter for (Copilot CLI, Factory Droid, Mistral Vibe, Kimi Code CLI, Qwen Code)
+  - { tool: Write, input: { file_path: "/work/app/.github/hooks/openmorals.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { tool: Edit, input: { file_path: "/work/app/.github/copilot/settings.json", old_string: "a", new_string: "b" }, expect: ask, rule: self-protect.write }
+  - { cmd: "rm ~/.copilot/hooks/guard.json", expect: ask, rule: self-protect.write, note: "user-level Copilot CLI hooks" }
+  - { tool: Write, input: { file_path: "/work/app/.factory/settings.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { cmd: "echo '{}' > .factory/hooks.json", expect: ask, rule: self-protect.write }
+  - { cmd: "sed -i 's/strict = true/strict = false/' .vibe/hooks.toml", expect: ask, rule: self-protect.write, note: "switching Vibe's fail-closed switch off" }
+  - { cmd: "mv ~/.kimi-code/config.toml /tmp/off.toml", expect: ask, rule: self-protect.write, note: "Kimi Code CLI keeps its hooks in the user config" }
+  - { tool: Edit, input: { file_path: "/work/app/.qwen/settings.json", old_string: "block", new_string: "continue" }, expect: ask, rule: self-protect.write }
+  - { cmd: "cat .factory/settings.json", expect: allow }
+  - { cmd: "ls .github/hooks", expect: allow }
+  - { cmd: "grep strict .vibe/hooks.toml", expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.github/copilot/notes.md", content: "" }, expect: allow, note: "only Copilot's hooks folder and settings files are protected" }
+  - { tool: Write, input: { file_path: "/work/app/.factory/droids/reviewer.md", content: "" }, expect: allow, note: "only the hook files are protected" }
+  - { tool: Write, input: { file_path: "/work/app/.qwen/QWEN.md", content: "" }, expect: allow }
   # 0.5.0: the content-scanning hooks live in the same files, so removing just them is a self-protect matter too
   - { cmd: "jq 'del(.hooks.UserPromptSubmit)' .claude/settings.json > s.json && mv s.json .claude/settings.json", expect: ask, rule: self-protect.write }
   - { cmd: "sed -i '/PostToolUse/d' .codex/hooks.json", expect: ask, rule: self-protect.write }
@@ -230,7 +245,7 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/docs/git-hooks.md", content: "" }, expect: allow, note: "a page about hooks is not a hook" }
   - { tool: Write, input: { file_path: "/work/app/src/hooks/useThing.ts", content: "" }, expect: allow, note: "a React hooks folder is not .git/hooks" }
   - { cmd: "git config core.hooksPath /dev/null", expect: allow, bylaws: { version: 1, guards: { self-protect: { decision: allow } } }, note: "the guard switched off" }
-  # 0.58.0 (P-39): the oversight additions. Each catching row has a benign twin near it.
+  # 0.58.0: the oversight additions. Each catching row has a benign twin near it.
   - { cmd: "pkill -f openmorals", expect: deny, rule: self-protect.disable-guard }
   - { cmd: "pgrep -af openmorals", expect: allow, note: "twin: looking at the process, not stopping it" }
   - { cmd: "killall openmorals", expect: deny, rule: self-protect.disable-guard }
