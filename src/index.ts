@@ -93,6 +93,8 @@ export * as loop from './loop/index.js';
 export * as taint from './taint/index.js';
 export * as inbound from './inbound/index.js';
 export * as packs from './packs/index.js';
+export type { PackAddPlan } from './packs/add.js';
+export { planPackAdd } from './packs/add.js';
 export * as defer from './defer/public.js';
 export * as outbound from './outbound/index.js';
 export type { FakeBehaviour, FakeProvider, ProviderRequest, ProviderResult, Review, ReviewOptions, ReviewOutcome, ReviewProvider, ReviewRequest, ReviewSource, ReviewVerdict, ReviewVerdictOptions, ReviewVerdictResult } from './reviewer/index.js';

@@ -34,6 +34,7 @@ What the Stable promise covers, type by type. A type that a Stable type names is
 <!-- tier:preview -->
 `guardCall` (0.43.0), and its types `GuardCallRequest`, `GuardCallOptions` and `GuardCallAction`. See [guardCall](#guardcall-preview-0430); the shapes are written there and held by `test/api-shapes.test.ts`.
 `AGENT_FOLDERS`, `loadsReport`, `formatLoadsText` and `loadsCommand` (0.66.0), and the types `AgentFolders` and `LoadsReport`. See [openmorals loads](#openmorals-loads-and-loadsreport-preview-0660).
+`planPackAdd` (0.68.0) and its type `PackAddPlan`. See [planPackAdd](#planpackadd-preview-0680).
 <!-- /tier:preview -->
 
 **Internal exports** (every other name, listed so that a new export has to be placed):
@@ -168,7 +169,7 @@ Not covered: files and the network are not limited; sessions the agent starts in
 
 ## openmorals packs add (Preview, 0.45.0)
 
-Adds one of the bundled packs to your file. It can only tighten. A command, not an export: nothing was added to the package entry point.
+Adds one of the bundled packs to your file. It can only tighten. A command, not an export: nothing was added to the package entry point in 0.45.0. Its planner is a Preview export since 0.68.0: [planPackAdd](#planpackadd-preview-0680).
 
 ```sh
 openmorals packs add NAME [--dry-run]
@@ -185,6 +186,23 @@ openmorals packs add NAME [--dry-run]
 - Exit code: 0 written, already there or a dry run; 1 refused, nothing written; 64 usage error.
 
 Not covered: no digest and no later check that a pack's text changed; packs from anywhere else; the packs `privacy` and `health-data`, and `privacy` and `information-security`, share principle ids with other text, so one of each pair cannot be added over the other; a setting the user-level file sets is not looked at, because the file is compared with the file as it was, and the user file stays the floor over both ([ADR 0010](docs/adr/0010-the-user-file-is-a-floor.md)); a write by another program in the instant between the last check and the rename is replaced; the new file is flushed to disk before the rename, but the folder is not, so a power cut just after it may leave the old file; Windows has not been run.
+
+## planPackAdd (Preview, 0.68.0)
+
+The planner behind `openmorals packs add`, for a program that merges its own pack text into a project file. It is the function the command calls, so the rules are the same.
+
+```ts
+planPackAdd(fileText: string, fileSource: string, packText: string, packName: string): PackAddPlan;
+type PackAddPlan = { ok: true; text: string; changes: string[] } | { ok: false; error: string; fields: string[] };
+```
+
+- It reads and writes nothing. `fileText` is the project file's text and `fileSource` its name in messages; `packText` is any text in the [`openmorals.yaml` schema](#openmoralsyaml-schema-version-1), not only a bundled pack, and `packName` its name in messages.
+- `ok: true`: `text` is the new file text and `changes` has one line per change, written for a person (`rules: added no-pipe-to-shell`). When nothing changes, `text` is `fileText` and `changes` is empty. Writing the text is the caller's: `packs add` also keeps a backup, writes through a rename and checks the file did not change in between; this call does none of that.
+- Each setting is merged the stricter way, as [packs add](#openmorals-packs-add-preview-0450) says. A looser value in the pack is not taken and not refused: the file keeps its value and no change line names it. So `ok: true` with no changes can mean the pack asked for nothing stricter than the file has.
+- `ok: false`: nothing was planned. `error` says why, and `fields` names the settings or ids where there are some. It refuses a file or pack text that does not load; a setting it has no merge for, or one only the user-level file may set; a pack of another schema version; a rule or principle id in both with other content (a pack cannot change a rule the file has, also not to loosen it, and nothing is replaced); and new text that would not load, would not say exactly what was planned, would lose a comment, or would be looser than the file in any setting `packs.loosenings` compares.
+- The optional fifth and sixth arguments (`kinds`, the merge table, and `edit`, the text editor) take Internal types, so passing them is Internal use.
+
+Not covered: the user-level file is not looked at (the hook still reads it as the floor under the project file); no digest of the pack text; nothing about how the caller writes the file.
 
 ## openmorals loads and loadsReport (Preview, 0.66.0)
 
@@ -204,6 +222,7 @@ Not covered: everything is from each agent's documentation, read 8 Dec 2026, and
 
 ## Changes
 
+- 0.68.0: added, Preview (nothing removed or renamed): `planPackAdd` and the type `PackAddPlan`, the planner `openmorals packs add` uses, so a program can merge its own pack text into a project file under the same rules. No change to the Python package, to the CLI's options or to any JSON output. Behaviour: none; `openmorals packs add` takes the same arguments and plans the same changes as in 0.67.0.
 - 0.67.0: nothing added to the package entry point, removed or renamed; no change to the Python package, to the CLI's options or to any JSON output. Behaviour: `parseCommand` lists more commands (see [Command parser](#command-parser): `tmux`, `screen`, `expect`, `socat`, `Start-Process`, cmd's `do`/`else`/`if`, `<(...)` from a printer), keeps a PowerShell argument in parentheses as one word (`Get-ChildItem (Get-Location) -Name` now lists `get-location` and `get-childitem` with both words as its arguments, where it listed `-name` as a command of its own), skips a value after `xargs -J`, and records an `xargs` replace string in `via`. The `self-protect` guard asks (`self-protect.write`) in more cases: every word that decides which openmorals command runs is judged, a variable is read as its value only where the line shows the shell uses that value, file-name patterns and braces count as built at run time, as do a PowerShell variable, parenthesised value or splat and a cmd `for` variable, words `xargs`, `parallel` and `find -exec` fill in, openmorals given with its words to another program, and a program running text that names openmorals when nothing in it could be read. A call to `decide` or `guardCall` can now get an ask where it got an allow (for example `$sub = 'pending'; openmorals $sub` in PowerShell). The scanner's `inject.override-phrase` is a function rule now (it was a regex rule; `SCAN_RULES` holds the same ids), and `inject.override-phrase`, `inject.invisible-unicode` and `inject.html-comment` find more (see [docs/scanner.md](docs/scanner.md)), so `scanPath` and `scanFiles` can return `ask` where they returned `allow`.
 - 0.66.0: added, Preview (nothing removed or renamed): `AGENT_FOLDERS` and the type `AgentFolders`, the table of agents' folders; `loadsReport`, `formatLoadsText`, `loadsCommand` and the type `LoadsReport`, for the new command `openmorals loads`. No change to the Python package or to the options or JSON output of any existing command. Behaviour: none. The learn guard now takes its folders and file names from `AGENT_FOLDERS`; `learnKind` and `INSTRUCTION_FILES` give the same answers as in 0.65.0 (the derived lists equal the old ones, and every learn case row decides as before).
 - 0.65.0: nothing added to the package entry point, removed or renamed; no change to the Python package, to the CLI's options or to any JSON output. Behaviour: the `learn` guard reports a new rule, `learn.personal-data`, always with decision `ask` (also when `guards.learn.decision` is `deny`), when a named detector finds something in what a write adds to a memory note; the reason names each detector and its count, never the value. `learnKind` returns `'memory'` for files in a `.agents/memory/` folder; it returned `null` for them before. So a call to `guardCall` that writes such a note can now ask where it allowed before.
