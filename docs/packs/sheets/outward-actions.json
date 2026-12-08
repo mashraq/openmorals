@@ -1,6 +1,6 @@
 {
   "pack": "outward-actions",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "date": "2026-12-08",
   "caseFile": "cases/outward-actions.cases.yaml",
   "packFile": "packs/outward-actions.yaml",
@@ -169,7 +169,7 @@
     }
   ],
   "cost": {
-    "benign": 813,
+    "benign": 822,
     "rows": [
       {
         "file": "destructive.cases.yaml",

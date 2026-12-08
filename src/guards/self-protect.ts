@@ -1,8 +1,8 @@
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Finding, Guard, GuardContext, Where } from '../guard.js';
 import { makeWhere, normalizePath, quoteForReason } from '../guard.js';
-import { openmoralsArgs, openmoralsSubcommand, parseCommand, type SimpleCommand } from '../shell.js';
-import { decisionRank } from '../types.js';
+import { builtAtRunTime, openmoralsArgs, openmoralsSubcommand, parseCommand, type SimpleCommand } from '../shell.js';
+import { decisionRank, type ShellKind } from '../types.js';
 import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, globRegex, oversightHit, withoutHeredocBodies, writesRecord, type OversightHit } from './oversight-protect.js';
 
 /**
@@ -564,19 +564,46 @@ function addsPack(om: readonly string[]): boolean {
   return om.includes('add');
 }
 
+/** Subcommands whose person-only form is named by the word after them: `order approve`, `packs add`, `budget start`, `audit sample`. */
+const PERSON_ONLY_FORMS = new Set(['order', 'packs', 'budget', 'audit']);
+
+/**
+ * The word that names a form of a subcommand (0.64.0): the first word after it that is not an option or "--", or
+ * undefined.
+ */
+function formWord(om: readonly string[], sub: string): string | undefined {
+  const at = om.indexOf(sub);
+  return om.slice(at + 1).find((a) => a !== '--' && !a.startsWith('-'));
+}
+
+/**
+ * The word, built at run time, that names the openmorals subcommand or a person-only form of it (0.64.0), or null:
+ * which command will run is not known until the shell runs the line, so it is judged as a person-only one.
+ */
+function runTimeWord(om: readonly string[], shell: ShellKind): string | null {
+  const sub = openmoralsSubcommand(om);
+  if (sub === undefined) return null;
+  if (builtAtRunTime(sub, shell)) return sub;
+  if (!PERSON_ONLY_FORMS.has(sub)) return null;
+  const form = formWord(om, sub);
+  return form !== undefined && builtAtRunTime(form, shell) ? form : null;
+}
+
 /** Why an openmorals command line with these arguments is the person's to run, or null. */
-function personOnlyReason(om: readonly string[]): string | null {
+function personOnlyReason(om: readonly string[], shell: ShellKind): string | null {
+  const built = runTimeWord(om, shell);
+  if (built !== null) return `the openmorals command is built at run time, so the guard cannot tell whether it is a person-only one (${quoteForReason(built, 60)})`;
   const sub = openmoralsSubcommand(om);
   if (sub !== undefined && CHANGES_RECORDS.has(sub)) return `openmorals ${sub} changes the guard's own configuration, hook settings or trash`;
-  if (sub !== undefined && PERSON_ONLY.has(sub)) return `openmorals ${sub} grants what only the person may grant; an agent cannot approve its own request`;
+  if (sub !== undefined && PERSON_ONLY.has(sub)) return `openmorals ${sub} grants what only the person may grant; an agent may not approve its own request`;
   if (sub === 'hook' && !om.some((a) => a === '--help' || a === '-h')) return 'openmorals hook reads an event from the host that runs the agent; the host runs it, not the agent, and an event the agent sends itself could change what openmorals remembers about this session (such as a tool that ran)';
-  if (sub === 'stop') return om.includes('--clear') ? 'openmorals stop --clear lifts a stop the person put on a session, which only the person may do; an agent cannot restart what was stopped' : 'openmorals stop halts a session and every sub-agent in it, which only the person may do; an agent cannot stop its own or another session';
+  if (sub === 'stop') return om.includes('--clear') ? 'openmorals stop --clear lifts a stop the person put on a session, which only the person may do; an agent may not restart what was stopped' : 'openmorals stop halts a session and every sub-agent in it, which only the person may do; an agent may not stop its own or another session';
   if (sub === 'packs' && addsPack(om)) return "openmorals packs add rewrites the project openmorals.yaml, the policy the agent works under; it can only tighten, but a rule it adds could ask on every call, so adding a pack is the person's";
-  if (sub === 'run' && setsRunLimits(om)) return 'openmorals run with --tokens or --tool-calls sets a new budget for a run of agents, which only the person may do; an agent cannot give itself or its run a fresh budget';
-  if (sub === 'budget' && om.includes('start')) return 'openmorals budget start sets a new budget for a run of agents, which only the person may do; an agent cannot give itself or its run a fresh budget';
+  if (sub === 'run' && setsRunLimits(om)) return 'openmorals run with --tokens or --tool-calls sets a new budget for a run of agents, which only the person may do; an agent may not give itself or its run a fresh budget';
+  if (sub === 'budget' && om.includes('start')) return 'openmorals budget start sets a new budget for a run of agents, which only the person may do; an agent may not give itself or its run a fresh budget';
   if (sub === 'audit' && writesSample(om)) return "openmorals audit sample writes a draw, a verdict or a declared change into the guard's own records: drawing and judging a sample is the person's";
   const orderSub = sub === 'order' ? personOnlyOrder(om) : null;
-  if (orderSub !== null) return `openmorals order ${orderSub} ${orderSub === 'approve' ? 'approves a work order' : 'records what a work order is checked against'}, which only the person may do; an agent cannot approve the order its own work is checked against`;
+  if (orderSub !== null) return `openmorals order ${orderSub} ${orderSub === 'approve' ? 'approves a work order' : 'records what a work order is checked against'}, which only the person may do; an agent may not approve the order its own work is checked against`;
   return null;
 }
 
@@ -591,7 +618,7 @@ function judgeCommand(c: SimpleCommand, s: Scope, cwds: readonly string[] = []):
   }
   const oms = c.name === 'openmorals' ? [c.args] : (launchedOpenmorals(c, s.where, cwds) ?? []);
   for (const om of oms) {
-    const why = personOnlyReason(om);
+    const why = personOnlyReason(om, c.shell);
     if (why !== null) return why;
   }
   // The shell parser judges the command after `openmorals run --` only where the words show openmorals; a run started

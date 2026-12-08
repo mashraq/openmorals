@@ -7,7 +7,7 @@ import type { Verdict } from '../types.js';
 /**
  * The stop command (0.36.0): `openmorals stop <session>` or `--all` writes `stop.json` in the config folder, and the
  * hook refuses every tool call of a stopped session, in the main conversation and in every sub-agent, until the person
- * clears it (`openmorals stop --clear`, which an agent cannot run). Work already done is kept; nothing is undone.
+ * clears it (`openmorals stop --clear`, which the self-protect guard asks about when an agent runs it). Work already done is kept; nothing is undone.
  */
 export interface StopFile {
   /** When every session was stopped, or absent. */
