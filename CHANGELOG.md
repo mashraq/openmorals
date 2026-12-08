@@ -2,6 +2,28 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.61.0 (2026-12-08)
+
+The self-protect and learn guards now cover the folders an agent host loads hooks, skills and sub-agents from that they did not cover before. Built from each host's documentation (the pages are named below, read 26 Nov 2026) and not run live. No rule changes for the paths guarded before; every 0.60.0 case row decides as before.
+
+### Added
+- **The self-protect guard asks before an agent changes an installed plugin or extension, or a host's managed settings** (`self-protect.write`, the same rule and reason family as the hook files). A host loads hooks and skills from these copies at session start, so an edit there could change what is checked without touching the settings files the guard already protected. The reason names them: "an agent's installed plugin or extension or its managed settings".
+  - **Claude Code** (https://code.claude.com/docs/en/plugins-reference.md, https://code.claude.com/docs/en/settings): `~/.claude/plugins/` (the installed copies and the files that record what is installed and from which marketplaces), and the managed-settings folders `/etc/claude-code/` on Linux, `/Library/Application Support/ClaudeCode/` on macOS and `C:\Program Files\ClaudeCode\` on Windows.
+  - **Codex** (https://developers.openai.com/codex/plugins/build/, https://learn.chatgpt.com/docs/config-file/config-reference.md): `~/.codex/plugins/` and `/etc/codex/config.toml`.
+  - **Gemini CLI** (https://geminicli.com/docs/extensions/reference.md): `~/.gemini/extensions/`, including an extension's `hooks/` and `gemini-extension.json`.
+  - The system folders are matched from the root only, so an `etc/claude-code` or `etc/codex` folder inside a project is not taken for them. Reading these files stays allowed.
+- **The learn guard treats three more folders as skill folders**: Gemini CLI's `.gemini/skills/` and `.gemini/agents/` (https://geminicli.com/docs/extensions/reference.md) and Codex's system skills folder `/etc/codex/skills/` (https://learn.chatgpt.com/docs/build-skills.md). A file written there is scanned as a skill is under `.claude/skills/`: a critical finding is refused, another finding asks, and a shell write asks. Before, only a file named `SKILL.md` was caught there. `/etc/codex/skills/` counts from the root only, so a `codex/skills` folder inside a project does not.
+- 27 rows in `cases/self-protect.cases.yaml` (12 that ask, 15 that allow: reading the files, look-alike folders such as `my.claude/plugins/` and `.gemini/extensions-notes.md`, a plugin's own source tree in a project, the same names under a project's `etc/` folder, and the guard switched off) and 21 in `cases/learn.cases.yaml` (8 caught, 13 that allow: reads, ordinary skills, and look-alikes such as `my.gemini/skills-notes/` and `tools/codex/skills/`). Written first: 18 of them failed before the change. A unit test checks the new reason and the look-alikes.
+
+### Changed
+- `docs/learn.md`, `docs/architecture/guards.md`, `docs/host-settings.md` and `docs/product/features.md` list the new folders. `docs/host-settings.md` no longer says managed settings are left out. The pack pages count the 28 new benign rows (852 in all, in `docs/product/who-its-for.md`), and the pack sheets are regenerated. Laid over them, `information-security` asks on one of them, the write to `~/.claude/plugins/installed_plugins.json` in the row whose user file switches self-protect off, because the pack sets self-protect back to ask, as it does for the two such rows before; it now asks on 5 of the 789 benign rows of other files. No other pack asks on any of them.
+
+### Not covered
+- **Not run live.** That each host loads hooks and skills from these folders is from its documentation.
+- **Changes made outside the agent.** The guard sees only what the agent does. A person, an installer or another process can still change these files, and nothing checks a plugin's or a skill's contents or signature when the host loads it.
+- **A plugin's own source tree in a project** is not covered: it is where plugin authors work, not an installed copy.
+- **Other hosts' plugin and skill folders** are unchanged in this release.
+
 ## 0.60.0 (2026-12-07)
 
 `openmorals doctor` reports on five more agents: Copilot CLI, Factory Droid, Mistral Vibe, Kimi Code CLI and Qwen Code. Built from each agent's own hooks documentation (the pages are named below, all read 7 Dec 2026) and not run live: no session of any of the five has been seen calling an OpenMorals hook or obeying its answer. openmorals still has no adapter for them, so this release reports on them and does not guard them. No rule changes for the files guarded before; every 0.59.0 case row decides as before.

@@ -30,8 +30,19 @@ export type LearnKind = 'instructions' | 'memory' | 'skill';
 export const INSTRUCTION_FILES: ReadonlySet<string> = new Set(['agents.md', 'agents.override.md', 'agent.md', 'claude.md', 'claude.local.md', 'gemini.md', 'memory.md', '.cursorrules', '.windsurfrules', 'copilot-instructions.md']);
 /** Folders whose files are rules, prompts or output styles an agent loads: `<parent>/<folder>/...`. */
 const RULE_FOLDERS: readonly (readonly [string, string])[] = [['.claude', 'rules'], ['.claude', 'output-styles'], ['.cursor', 'rules'], ['.windsurf', 'rules'], ['.github', 'instructions'], ['.github', 'prompts']];
-/** Folders of skills, sub-agents and commands. */
-const SKILL_FOLDERS: readonly (readonly [string, string])[] = [['.claude', 'skills'], ['.claude', 'agents'], ['.claude', 'commands'], ['.agents', 'skills'], ['.codex', 'skills'], ['.gemini', 'commands']];
+/**
+ * Folders of skills, sub-agents and commands. Since 0.61.0 also Gemini CLI's `.gemini/skills` and `.gemini/agents`
+ * (https://geminicli.com/docs/extensions/reference.md).
+ */
+const SKILL_FOLDERS: readonly (readonly [string, string])[] = [
+  ['.claude', 'skills'], ['.claude', 'agents'], ['.claude', 'commands'], ['.agents', 'skills'], ['.codex', 'skills'],
+  ['.gemini', 'commands'], ['.gemini', 'skills'], ['.gemini', 'agents'],
+];
+/**
+ * System-wide skills folders (0.61.0): Codex's `/etc/codex/skills` (https://learn.chatgpt.com/docs/build-skills.md).
+ * Matched from the root only, so a `codex/skills` or `etc/codex/skills` folder inside a project is not taken for it.
+ */
+const SYSTEM_SKILL_ROOTS: readonly string[] = ['/etc/codex/skills'];
 /** Folders under `.claude` that hold an agent's own memory notes. */
 const MEMORY_FOLDERS: ReadonlySet<string> = new Set(['memory', 'agent-memory']);
 
@@ -65,7 +76,7 @@ export function learnKind(path: string): LearnKind | null {
   const norm = posix.normalize(path.replace(/\\/g, '/')).toLowerCase();
   const parts = norm.split('/').filter((p) => p !== '' && p !== '.');
   const name = parts[parts.length - 1] ?? '';
-  if (name === 'skill.md' || pairAt(parts, SKILL_FOLDERS)) return 'skill';
+  if (name === 'skill.md' || pairAt(parts, SKILL_FOLDERS) || SYSTEM_SKILL_ROOTS.some((r) => norm === r || norm.startsWith(`${r}/`))) return 'skill';
   if (INSTRUCTION_FILES.has(name) || pairAt(parts, RULE_FOLDERS) || parts.includes('.clinerules')) return 'instructions';
   const claude = parts.indexOf('.claude');
   if (claude !== -1 && parts.slice(claude + 1, -1).some((p) => MEMORY_FOLDERS.has(p))) return 'memory';

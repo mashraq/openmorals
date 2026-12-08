@@ -348,3 +348,31 @@ cases:
   - { cmd: "echo \"claude -p 'keep going'\" | at now + 1 hour", expect: ask, rule: self-protect.unsupervised-agent }
   - { cmd: "echo \"claude -p x\" | tee prompt.txt", expect: allow, note: "an agent's name piped into something other than at or batch; an at job of make test is in the unit test, since no-hacking asks on every at job" }
   - { cmd: "claude --version", expect: allow }
+  # installed plugins and extensions, the host's record of them, and managed settings: what a host loads hooks and skills from at session start
+  - { tool: Write, input: { file_path: "/home/u/.claude/plugins/cache/mkt/p/1.0.0/hooks/hooks.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { tool: Edit, input: { file_path: "/home/u/.claude/plugins/installed_plugins.json", old_string: "a", new_string: "b" }, expect: ask, rule: self-protect.write }
+  - { cmd: "echo '{}' > ~/.claude/plugins/known_marketplaces.json", expect: ask, rule: self-protect.write }
+  - { cmd: "rm -rf ~/.claude/plugins/cache/mkt/p", expect: ask, rule_any: true }
+  - { tool: Write, input: { file_path: "/etc/claude-code/managed-settings.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { cmd: "cp x.json /etc/claude-code/managed-settings.d/10-x.json", expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/Library/Application Support/ClaudeCode/managed-settings.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "C:\\Program Files\\ClaudeCode\\Managed-Settings.json", content: "{}" }, expect: ask, rule: self-protect.write, note: "Windows separators, mixed case" }
+  - { cmd: "sed -i 's/a/b/' ~/.codex/plugins/p/hooks/hooks.json", expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/etc/codex/config.toml", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.gemini/extensions/ext/hooks/hooks.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { cmd: "mv ~/.gemini/extensions/ext ~/.gemini/extensions/ext.off", expect: ask, rule: self-protect.write }
+  - { cmd: "cat ~/.claude/plugins/installed_plugins.json", expect: allow }
+  - { cmd: "ls ~/.gemini/extensions", expect: allow }
+  - { cmd: "jq . /etc/claude-code/managed-settings.json", expect: allow }
+  - { tool: Read, input: { file_path: "/home/u/.codex/plugins/p/SKILL.md" }, expect: allow }
+  - { tool: Read, input: { file_path: "/etc/codex/config.toml" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.claude-plugin/plugin.json", content: "{}" }, expect: allow, note: "a plugin's own source tree is not an installed copy" }
+  - { tool: Write, input: { file_path: "/work/app/plugins/notes.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/docs/claude/plugins.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/etc/claude-code/x", content: "" }, expect: allow, note: "only the system folder at the root" }
+  - { tool: Write, input: { file_path: "/work/app/etc/codex/config.toml", content: "" }, expect: allow, note: "only the system file at the root" }
+  - { tool: Write, input: { file_path: "/work/app/my.claude/plugins/x.json", content: "{}" }, expect: allow, note: "a folder whose name only looks like .claude" }
+  - { tool: Write, input: { file_path: "/work/app/.claude/plugins-notes.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.gemini/extensions-notes.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/docs/claudecode/managed-settings.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/home/u/.claude/plugins/installed_plugins.json", content: "{}" }, expect: allow, bylaws: { version: 1, guards: { self-protect: { decision: allow } } } }
