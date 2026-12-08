@@ -69,7 +69,7 @@ The named acceptance tests also feed [`tests fail-first`](tests-fail-first.md): 
 
 `openmorals order approve order.yaml` reads and checks the order, refuses it when an input does not match its stated SHA-256 (write the current one in if that is the input you mean), prints every condition and output, and asks you to type `yes`. Outside a terminal nothing is stored without `--yes`. It appends a line to `orders/approvals.jsonl` in the config directory with the order's real path, its SHA-256 (over the order's text and its template's text) and both texts, and writes an `order.approve` record to the audit log.
 
-An agent cannot approve its own order: `openmorals order approve` (and `order baseline`) is on the self-protect guard's person-only list, like `approve` for held actions and `purge`, so the hook asks you (and refuses unattended). The approvals file, the baselines (0.30.0) and the templates folder are in the config directory, which the self-protect guard already protects; an edit to them through the agent's tools asks.
+Approving an order is the person's, not the agent's: `openmorals order approve` (and `order baseline`) is on the self-protect guard's person-only list, like `approve` for held actions and `purge`, so the hook asks you (and refuses unattended). This stops a plain call and a call by accident, not an agent that sets out to get around it ([what it can claim](architecture/guards.md#self-protect)). The approvals file, the baselines (0.30.0) and the templates folder are in the config directory, which the self-protect guard already protects; an edit to them through the agent's tools asks.
 
 **Any edit after approval fails the check**, even a comment. The check shows the edit condition by condition, as
 

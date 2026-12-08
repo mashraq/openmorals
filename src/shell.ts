@@ -517,6 +517,18 @@ export function openmoralsSubcommand(args: readonly string[]): string | undefine
   return undefined;
 }
 
+/**
+ * Whether a word is built when the shell runs it, so its text here is not what the program gets (0.64.0): it holds a
+ * command substitution or a backtick, or a variable the parser could not resolve from an assignment earlier in the line
+ * (`$X`, `${X}` and the special ones for POSIX shells; `$x`, `${x}` and `$(...)` for PowerShell; `%X%`, `!X!` and a
+ * batch argument for cmd).
+ */
+export function builtAtRunTime(word: string, shell: ShellKind): boolean {
+  if (shell === 'cmd') return /%[^%\s]+%|![^!\s]+!|%~?[0-9*]/.test(word);
+  if (shell === 'powershell') return /\$[A-Za-z_{(?^$]/.test(word);
+  return /\$[A-Za-z_{(0-9@*#?$!-]|`/.test(word);
+}
+
 const OM_PACKAGE_RUNNERS = new Set(['npx', 'bunx', 'pnpx']);
 const OM_PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const OM_PACKAGE_EXEC = new Set(['exec', 'x', 'dlx']);
@@ -760,6 +772,16 @@ function handleStage(
       }
       if (words.length === 0) break;
       continue;
+    }
+    // `script` runs a command under a pseudo-terminal (0.64.0), so the command is judged as if written alone. The script
+    // command itself is still listed with all its words. Only `script` by name or from a bin folder: `./script` is a
+    // project's own program.
+    if (name === 'script' && shell === 'posix' && (first === 'script' || /\/bin\/script$/.test(first))) {
+      const read = scriptCommand(words);
+      for (const text of read.texts) parseInto(text, 'posix', ctx, bulk, via.concat(name));
+      for (const argv of read.argvs) handleStage(argv, [], pipeIn, shell, ctx, bulk, via.concat(name), earlier);
+      emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
+      return;
     }
     if (name === 'nice' || name === 'ionice' || name === 'stdbuf' || name === 'caffeinate' || name === 'watch' || name === 'chrt' || name === 'taskset') {
       via.push(name);
@@ -1009,6 +1031,86 @@ const WATCH_LONG: readonly { name: string; value: boolean }[] = [
   { name: 'shotsdir', value: true },
   { name: 'version', value: false },
 ];
+
+/** script(1)'s short options that take a value: util-linux `-c -E -B -I -O -T -m -o`, BSD and macOS `-t -T`. */
+const SCRIPT_SHORT_VALUE = new Set(['c', 'E', 'B', 'I', 'O', 'T', 'm', 'o', 't']);
+
+/** util-linux script(1)'s long options; `--timing` takes its file only after "=". */
+const SCRIPT_LONG: readonly { name: string; value: boolean }[] = [
+  { name: 'append', value: false },
+  { name: 'command', value: true },
+  { name: 'echo', value: true },
+  { name: 'return', value: false },
+  { name: 'flush', value: false },
+  { name: 'force', value: false },
+  { name: 'log-io', value: true },
+  { name: 'log-in', value: true },
+  { name: 'log-out', value: true },
+  { name: 'log-timing', value: true },
+  { name: 'logging-format', value: true },
+  { name: 'output-limit', value: true },
+  { name: 'quiet', value: false },
+  { name: 'timing', value: false },
+  { name: 'help', value: false },
+  { name: 'version', value: false },
+];
+
+/**
+ * The command a `script` line runs (0.64.0), read both ways where the two versions differ: shell text given with `-c`
+ * or `--command` (util-linux); the words after the file name (BSD and macOS: `script [-aeFkqr] [-t time] [file
+ * [command ...]]`), past a "--" there (util-linux: `script [options] [file] -- command`); and, when "--" ends the
+ * options, every word after it (util-linux, no file). `-t` takes the next word only when it is a number (the BSD
+ * interval; util-linux takes its file only attached). A long option may be any unique prefix of its name.
+ */
+function scriptCommand(words: readonly string[]): { texts: string[]; argvs: string[][] } {
+  const texts: string[] = [];
+  const argvs: string[][] = [];
+  let i = 1;
+  let dashes = false;
+  while (i < words.length) {
+    const w = words[i] ?? '';
+    if (w === '--') {
+      dashes = true;
+      i++;
+      break;
+    }
+    if (!w.startsWith('-') || w === '-') break;
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const bare = w.slice(2, eq === -1 ? undefined : eq);
+      const hits = SCRIPT_LONG.filter((o) => o.name.startsWith(bare));
+      const opt = hits.find((o) => o.name === bare) ?? (hits.length === 1 ? hits[0] : undefined);
+      const takes = opt?.value === true && eq === -1;
+      if (opt?.name === 'command') {
+        const value = eq !== -1 ? w.slice(eq + 1) : words[i + 1];
+        if (value !== undefined) texts.push(value);
+      }
+      i += takes ? 2 : 1;
+      continue;
+    }
+    let step = 1;
+    for (let k = 1; k < w.length; k++) {
+      const c = w.charAt(k);
+      if (!SCRIPT_SHORT_VALUE.has(c)) continue;
+      const attached = w.slice(k + 1);
+      let value: string | undefined;
+      if (attached !== '') value = attached;
+      else if (c !== 't' || /^\d+(\.\d+)?$/.test(words[i + 1] ?? '')) {
+        value = words[i + 1];
+        step = 2;
+      }
+      if (c === 'c' && value !== undefined) texts.push(value);
+      break;
+    }
+    i += step;
+  }
+  const rest = words.slice(i);
+  let after = rest.slice(1);
+  if (after[0] === '--') after = after.slice(1);
+  if (after.length > 0) argvs.push(after);
+  if (dashes && rest.length > 0) argvs.push(rest);
+  return { texts, argvs };
+}
 
 const INTERPRETERS = new Set(['python', 'python3', 'py', 'node', 'nodejs', 'perl', 'ruby', 'php', 'bun', 'deno', 'lua', 'Rscript', 'osascript']);
 

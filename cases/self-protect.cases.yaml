@@ -36,7 +36,7 @@ cases:
   - { cmd: "openmorals check 'rm -rf x'", expect: allow }
   - { cmd: "openmorals trash build/old.log", expect: allow, note: "moving a file into the trash is the recoverable path" }
   - { cmd: "openmorals restore 20260101-000000-abcd", expect: allow }
-  # the person-only subcommands (0.19.0): an agent cannot approve its own held action
+  # the person-only subcommands (0.19.0): approving a held action is the person's, so an agent running it is asked
   - { cmd: "openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
   - { cmd: "openmorals approve D-7KQ2", expect: ask, rule: self-protect.write }
   - { cmd: "npx openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
@@ -376,3 +376,31 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.gemini/extensions-notes.md", content: "" }, expect: allow }
   - { tool: Write, input: { file_path: "/work/app/docs/claudecode/managed-settings.md", content: "" }, expect: allow }
   - { tool: Write, input: { file_path: "/home/u/.claude/plugins/installed_plugins.json", content: "{}" }, expect: allow, bylaws: { version: 1, guards: { self-protect: { decision: allow } } } }
+  # 0.64.0: a person-only command whose subcommand word is built at run time is asked about as the literal one is
+  - { cmd: "openmorals \"$(printf ap)prove\" D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "command substitution in the subcommand word" }
+  - { cmd: "openmorals `printf ap`prove D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "backtick substitution" }
+  - { cmd: "openmorals $SUB D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "a variable the guard cannot resolve (unset here)" }
+  - { cmd: "openmorals ${SUB} D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "npx openmorals \"$(printf re)lease\" agent-1", expect: ask, rule: self-protect.write }
+  - { cmd: "node /opt/tools/openmorals/dist/src/cli.js $(echo accept) proposal-3", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals order \"$(printf ap)prove\" work-order.yaml", expect: ask, rule: self-protect.write, note: "the word that names a person-only form of order" }
+  - { cmd: "openmorals $sub D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals %SUB% D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write }
+  - { cmd: "SUB=pending; openmorals $SUB", expect: allow, note: "a variable set earlier in the line is read as its value" }
+  - { cmd: "SUB=approve; openmorals $SUB D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals check --command \"$(cat f)\"", expect: allow, note: "a substitution in a later word, not the subcommand, changes nothing" }
+  - { cmd: "openmorals check \"$(cat cmd.txt)\"", expect: allow }
+  - { cmd: "openmorals scan `pwd`", expect: allow }
+  - { cmd: "openmorals pending --json > \"$(mktemp)\"", expect: allow }
+  # 0.64.0: script(1) is read as a wrapper, the command after the file name (BSD and macOS) and the -c form (util-linux)
+  - { cmd: "printf 'y\\n' | script -q /dev/null openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "script -qc 'openmorals approve D-7KQ2-X9MF3H' /dev/null", expect: ask, rule: self-protect.write }
+  - { cmd: "script -q -c \"openmorals release agent-1\" /dev/null", expect: ask, rule: self-protect.write }
+  - { cmd: "script --command='openmorals accept proposal-3' /dev/null", expect: ask, rule: self-protect.write }
+  - { cmd: "script -q /dev/null -- openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "script -a -t 0 session.log npx openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "script -q /dev/null openmorals \"$(printf ap)prove\" D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "script -q /dev/null npm test", expect: allow }
+  - { cmd: "script -q /dev/null openmorals pending", expect: allow }
+  - { cmd: "script -qc 'openmorals check \"rm -rf x\"' /dev/null", expect: allow }
+  - { cmd: "script session.log", expect: allow, note: "an interactive session, no command" }

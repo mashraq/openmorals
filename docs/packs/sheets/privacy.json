@@ -1,6 +1,6 @@
 {
   "pack": "privacy",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "date": "2026-12-08",
   "caseFile": "cases/privacy.cases.yaml",
   "packFile": "packs/privacy.yaml",
@@ -126,7 +126,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 848,
+    "benign": 857,
     "rows": [
       {
         "file": "health-data.cases.yaml",

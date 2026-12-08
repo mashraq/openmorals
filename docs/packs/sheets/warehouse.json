@@ -1,6 +1,6 @@
 {
   "pack": "warehouse",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "date": "2026-12-08",
   "caseFile": "cases/warehouse.cases.yaml",
   "packFile": "packs/warehouse.yaml",
@@ -157,7 +157,7 @@
     }
   ],
   "cost": {
-    "benign": 828,
+    "benign": 837,
     "rows": [
       {
         "file": "destructive.cases.yaml",

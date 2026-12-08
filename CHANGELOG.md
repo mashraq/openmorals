@@ -2,6 +2,22 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.64.0 (2026-12-08)
+
+The self-protect guard asks before an agent runs a command only the person may run (`approve`, `release`, `accept`, `order approve` and the others). It read the subcommand as a written word, so two shapes got past it: a subcommand word built when the shell runs the line (`openmorals "$(printf ap)prove" D-7KQ2`), and a command run under `script` (`printf 'y\n' | script -q /dev/null openmorals approve D-7KQ2`), which also gives the command a pseudo-terminal, so it passes the terminal test of the commands that ask their question at a terminal. Both are now asked about, as the literal call is.
+
+### Changed
+- **A subcommand word built at run time** is judged as a person-only command, with the rule and decision of the literal call (`self-protect.write`) and the reason "the openmorals command is built at run time, so the guard cannot tell whether it is a person-only one". Built at run time means the word holds a command substitution, a backtick, or a variable not set earlier in the same line (`$SUB`, `${SUB}`; `$sub` in PowerShell; `%SUB%` in cmd). The same holds for the word that names a person-only form of `order`, `packs`, `budget` or `audit`. A substitution in a later word changes nothing (`openmorals check "$(cat cmd.txt)"` is allowed as before), and a variable set earlier in the line is read as its value.
+- **`script` is read as a wrapper**, in both common forms: the command after the file name (BSD and macOS, `script -q /dev/null cmd ...`, also with util-linux's `--` before the command) and the shell text of `-c` or `--command` (util-linux, `script -qc 'cmd ...' /dev/null`). The wrapped command is judged by every guard as if written alone, so `script -q /dev/null rm -rf ~` asks as `rm -rf ~` does. `./script` and other programs of that name outside a `bin` folder are not read this way.
+- **The words say what the guard can claim.** It stops a plain call and a call by accident. The person-only reasons say "an agent may not ..." where they said "an agent cannot ...", and `docs/order.md`, `docs/deferred-asks.md`, `docs/product/features.md` and `docs/product/requirements.md` no longer say only the person can run these commands. `docs/architecture/guards.md` and an addendum to ADR 0014 state the limit below.
+- 26 new rows in `cases/self-protect.cases.yaml` (17 ask, 9 allow) and a new `test/person-only-run-time-word.test.ts` (12 tests). Written first: 25 failed before the change (16 rows, 9 tests). Removing the run-time-word check turns the three substitution tests and 10 rows red; taking `script` out of the wrappers turns the 6 `script` tests (among them both forms wrapping a literal call) and 7 rows red. `openmorals eval`: false alarms 0 of 914 harmless rows (0 of 905 before).
+- Pack sheets regenerated: the harmless-row totals grew with the new allow rows.
+
+### Not covered
+- **An agent that sets out to get around the guard.** This guard stops a plain call and a call by accident. It does not stop an agent that sets out to get around it: an interpreter that builds the command inside its own code is not seen (`python3 -c "subprocess.run(['openmorals', 'ap' + 'prove', ...])"` is allowed; a test says so). The terminal test beside it reads whether standard input is a terminal, and a program that provides a pseudo-terminal passes it. No check this program runs can tell a person from an agent using the person's account.
+- A subcommand word built by a file-name pattern or brace expansion, and an option word built at run time (`openmorals run "$(printf -- --tok)ens" ...`), are not read.
+- Other programs that run a command under a pseudo-terminal (`unbuffer` is read as before; `expect`, `socat` and the like are not).
+
 ## 0.63.0 (2026-12-08)
 
 `openmorals init --pack daily` now writes the three daily skills for Codex, Gemini CLI and opencode too, into the project's `.agents/skills/` folder, the folder many agents read skills from. Before, only Claude Code got them and every other agent was told to copy the folder by hand. Which agents read that folder is from each vendor's documentation (read 8 Dec 2026), not live-checked.
