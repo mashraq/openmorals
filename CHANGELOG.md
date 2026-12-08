@@ -2,6 +2,26 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.63.0 (2026-12-08)
+
+`openmorals init --pack daily` now writes the three daily skills for Codex, Gemini CLI and opencode too, into the project's `.agents/skills/` folder, the folder many agents read skills from. Before, only Claude Code got them and every other agent was told to copy the folder by hand. Which agents read that folder is from each vendor's documentation (read 8 Dec 2026), not live-checked.
+
+### Added
+- **The daily skills in `.agents/skills/`** for `--agent codex`, `gemini-cli` and `opencode`, with the rule `init` already uses for `.claude/skills/`: a skill folder is replaced only when its `README.md` carries the openmorals mark; a folder of the same name that openmorals did not write is left alone, and `init` says so and exits 1; your own skills in the folder are not touched; a second run changes nothing and says "kept". `--agent openclaw` writes none: OpenClaw reads `.agents/skills/` in its own workspace folder, not in the project, and `init` says so.
+- **A line when both folders hold the skills.** When `.claude/skills/` and `.agents/skills/` both hold the openmorals skills after an `init`, it says so and names the agents that read both folders and may list each skill twice: Cursor, Devin, GitHub Copilot, opencode, Amp and goose (from each vendor's documentation, not live-checked).
+- `docs/daily.md` lists the agents that read `.agents/skills/` in a project, by each vendor's documentation page, not live-checked: Codex, Gemini CLI, Cursor, Devin (and Windsurf), GitHub Copilot, Roo Code, opencode, Amp, Zed, OpenHands, goose, Mistral Vibe, Factory Droid, Antigravity, Junie and Pi.
+- 10 new tests in `test/daily-guidance.test.ts` (Codex, Gemini CLI, opencode and OpenClaw targets, a second run, a folder of the same name, your own skill, a linked skill folder, a linked `.agents` or `.agents/skills`, both folders, the folder per agent), and the Codex test now expects the skills. Written first: all 11 failed before the change.
+
+### Changed
+- **A linked folder on the way is refused.** `init --pack daily` writes no skill when `.agents`, `.agents/skills`, `.claude` or `.claude/skills` in the project is a link, so nothing is written outside the project through it. Before, a linked `.claude` or `.claude/skills` was written through.
+- `openmorals help init`, `README.md`, `docs/daily.md` (how to remove the skills: delete the `openmorals-*` folders in both places) and `docs/product/features.md` say where the skills go.
+
+### Not covered
+- **Not run live.** That each agent loads skills from `.agents/skills/` is from its documentation.
+- **No command removes the skills.** As before, delete the `openmorals-*` folders yourself.
+- **An edit inside a skill folder openmorals wrote is replaced** on the next `init --pack daily`, as in `.claude/skills/` (the `README.md` there says so).
+- Folders in your home (`~/.agents/skills/`), agents that read `.agents/skills/` only there (Grok Build, Qwen Code), and Claude Code, Cline and Kiro, which do not read `.agents/skills/`. `openmorals doctor` does not report skill folders.
+
 ## 0.62.0 (2026-12-08)
 
 The learn guard now knows the skill, sub-agent and memory folders of more agents. Some of these agents write skills and memory notes by themselves (Qwen Code's `/learn`, OpenClaw's Skill Workshop), and until now nothing asked when an agent wrote there. Built from each agent's documentation (read 8 Dec 2026; the page for each folder is named beside it in `src/guards/learn.ts`) and not run live. No rule changes for the paths guarded before; every 0.61.0 case row decides as before.
