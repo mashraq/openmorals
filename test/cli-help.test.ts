@@ -51,6 +51,7 @@ const COMMANDS: readonly string[][] = [
   ['tests', 'fail-first', '--base', 'HEAD'],
   ['diff-class'],
   ['diff-class', '-'],
+  ['loads'],
   ['help'],
 ];
 

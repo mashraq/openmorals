@@ -8,6 +8,7 @@ import { cmdName } from '../shell.js';
 import type { DetectorName } from '../rules/detectors.js';
 import { DETECTOR_NAMES, MAX_DETECTOR_HITS, detectCount } from '../rules/detectors.js';
 import type { Action, Bylaws, Decision, LearnBylaws } from '../types.js';
+import { AGENT_FOLDERS, type AgentFolders } from '../hosts/folders.js';
 import { documentPath } from './document.js';
 import { NULL_DEVICES } from './moves.js';
 
@@ -26,75 +27,83 @@ import { NULL_DEVICES } from './moves.js';
 export type LearnKind = 'instructions' | 'memory' | 'skill';
 
 /**
- * File names an agent loads at the start of every session, wherever they sit. Compared in lower case: on a
- * case-insensitive disk (macOS, Windows) `claude.md` is the same file as `CLAUDE.md`.
+ * Which files teach later sessions comes from the agent folder table (`src/hosts/folders.ts`, 0.66.0), the same table
+ * `openmorals loads` reads; this guard keeps no folder list of its own. Each entry there carries the address of the
+ * page it was read from and the day. From each row:
+ * - instructions: its `learnNames` wherever they sit, and files in its `learnRuleFolders`;
+ * - skills: files in its skill, sub-agent and command folders, matched as runs of path parts anywhere in a path (in a
+ *   project and in the home folder alike), and its system folders from the root only;
+ * - memory: files in its memory folders, as a run of path parts, or (`below`) under a folder named like the last part
+ *   anywhere below one named like the first;
+ * - an agent with its own folder (OpenClaw): the last part of each of its paths that start with that folder, anywhere
+ *   below it or below `<folder>-<profile>`, since its folders have bare names.
  */
-export const INSTRUCTION_FILES: ReadonlySet<string> = new Set(['agents.md', 'agents.override.md', 'agent.md', 'claude.md', 'claude.local.md', 'gemini.md', 'memory.md', '.cursorrules', '.windsurfrules', 'copilot-instructions.md']);
-/** Folders whose files are rules, prompts or output styles an agent loads: `<parent>/<folder>/...`. */
-const RULE_FOLDERS: readonly (readonly [string, string])[] = [['.claude', 'rules'], ['.claude', 'output-styles'], ['.cursor', 'rules'], ['.windsurf', 'rules'], ['.github', 'instructions'], ['.github', 'prompts']];
+interface LearnFolders {
+  /** File names an agent loads at the start of every session, in lower case. */
+  names: ReadonlySet<string>;
+  ruleRuns: readonly (readonly string[])[];
+  skillRuns: readonly (readonly string[])[];
+  systemSkills: readonly string[];
+  /** For a `below` memory place: the first and the last part. */
+  memoryBelow: readonly (readonly [string, string])[];
+  memoryRuns: readonly (readonly string[])[];
+  own: readonly { folder: string; skills: ReadonlySet<string>; memoryFolders: ReadonlySet<string>; memoryFiles: ReadonlySet<string> }[];
+}
+
+function partsOf(p: string): string[] {
+  return p.toLowerCase().split('/');
+}
+
+function unique(runs: readonly (readonly string[])[]): (readonly string[])[] {
+  const seen = new Map<string, readonly string[]>();
+  for (const r of runs) seen.set(r.join('/'), r);
+  return [...seen.values()];
+}
+
+/** What the guard matches, worked out from a folder table. */
+function learnFoldersFrom(table: readonly AgentFolders[]): LearnFolders {
+  const names = new Set<string>();
+  const ruleRuns: string[][] = [];
+  const skillRuns: string[][] = [];
+  const systemSkills: string[] = [];
+  const memoryBelow: [string, string][] = [];
+  const memoryRuns: string[][] = [];
+  const own: LearnFolders['own'][number][] = [];
+  for (const a of table) {
+    for (const n of a.learnNames) names.add(n.toLowerCase());
+    for (const r of a.learnRuleFolders) ruleRuns.push(partsOf(r));
+    systemSkills.push(...(a.systemSkills ?? []).map((s) => s.toLowerCase()));
+    const ownFolder = a.ownFolder?.toLowerCase();
+    const isOwn = (p: string): boolean => ownFolder !== undefined && partsOf(p)[0] === ownFolder;
+    const last = (p: string): string => partsOf(p)[partsOf(p).length - 1] ?? '';
+    const folders = [...a.projectSkills, ...a.userSkills, ...a.agentFolders];
+    for (const f of folders) if (!isOwn(f)) skillRuns.push(partsOf(f));
+    for (const m of a.memory) {
+      if (isOwn(m.path)) continue;
+      const parts = partsOf(m.path);
+      if (m.below === true) memoryBelow.push([parts[0] ?? '', parts[parts.length - 1] ?? '']);
+      else memoryRuns.push(parts);
+    }
+    if (ownFolder !== undefined) {
+      own.push({
+        folder: ownFolder,
+        skills: new Set(folders.filter(isOwn).map(last)),
+        memoryFolders: new Set(a.memory.filter((m) => isOwn(m.path) && m.file !== true).map((m) => last(m.path))),
+        memoryFiles: new Set(a.memory.filter((m) => isOwn(m.path) && m.file === true).map((m) => last(m.path))),
+      });
+    }
+  }
+  const pairs = new Map(memoryBelow.map((p) => [p.join('/'), p] as const));
+  return { names, ruleRuns: unique(ruleRuns), skillRuns: unique(skillRuns), systemSkills: [...new Set(systemSkills)], memoryBelow: [...pairs.values()], memoryRuns: unique(memoryRuns), own };
+}
+
+const FOLDERS: LearnFolders = learnFoldersFrom(AGENT_FOLDERS);
+
 /**
- * Folders of skills, sub-agents and commands, as runs of path parts matched anywhere in a path (in a project and in the
- * home folder alike). Since 0.61.0 also Gemini CLI's `.gemini/skills` and `.gemini/agents`
- * (https://geminicli.com/docs/extensions/reference.md). Since 0.62.0 the skill and sub-agent folders of more agents,
- * each from the agent's own documentation (read 8 Dec 2026, not run live):
- * - Cursor: `.cursor/skills`, `.cursor/agents` (https://docs.grok.com/build/agents-window/skills.md, /subagents.md).
- * - Grok Build: `.grok/skills`, `.grok/agents` (https://docs.grok.com/build/features/skills-plugins-marketplaces.md, /features/subagents.md).
- * - Devin (formerly Windsurf): `.devin/skills`, `.windsurf/skills`, `~/.config/devin/skills` (https://docs.devin.ai/desktop/devin-local/customizations).
- * - GitHub Copilot: `.github/skills`, `~/.copilot/skills` (https://docs.github.com/en/copilot/concepts/agents/about-agent-skills),
- *   `.github/agents`, `~/.copilot/agents` (https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli).
- * - Kiro: `.kiro/skills`, `.kiro/agents` (https://kiro.dev/docs/skills.md, https://kiro.dev/docs/custom-agents.md).
- * - Cline: `.cline/skills`, `.clinerules/skills` (https://docs.cline.bot/customization/skills.md).
- * - Roo Code: `.roo/skills` (https://roocodeinc.github.io/Roo-Code/features/skills).
- * - opencode: `.opencode/skills`, `.opencode/agents`, `~/.config/opencode/skills`, `~/.config/opencode/agents` (https://opencode.ai/docs/skills, https://opencode.ai/docs/agents).
- * - Amp: `~/.config/agents/skills`, `~/.config/amp/skills` (https://ampcode.com/docs/markdown/customize/skills).
- * - OpenHands: `.openhands/skills`, `.openhands/microagents` (https://docs.openhands.dev/overview/skills.md).
- * - goose: `.goose/skills` (https://goose-docs.ai/docs/guides/context-engineering/using-skills.md).
- * - Mistral Vibe: `.vibe/skills`, `.vibe/agents` (https://docs.mistral.ai/vibe/code/cli/skills.md, /agents.md).
- * - Qwen Code: `.qwen/skills` (where its `/learn` writes a skill), `.qwen/agents` (https://github.com/QwenLM/qwen-code, docs/users/features/skills.md, sub-agents.md).
- * - Factory Droid: `.factory/skills`, `.agent/skills`, `.factory/droids` (https://docs.factory.ai/cli/configuration/skills.md, /custom-droids.md).
- * - Antigravity: `.agents/agents`, `~/.gemini/config/skills`, `~/.gemini/config/agents` (https://antigravity.google/docs/skills, /docs/subagents).
- * - JetBrains Junie: `.junie/skills` (https://junie.jetbrains.com/docs/agent-skills.html).
- * - Codex sub-agents: `.codex/agents` (https://learn.chatgpt.com/docs/agent-configuration/subagents.md).
+ * File names an agent loads at the start of every session, wherever they sit, from the agent folder table. Compared in
+ * lower case: on a case-insensitive disk (macOS, Windows) `claude.md` is the same file as `CLAUDE.md`.
  */
-const SKILL_FOLDERS: readonly (readonly string[])[] = [
-  ['.claude', 'skills'], ['.claude', 'agents'], ['.claude', 'commands'], ['.agents', 'skills'], ['.codex', 'skills'],
-  ['.gemini', 'commands'], ['.gemini', 'skills'], ['.gemini', 'agents'],
-  ['.cursor', 'skills'], ['.cursor', 'agents'], ['.grok', 'skills'], ['.grok', 'agents'],
-  ['.devin', 'skills'], ['.windsurf', 'skills'], ['.config', 'devin', 'skills'],
-  ['.github', 'skills'], ['.copilot', 'skills'], ['.github', 'agents'], ['.copilot', 'agents'],
-  ['.kiro', 'skills'], ['.kiro', 'agents'], ['.cline', 'skills'], ['.clinerules', 'skills'], ['.roo', 'skills'],
-  ['.opencode', 'skills'], ['.opencode', 'agents'], ['.config', 'opencode', 'skills'], ['.config', 'opencode', 'agents'],
-  ['.config', 'agents', 'skills'], ['.config', 'amp', 'skills'], ['.openhands', 'skills'], ['.openhands', 'microagents'],
-  ['.goose', 'skills'], ['.vibe', 'skills'], ['.vibe', 'agents'], ['.qwen', 'skills'], ['.qwen', 'agents'],
-  ['.factory', 'skills'], ['.agent', 'skills'], ['.factory', 'droids'], ['.agents', 'agents'],
-  ['.gemini', 'config', 'skills'], ['.gemini', 'config', 'agents'], ['.junie', 'skills'], ['.codex', 'agents'],
-];
-/**
- * System-wide skills folders (0.61.0): Codex's `/etc/codex/skills` (https://learn.chatgpt.com/docs/build-skills.md).
- * Matched from the root only, so a `codex/skills` or `etc/codex/skills` folder inside a project is not taken for it.
- */
-const SYSTEM_SKILL_ROOTS: readonly string[] = ['/etc/codex/skills'];
-/** Folders under `.claude` that hold an agent's own memory notes. */
-const MEMORY_FOLDERS: ReadonlySet<string> = new Set(['memory', 'agent-memory']);
-/**
- * Memory folders outside `.claude` (0.62.0), matched only with a file below them:
- * - Codex: `~/.codex/memories`, `~/.codex/memories_v2` (https://learn.chatgpt.com/docs/customization/memories.md).
- * - Kiro Crew: `~/.kiro/crew/workspace/memory` (https://kiro.dev/docs/crew/features/memory.md).
- * - Muse Code (0.65.0): a project's committed `<repo>/.agents/memory`, which it reads even in an untrusted workspace
- *   (https://dev.meta.ai/docs/muse-code/configuration, read 8 Dec 2026).
- */
-const MEMORY_RUNS: readonly (readonly string[])[] = [['.codex', 'memories'], ['.codex', 'memories_v2'], ['.kiro', 'crew', 'workspace', 'memory'], ['.agents', 'memory']];
-/** Qwen Code's auto-memory, `~/.qwen/projects/<project>/memory/` (0.62.0; https://github.com/QwenLM/qwen-code, docs/users/features/memory.md). */
-const QWEN_MEMORY = 'memory';
-/**
- * OpenClaw (0.62.0), below a `.openclaw` or `.openclaw-<profile>` folder only, since its own folders have bare names:
- * skills in `<workspace>/skills` and the Skill Workshop's `workshop-skills` (https://docs.openclaw.ai/tools/skills.md,
- * https://docs.openclaw.ai/concepts/agent-workspace.md), and memory in `memory/` and `DREAMS.md`
- * (https://docs.openclaw.ai/concepts/memory.md). Its `MEMORY.md` is an instructions file wherever it sits.
- */
-const OPENCLAW_SKILL_FOLDERS: ReadonlySet<string> = new Set(['skills', 'workshop-skills']);
-const OPENCLAW_MEMORY_FOLDER = 'memory';
-const OPENCLAW_MEMORY_FILES: ReadonlySet<string> = new Set(['dreams.md']);
+export const INSTRUCTION_FILES: ReadonlySet<string> = FOLDERS.names;
 
 export const DEFAULT_LEARN_TOKENS = 10000;
 /** The most of an existing instructions file read to work out its size after an edit. */
@@ -127,9 +136,9 @@ function runAt(parts: readonly string[], runs: readonly (readonly string[])[], i
   return false;
 }
 
-/** The index of the first `.openclaw` or `.openclaw-<profile>` part, or -1. */
-function openclawAt(parts: readonly string[]): number {
-  return parts.findIndex((p) => p === '.openclaw' || (p.startsWith('.openclaw-') && p.length > '.openclaw-'.length));
+/** The index of the first part named `folder` or `<folder>-<profile>`, or -1. */
+function ownAt(parts: readonly string[], folder: string): number {
+  return parts.findIndex((p) => p === folder || (p.startsWith(`${folder}-`) && p.length > folder.length + 1));
 }
 
 /** Which kind of file teaches later sessions, from its path alone, or null. A folder path counts when it is (or is in) a skills or rules folder. */
@@ -138,16 +147,17 @@ export function learnKind(path: string): LearnKind | null {
   const norm = posix.normalize(path.replace(/\\/g, '/')).toLowerCase();
   const parts = norm.split('/').filter((p) => p !== '' && p !== '.');
   const name = parts[parts.length - 1] ?? '';
-  const claw = openclawAt(parts);
-  if (name === 'skill.md' || runAt(parts, SKILL_FOLDERS) || SYSTEM_SKILL_ROOTS.some((r) => norm === r || norm.startsWith(`${r}/`))) return 'skill';
-  if (claw !== -1 && parts.slice(claw + 1).some((p) => OPENCLAW_SKILL_FOLDERS.has(p))) return 'skill';
-  if (INSTRUCTION_FILES.has(name) || runAt(parts, RULE_FOLDERS) || parts.includes('.clinerules')) return 'instructions';
-  const claude = parts.indexOf('.claude');
-  if (claude !== -1 && parts.slice(claude + 1, -1).some((p) => MEMORY_FOLDERS.has(p))) return 'memory';
-  const qwen = parts.indexOf('.qwen');
-  if (qwen !== -1 && parts.slice(qwen + 1, -1).includes(QWEN_MEMORY)) return 'memory';
-  if (claw !== -1 && (parts.slice(claw + 1, -1).includes(OPENCLAW_MEMORY_FOLDER) || (parts.length > claw + 1 && OPENCLAW_MEMORY_FILES.has(name)))) return 'memory';
-  if (runAt(parts, MEMORY_RUNS, true)) return 'memory';
+  const f = FOLDERS;
+  const own = f.own.map((o) => ({ o, at: ownAt(parts, o.folder) })).filter((x) => x.at !== -1);
+  if (name === 'skill.md' || runAt(parts, f.skillRuns) || f.systemSkills.some((r) => norm === r || norm.startsWith(`${r}/`))) return 'skill';
+  if (own.some(({ o, at }) => parts.slice(at + 1).some((p) => o.skills.has(p)))) return 'skill';
+  if (f.names.has(name) || runAt(parts, f.ruleRuns)) return 'instructions';
+  for (const [first, lastPart] of f.memoryBelow) {
+    const at = parts.indexOf(first);
+    if (at !== -1 && parts.slice(at + 1, -1).includes(lastPart)) return 'memory';
+  }
+  if (own.some(({ o, at }) => parts.slice(at + 1, -1).some((p) => o.memoryFolders.has(p)) || (parts.length > at + 1 && o.memoryFiles.has(name)))) return 'memory';
+  if (runAt(parts, f.memoryRuns, true)) return 'memory';
   return null;
 }
 

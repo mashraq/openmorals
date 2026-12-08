@@ -2,6 +2,26 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.66.0 (2026-12-08)
+
+A new read-only command, `openmorals loads` (Preview), shows what each coding agent would load in this project and for you: its instruction files, its skills, and its memory files by name and size, never opened. It reads one table of 24 agents' folders, taken from each agent's documentation (read 8 Dec 2026; no row checked in a live run). The learn guard now reads the same table and keeps no folder list of its own; it decides as in 0.65.0.
+
+### Added
+- **`openmorals loads [--agent <id>]... [--json]`** (Preview): for each agent, the instruction files it would read here (project or user level, size in bytes), each skill it would load (name, folder) and its memory files by name and size; then what loads in every project (user-level files and skills), a skill read twice (one name in two folders one agent reads), and files that are there and not read (an `AGENTS.md` beside a `CLAUDE.md` that does not import it, a second file where an agent reads only the first one found). Each agent's line says whether a live run has checked it. It writes nothing. A memory file is never opened. A link is shown with its target and never followed. Only the project folder itself is read, not its parents. At most 1,000 entries per folder and 500 memory files per memory folder are listed, and a folder with more is named. Exit 0 report, 2 a folder could not be read (the report names it; a project or home folder that cannot be read prints no report), 64 usage error. [docs/loads.md](docs/loads.md).
+- **One table of agents' folders**, `src/hosts/folders.ts`: per agent, its instruction files, skill folders, sub-agent and command folders and memory folders, the pages the row was read from, the day, and whether a live run has checked it. An agent that is also in the hook capability table has the same id there (`grok-build`, `copilot-cli`, `factory-droid`, `mistral-vibe`, `qwen-code` and the rest). A test lists the agents in one table and not the other, so the two cannot drift unseen.
+- Exported, Preview: `AGENT_FOLDERS`, `loadsReport`, `formatLoadsText`, `loadsCommand`, and the types `AgentFolders` and `LoadsReport` ([API.md](API.md#openmorals-loads-and-loadsreport-preview-0660)).
+- Tests first: a new `test/loads.test.ts` (12 tests), a new `test/agent-folders.test.ts` (5) and `loads` in the help test (2), all on a temporary home and project. 15 of the 19 failed before the code. Of the other 4, three hold what must not change (the shipped table's addresses and dates, the id list, and that the learn guard knows every folder in the table), and the writes-nothing test passed against an empty stub. Printing the first line of a memory file turns the memory-marker test and the never-opens test red; deleting Qwen Code's row turns four learn case rows, a learn unit test and the id-list test red; a folder name written back into the learn guard turns the test that its source holds none red; dropping the table check's address line turns the table test red.
+
+### Changed
+- **The learn guard reads its folders and file names from the table.** The lists it worked out are the ones it held before (45 skill and sub-agent folders, 10 instruction file names, 7 rule folders, 4 memory folders, and the folders matched below `.claude`, `.qwen` and `.openclaw`), so every learn case row decides as before. `openmorals eval`: false alarms 0 of 925 harmless rows, as before. Pack sheets regenerated for the new version; their counts did not change.
+- `docs/learn.md` says where the folders come from; `docs/product/features.md`, `README.md` and `docs/README.md` name the new command.
+
+### Not covered
+- **Not run live.** Every row is from documentation; an agent's version may read other files.
+- Settings that move an agent's folders or add file names (`CODEX_HOME`, an OpenClaw workspace or profile elsewhere, Gemini CLI's `context.fileName`, goose's `CONTEXT_FILE_NAMES`), instruction files in the project's parent folders and sub-folders, skills inside plugins and extensions, and memory kept on a server.
+- Hooks and MCP servers are not shown, and nothing is copied or written.
+- Folders the documentation names and the learn guard does not watch stay as they were (`.devin/rules/`, `.kiro/steering/`, `QWEN.md` and the others listed in [docs/learn.md](docs/learn.md)); `openmorals loads` lists those it reads as instructions, so the gap is now visible in its output.
+
 ## 0.65.0 (2026-12-08)
 
 The learn guard now asks before an agent writes personal data or a token into a memory note, and the reason names what was found. It also knows one more memory folder: a project's committed `.agents/memory/`, which Muse Code reads into the model's context even in an untrusted workspace (https://dev.meta.ai/docs/muse-code/configuration, read 8 Dec 2026; not run live). No rule changes for anything else; every 0.64.0 case row decides as before.
