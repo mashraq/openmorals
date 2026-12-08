@@ -2,6 +2,25 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.69.0 (2026-12-08)
+
+`openmorals loads` shows each agent's hooks and MCP servers, and an estimate of how many tokens its instruction files and skills take. Hooks are shown as events and counts, with whether the OpenMorals hook is among them and what the agent's documentation says happens when a hook fails or times out; MCP servers by name only. A hook's command and a server's command, arguments, environment and address are never shown. It also takes `--project`, `--home` and `--help`.
+
+### Added
+- **Hooks in `openmorals loads`** (Preview), for the ten agents whose documentation says where they read hooks: Claude Code, Codex, Gemini CLI, Cursor, Grok Build, Devin, GitHub Copilot, Mistral Vibe, Qwen Code and Factory Droid. Per hook file found here (project or user level): each event and how many hooks it has, or "could not be read" with why, never a count of 0. Then "OpenMorals hook: yes, on PreToolUse in .claude/settings.json", "not among them" or "unknown", and the agent's documented behaviour when a hook fails or times out, with the page's address and the day it was read (7 or 8 Dec 2026); Devin's pages, as read, do not say, and its line says so. An agent that reads another's hook files (Cursor, Grok Build, Devin and GitHub Copilot read Claude Code's) shows them too.
+- **MCP server names in `openmorals loads`** (Preview), for Claude Code (`.mcp.json`, `~/.claude.json` and its entry for this project), Codex and Grok Build (`[mcp_servers.<name>]` in `config.toml`), Gemini CLI (`settings.json`), GitHub Copilot (`.mcp.json`, `~/.copilot/mcp-config.json`) and Mistral Vibe (`[[mcp_servers]]`). Names only.
+- **Size estimates:** each instruction file and each skill's `SKILL.md` gets its bytes and "about N tokens", and each agent a total line, "Size (an estimate)". The rule is one token for every 4 bytes, a rule of thumb, stated in the report; no model is asked. Memory files stay name and size only and are never opened.
+- **`--project <dir>` and `--home <dir>`** report on those folders instead of the current folder and your home folder; one that cannot be read exits 2 and is named. **`--help` and `-h`** print the usage and exit 0 before anything is read, and the usage text is exported as `LOADS_USAGE` (Preview).
+- The table of agents' folders gains optional `hooks` and `mcp` fields, each with its pages and the day read; the table check refuses a hook failure line, or a hook or MCP place, with no address or no date, and a path that is not relative. A test checks that every hook file the hook capability table names for an agent is in that agent's row.
+- Tests first: 14 new rows in `test/loads.test.ts` and 3 in `test/agent-folders.test.ts`, and the tier test pins `LOADS_USAGE`; against 0.68.0 (with the new types only) 17 of these 18 failed; the other checks the hook capability table, and no row had hooks yet. One more row, for the files that are not counted, was added with the code. A token planted in hook commands, in MCP commands, arguments, environment, addresses and headers, and next to the error in a file that is not valid JSON appears nowhere in the text or JSON output. Break-it, each restored: putting the hook command into the event name, passing the JSON parser's message through (it quotes the file) or printing an MCP entry with its arguments turns the token row red; counting a file that is not valid JSON as no hooks turns the could-not-be-read row red; estimating one token per 3 bytes, or giving a memory file an estimate, turns the size row red; dropping the early `--help` turns the help row red; ignoring `--project` turns the two folder rows red; not checking a hook failure line's date turns the table row red.
+
+### Changed
+- In the text of `openmorals loads`, each instruction row gains ", about N tokens" after its size, each skill row gains its `SKILL.md` size and estimate, and the header gains one line saying what is never shown and how tokens are estimated. The JSON gains the new fields; no field was removed or renamed.
+- `openmorals loads` exits 2 when a hook or MCP settings file cannot be read (not valid JSON, too large, or in a shape it does not read), as it does for a folder.
+
+### Not covered
+- Agents with no hook or MCP row; hooks written inline in Codex's `config.toml` (named as not counted); hooks in plugins; managed and system-wide settings; whether a hook or server would run (trust, approval and off switches are not read). JSON with comments is "could not be read". Nothing here was checked in a live run of any agent.
+
 ## 0.68.0 (2026-12-08)
 
 The planner behind `openmorals packs add` is now an export, in the Preview tier, so another program can merge its own pack text into a project file under the same rules: each setting the stricter way, an id clash refused, a result that is looser, does not load or would lose a comment refused. `openmorals packs add` is unchanged.

@@ -202,3 +202,277 @@ describe('openmorals loads (Preview, 0.66.0)', () => {
     assert.match(r.stdout, /lint {2}~\/\.agents\/skills/);
   });
 });
+
+// 0.69.0: hooks (events as counts, whether the OpenMorals hook is among them, what the agent's documentation says
+// happens when a hook fails) and MCP server names; an estimate of each instruction file's and skill's size; --help,
+// --project and --home. A hook's command and an MCP entry's command, arguments, environment and address are never
+// printed. Every test uses a temporary home and a temporary project.
+
+const TOKEN = 'TOKEN-5d2b-never-printed';
+const OM = 'openmorals hook claude-code';
+
+function json(v: unknown): string {
+  return `${JSON.stringify(v, null, 2)}\n`;
+}
+
+interface HookFileJson {
+  path: string;
+  level: string;
+  events: Record<string, number> | null;
+  openmorals: string[];
+  error: string | null;
+  link: string | null;
+}
+interface AgentJson {
+  id: string;
+  hooks: { files: HookFileJson[]; onFailure: { says: string; source: string; read: string } | null; notCounted: { path: string; level: string; why: string }[] } | null;
+  mcp: { files: { path: string; level: string; servers: string[] | null; error: string | null }[] } | null;
+  instructions: { path: string; bytes: number | null; aboutTokens: number | null }[];
+  skills: { name: string; bytes: number | null; aboutTokens: number | null }[];
+  memory: Record<string, unknown>[];
+  size: { bytes: number; aboutTokens: number; files: number; notCounted: number };
+}
+
+function agentJson(d: { project: string; home: string }, id: string): AgentJson {
+  const r = JSON.parse(run(['--json', '--agent', id], d).stdout) as { agents: AgentJson[] };
+  const a = r.agents[0];
+  assert.ok(a !== undefined, id);
+  return a;
+}
+
+/** The text block of one agent: from its line to the next blank line. */
+function block(text: string, id: string): string {
+  const at = text.indexOf(`\n${id} (`);
+  assert.ok(at >= 0, `no line for ${id}`);
+  const end = text.indexOf('\n\n', at + 1);
+  return text.slice(at + 1, end === -1 ? undefined : end);
+}
+
+describe('openmorals loads: hooks and MCP server names (0.69.0)', () => {
+  it('counts the hook events in each file the agent reads, here and at user level, with whether the OpenMorals hook is among them', () => {
+    const d = dirs();
+    put(d.project, '.claude/settings.json', json({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${OM} --unattended` }, { type: 'command', command: 'lint.sh' }] }], Stop: [{ hooks: [{ type: 'command', command: 'notify.sh' }] }] } }));
+    put(d.home, '.claude/settings.json', json({ hooks: { PostToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'fmt.sh' }] }] } }));
+    const r = run(['--agent', 'claude-code'], d);
+    assert.equal(r.code, 0, r.stderr);
+    const b = block(r.stdout, 'claude-code');
+    assert.match(b, /\n {4}\.claude\/settings\.json {2}project {2}PreToolUse 2, Stop 1\n/);
+    assert.match(b, /\n {4}~\/\.claude\/settings\.json {2}user {2}PostToolUse 1\n/);
+    assert.match(b, /OpenMorals hook: yes, on PreToolUse in \.claude\/settings\.json/);
+    const a = agentJson(d, 'claude-code');
+    assert.deepEqual(a.hooks?.files.map((f) => [f.path, f.level, f.events, f.openmorals]), [
+      ['.claude/settings.json', 'project', { PreToolUse: 2, Stop: 1 }, ['PreToolUse']],
+      ['~/.claude/settings.json', 'user', { PostToolUse: 1 }, []],
+    ]);
+    put(d.project, '.claude/settings.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify.sh' }] }] } }));
+    assert.match(block(run(['--agent', 'claude-code'], d).stdout, 'claude-code'), /OpenMorals hook: not among them/);
+  });
+
+  it('counts the flat hook lists, the hook folders and the TOML hooks other agents read', () => {
+    const d = dirs();
+    put(d.project, '.cursor/hooks.json', json({ version: 1, hooks: { preToolUse: [{ command: 'a.sh' }, { command: 'b.sh' }], stop: [{ command: 'c.sh' }] } }));
+    put(d.project, '.github/hooks/one.json', json({ version: 1, hooks: { preToolUse: [{ type: 'command', bash: OM }] } }));
+    put(d.project, '.github/hooks/two.json', json({ version: 1, hooks: { sessionStart: [{ type: 'command', bash: 'x.sh' }] } }));
+    put(d.project, '.vibe/hooks.toml', '[[hooks]]\ntype = "pre_tool"\ncommand = "a.sh"\n\n[[hooks]]\ntype = "pre_tool"\ncommand = "b.sh"\n');
+    put(d.project, '.factory/hooks.json', json({ PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'x.sh' }] }] }));
+    assert.deepEqual(agentJson(d, 'cursor').hooks?.files.find((f) => f.path === '.cursor/hooks.json')?.events, { preToolUse: 2, stop: 1 });
+    const copilot = agentJson(d, 'copilot-cli').hooks?.files ?? [];
+    assert.deepEqual(copilot.map((f) => [f.path, f.events, f.openmorals]), [['.github/hooks/one.json', { preToolUse: 1 }, ['preToolUse']], ['.github/hooks/two.json', { sessionStart: 1 }, []]]);
+    assert.deepEqual(agentJson(d, 'mistral-vibe').hooks?.files.map((f) => [f.path, f.events]), [['.vibe/hooks.toml', { pre_tool: 2 }]]);
+    assert.deepEqual(agentJson(d, 'factory-droid').hooks?.files.map((f) => [f.path, f.events]), [['.factory/hooks.json', { PreToolUse: 1 }]]);
+  });
+
+  it('says what the agent\'s documentation says happens when a hook fails, with the address and the date, where the table has it', () => {
+    const d = dirs();
+    put(d.project, '.claude/settings.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify.sh' }] }] } }));
+    put(d.project, '.devin/hooks.v1.json', json({ Stop: [{ hooks: [{ type: 'command', command: 'notify.sh' }] }] }));
+    const text = run([], d).stdout;
+    assert.match(block(text, 'claude-code'), /When a hook fails or times out: [^\n]*run[^\n]*\(documentation read 2026-12-08: https:\/\/code\.claude\.com\/docs\/en\/hooks\.md\)/);
+    assert.match(block(text, 'devin'), /When a hook fails or times out: not in the table/);
+    const a = agentJson(d, 'claude-code');
+    assert.equal(a.hooks?.onFailure?.source, 'https://code.claude.com/docs/en/hooks.md');
+    assert.equal(a.hooks?.onFailure?.read, '2026-12-08');
+  });
+
+  it('lists the MCP servers configured by name only', () => {
+    const d = dirs();
+    put(d.project, '.mcp.json', json({ mcpServers: { github: { command: 'gh-mcp', args: [] }, linear: { url: 'https://example.com/mcp' } } }));
+    put(d.home, '.claude.json', json({ mcpServers: { notes: { command: 'n' } }, projects: { [d.project]: { mcpServers: { local: { command: 'l' } } }, '/elsewhere': { mcpServers: { other: { command: 'o' } } } } }));
+    put(d.project, '.codex/config.toml', 'model = "x"\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[mcp_servers.docs.env]\nA = "b"\n\n[mcp_servers."two words"]\nurl = "https://example.com"\n');
+    put(d.home, '.vibe/config.toml', '[[mcp_servers]]\nname = "search"\ntransport = "stdio"\ncommand = "s"\n');
+    const claude = agentJson(d, 'claude-code').mcp?.files ?? [];
+    assert.deepEqual(claude.map((f) => [f.path, f.servers]), [['.mcp.json', ['github', 'linear']], ['~/.claude.json', ['notes']], ['~/.claude.json', ['local']]]);
+    assert.deepEqual(agentJson(d, 'codex').mcp?.files.map((f) => [f.path, f.servers]), [['.codex/config.toml', ['docs', 'two words']]]);
+    assert.deepEqual(agentJson(d, 'mistral-vibe').mcp?.files.map((f) => [f.path, f.servers]), [['~/.vibe/config.toml', ['search']]]);
+    const b = block(run([], d).stdout, 'claude-code');
+    assert.match(b, /MCP servers \(names only\):\n {4}\.mcp\.json {2}project {2}github, linear\n/);
+    assert.ok(!b.includes('other'), 'a server of another project was listed');
+  });
+
+  it('a token planted in a hook command and in an MCP entry\'s command, arguments, environment or address is nowhere in the output', () => {
+    const d = dirs();
+    put(d.project, '.claude/settings.json', json({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `curl -H "Authorization: ${TOKEN}" x`, args: [TOKEN] }] }] }, env: { KEY: TOKEN } }));
+    put(d.home, '.claude/settings.json', json({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `echo ${TOKEN}` }] }] } }));
+    put(d.project, '.cursor/hooks.json', json({ version: 1, hooks: { preToolUse: [{ command: `run ${TOKEN}` }] } }));
+    put(d.project, '.github/hooks/h.json', json({ version: 1, hooks: { preToolUse: [{ type: 'command', bash: TOKEN, powershell: TOKEN, env: { T: TOKEN } }] } }));
+    put(d.project, '.vibe/hooks.toml', `[[hooks]]\ntype = "pre_tool"\ncommand = "${TOKEN}"\n`);
+    put(d.project, '.mcp.json', json({ mcpServers: { github: { command: TOKEN, args: ['--token', TOKEN], env: { GITHUB_TOKEN: TOKEN } }, remote: { type: 'http', url: `https://example.com/${TOKEN}`, headers: { Authorization: TOKEN } } } }));
+    put(d.home, '.claude.json', json({ oauthAccount: TOKEN, mcpServers: { notes: { command: 'n', env: { K: TOKEN } } }, projects: { [d.project]: { history: [TOKEN], mcpServers: { local: { args: [TOKEN] } } } } }));
+    put(d.project, '.codex/config.toml', `[mcp_servers.docs]\ncommand = "${TOKEN}"\nargs = ["${TOKEN}"]\n\n[mcp_servers.docs.env]\nAPI_KEY = "${TOKEN}"\n`);
+    put(d.home, '.vibe/config.toml', `[[mcp_servers]]\nname = "search"\nurl = "https://example.com/${TOKEN}"\n`);
+    // A JSON parser's message quotes about ten characters from where the text stops being JSON: a short token there.
+    const SHORT = 'tkZq7Xw9';
+    put(d.project, '.gemini/settings.json', `{ "mcpServers": { "a": { "command": "${TOKEN}", "env": { "K": ${SHORT} } } } }\n`);
+    for (const args of [[], ['--json']]) {
+      const r = run(args, d);
+      for (const t of [TOKEN, SHORT]) {
+        assert.ok(!r.stdout.includes(t), `the token ${t} leaked into ${args.join(' ') || 'the text'} output`);
+        assert.ok(!r.stderr.includes(t), `the token ${t} leaked into stderr`);
+      }
+    }
+    const text = run([], d).stdout;
+    assert.match(block(text, 'claude-code'), /github, remote/);
+    assert.match(block(text, 'claude-code'), /PreToolUse 1/);
+  });
+
+  it('a settings file that is not valid gives "could not be read" for that agent, never a count of 0', () => {
+    const d = dirs();
+    put(d.project, '.claude/settings.json', '{ "hooks": { "PreToolUse": [ }\n');
+    put(d.project, '.mcp.json', '{ "mcpServers": [1, 2] }\n');
+    put(d.project, '.codex/config.toml', 'mcp_servers = { a = { command = "x" } }\n');
+    const r = run([], d);
+    assert.equal(r.code, 2, 'a settings file that could not be read is exit 2, as a folder is');
+    const b = block(r.stdout, 'claude-code');
+    assert.match(b, /\n {4}\.claude\/settings\.json {2}project {2}could not be read: /);
+    assert.doesNotMatch(b, /\.claude\/settings\.json {2}project {2}(none|0)/);
+    assert.match(b, /\n {4}\.mcp\.json {2}project {2}could not be read: /);
+    assert.match(block(r.stdout, 'codex'), /\n {4}\.codex\/config\.toml {2}project {2}could not be read: /);
+    assert.match(r.stdout, /Could not read[^\n]*\n(?: {2}[^\n]*\n)* {2}\.claude\/settings\.json: /);
+    const a = JSON.parse(run(['--json', '--agent', 'claude-code'], d).stdout) as { agents: AgentJson[] };
+    const f = a.agents[0]?.hooks?.files.find((x) => x.path === '.claude/settings.json');
+    assert.equal(f?.events, null);
+    assert.match(f?.error ?? '', /not valid JSON/);
+    assert.match(block(r.stdout, 'claude-code'), /OpenMorals hook: unknown/);
+  });
+
+  it('a linked settings file is shown as a link and not read', () => {
+    const d = dirs();
+    const outside = tempDir('loads-outside');
+    put(outside, 'settings.json', json({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: TOKEN }] }] } }));
+    mkdirSync(join(d.project, '.claude'), { recursive: true });
+    symlinkSync(join(outside, 'settings.json'), join(d.project, '.claude', 'settings.json'));
+    const r = run(['--agent', 'claude-code'], d);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /\.claude\/settings\.json {2}project {2}link, not followed -> /);
+    assert.ok(!r.stdout.includes('PreToolUse'));
+  });
+
+  it('a file the agent reads hooks from that is not counted is named when it holds hooks; an older file is counted only while the newer one is not there', () => {
+    const d = dirs();
+    put(d.project, '.codex/config.toml', '[mcp_servers.docs]\ncommand = "d"\n');
+    assert.deepEqual(agentJson(d, 'codex').hooks?.notCounted, []);
+    put(d.project, '.codex/config.toml', `[[hooks.PreToolUse]]\nmatcher = "*"\n\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "${OM}"\n`);
+    const codex = agentJson(d, 'codex').hooks;
+    assert.deepEqual(codex?.notCounted.map((n) => n.path), ['.codex/config.toml']);
+    assert.match(block(run(['--agent', 'codex'], d).stdout, 'codex'), /\.codex\/config\.toml {2}project {2}not counted: [^\n]*\n {2}OpenMorals hook: unknown/);
+    put(d.project, '.factory/hooks/hooks.json', json({ Stop: [{ hooks: [{ type: 'command', command: 'old.sh' }] }] }));
+    assert.deepEqual(agentJson(d, 'factory-droid').hooks?.files.map((f) => [f.path, f.events]), [['.factory/hooks/hooks.json', { Stop: 1 }]]);
+    put(d.project, '.factory/hooks.json', json({ PreToolUse: [{ hooks: [{ type: 'command', command: 'new.sh' }] }] }));
+    assert.deepEqual(agentJson(d, 'factory-droid').hooks?.files.map((f) => [f.path, f.events]), [['.factory/hooks.json', { PreToolUse: 1 }]]);
+  });
+
+  it('an agent with no hook or MCP row in the table, or with none of the files here, prints no hook or server line', () => {
+    const d = dirs();
+    put(d.project, 'AGENTS.md', 'a\n');
+    const text = run([], d).stdout;
+    assert.doesNotMatch(block(text, 'pi'), /Hooks|MCP/);
+    assert.doesNotMatch(block(text, 'claude-code'), /Hooks|MCP|OpenMorals hook/);
+    const a = agentJson(d, 'pi');
+    assert.equal(a.hooks, null);
+    assert.equal(a.mcp, null);
+  });
+});
+
+describe('openmorals loads: size estimates (0.69.0)', () => {
+  it('gives each instruction file and skill an estimate in tokens, labelled as one, and a total per agent', () => {
+    const d = dirs();
+    put(d.project, 'CLAUDE.md', 'x'.repeat(400));
+    put(d.home, '.claude/CLAUDE.md', 'y'.repeat(101));
+    put(d.project, '.claude/skills/deploy/SKILL.md', 'z'.repeat(80));
+    put(d.home, '.claude/projects/app/memory/notes.md', `${MARKER}\n`);
+    const text = run(['--agent', 'claude-code'], d).stdout;
+    assert.match(text, /\n {4}CLAUDE\.md {2}project {2}400 bytes, about 100 tokens\n/);
+    assert.match(text, /\n {4}~\/\.claude\/CLAUDE\.md {2}user {2}101 bytes, about 26 tokens\n/);
+    assert.match(text, /\n {4}deploy {2}\.claude\/skills {2}SKILL\.md 80 bytes, about 20 tokens\n/);
+    assert.match(text, /\n {2}Size \(an estimate\): 581 bytes in 3 files, about 146 tokens\n/);
+    assert.match(text, /one token for every 4 bytes, a rule of thumb; no model was asked/);
+    assert.match(text, /notes\.md {2}\d+ bytes\n/);
+    assert.doesNotMatch(text, /notes\.md[^\n]*tokens/, 'a memory file gets no estimate: only its name and size');
+    assert.ok(!text.includes(MARKER));
+    const a = agentJson(d, 'claude-code');
+    assert.deepEqual(a.instructions.map((f) => [f.bytes, f.aboutTokens]), [[400, 100], [101, 26]]);
+    assert.deepEqual(a.skills.map((s) => [s.name, s.bytes, s.aboutTokens]), [['deploy', 80, 20]]);
+    assert.deepEqual(a.size, { bytes: 581, aboutTokens: 146, files: 3, notCounted: 0 });
+    for (const m of a.memory) assert.ok(!('aboutTokens' in m), 'a memory file has no estimate field');
+  });
+
+  it('a linked file gets no estimate and is counted as not counted', () => {
+    const d = dirs();
+    put(d.project, 'target.md', 'x'.repeat(40));
+    symlinkSync(join(d.project, 'target.md'), join(d.project, 'GEMINI.md'));
+    const a = agentJson(d, 'gemini-cli');
+    assert.deepEqual(a.size, { bytes: 0, aboutTokens: 0, files: 0, notCounted: 1 });
+    assert.match(block(run(['--agent', 'gemini-cli'], d).stdout, 'gemini-cli'), /Size \(an estimate\): 0 bytes in 0 files, about 0 tokens; 1 linked or unreadable file not counted/);
+  });
+});
+
+describe('openmorals loads: --help, --project and --home (0.69.0)', () => {
+  it('--help and -h print the usage and exit 0 before reading anything', () => {
+    for (const flag of ['--help', '-h']) {
+      const missing = join(tempDir('loads-help'), 'not-there');
+      const r = loadsCommand([flag], { cwd: missing, home: missing });
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.equal(r.stderr, '');
+      assert.match(r.stdout, /^Usage:\n {2}openmorals loads /);
+      assert.ok(r.stdout.includes(LOADS_USAGE));
+      const late = loadsCommand(['--json', '--agent', 'codex', flag], { cwd: missing, home: missing });
+      assert.equal(late.exitCode, 0);
+    }
+  });
+
+  it('the usage text is exported from the package entry point and names every option', async () => {
+    const index = (await import('../src/index.js')) as Record<string, unknown>;
+    assert.equal(index['LOADS_USAGE'], LOADS_USAGE);
+    for (const o of ['--agent <id>', '--json', '--project <dir>', '--home <dir>', '--help']) assert.ok(LOADS_USAGE.includes(o), o);
+    assert.match(LOADS_USAGE, /never/);
+  });
+
+  it('--project and --home report on the named folders instead of the current ones', () => {
+    const d = dirs();
+    const elsewhere = tempDir('loads-cwd');
+    skill(d.home, '.agents/skills', 'lint');
+    put(d.project, 'AGENTS.override.md', 'o\n');
+    const r = loadsCommand(['--agent', 'codex', '--project', d.project, '--home', d.home], { cwd: elsewhere, home: tempDir('loads-other-home') });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`Project: ${d.project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`));
+    assert.match(r.stdout, new RegExp(`Home: ${d.home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n`));
+    assert.match(r.stdout, /lint {2}~\/\.agents\/skills/);
+    assert.match(r.stdout, /AGENTS\.override\.md {2}project/);
+    const rel = loadsCommand(['--agent', 'codex', '--project', '.'], { cwd: d.project, home: d.home });
+    assert.match(rel.stdout, /AGENTS\.override\.md {2}project/);
+  });
+
+  it('a named folder that cannot be read exits 2 and names it', () => {
+    const d = dirs();
+    const missing = join(d.project, 'nope');
+    const p = loadsCommand(['--project', missing], { cwd: d.project, home: d.home });
+    assert.equal(p.exitCode, 2);
+    assert.equal(p.stdout, '');
+    assert.ok(p.stderr.includes(`could not read the project folder ${missing}`), p.stderr);
+    put(d.project, 'a-file', 'x\n');
+    const h = loadsCommand(['--home', join(d.project, 'a-file')], { cwd: d.project, home: d.home });
+    assert.equal(h.exitCode, 2);
+    assert.ok(h.stderr.includes(`could not read the home folder ${join(d.project, 'a-file')}`), h.stderr);
+    assert.equal(loadsCommand(['--project'], { cwd: d.project, home: d.home }).exitCode, 64);
+  });
+});

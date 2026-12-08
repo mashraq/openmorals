@@ -38,6 +38,61 @@ export interface MemoryPlace {
   below?: boolean;
 }
 
+/**
+ * How a file holds hooks: `hooks`, a JSON object with an event map under its `hooks` key (`{ "hooks": { Event: [...] } }`);
+ * `map`, the event map at the top of the file; `toml`, `[[hooks]]` tables with the event in `type` (Mistral Vibe). In an
+ * event's list each item is a matcher group that holds a `hooks` list, or one hook on its own.
+ */
+export type HookShape = 'hooks' | 'map' | 'toml';
+
+export interface HookPlace {
+  level: FolderLevel;
+  /** A file, or `<folder>/*.json` for the JSON files directly in a folder. */
+  path: string;
+  shape: HookShape;
+  /** The file is not read while this file is there, at the same level. */
+  unless?: string;
+}
+
+/** What an agent's documentation says happens when a hook fails or times out, and where and when that was read. */
+export interface HookFailure {
+  says: string;
+  source: string;
+  read: string;
+}
+
+export interface HookTable {
+  /** The files the agent reads hooks from, as its documentation names them. */
+  files: readonly HookPlace[];
+  /** Files the agent also reads hooks from that `loads` does not count, each with why. Shown when the file is there and names hooks. */
+  notCounted?: readonly { level: FolderLevel; path: string; why: string }[];
+  /** What a failed or timed-out hook does; null when the pages read do not say. */
+  onFailure: HookFailure | null;
+  sources: readonly string[];
+  read: string;
+}
+
+/**
+ * How a file holds MCP servers: `json`, the keys down to an object whose keys are the server names (`$project` stands
+ * for the project folder's full path; `orTop`: the top of the file when the key is absent); `toml: 'tables'`,
+ * `[mcp_servers.<name>]` tables; `toml: 'list'`, `[[mcp_servers]]` tables with the name in `name`.
+ */
+export type McpShape = { json: readonly string[]; orTop?: boolean } | { toml: 'tables' | 'list' };
+
+export interface McpPlace {
+  level: FolderLevel;
+  path: string;
+  shape: McpShape;
+  /** Which part of the file, where one file holds more than one list (shown after the path). */
+  part?: string;
+}
+
+export interface McpTable {
+  files: readonly McpPlace[];
+  sources: readonly string[];
+  read: string;
+}
+
 export interface AgentFolders {
   /** The same id as in the hook capability table where the agent is in both. */
   id: string;
@@ -71,9 +126,20 @@ export interface AgentFolders {
   live: boolean;
   /** What the row leaves out or cannot say. */
   note?: string;
+  /** Where the agent reads hooks, and what a failed hook does; absent when the pages read do not say where. `loads` counts the events and never shows a command. */
+  hooks?: HookTable;
+  /** Where the agent reads MCP servers; absent when the pages read do not say where or in what shape. `loads` shows the names only. */
+  mcp?: McpTable;
 }
 
 const READ = '2026-12-08';
+
+/** Claude Code's hook files, which some other agents read too. */
+const CLAUDE_PROJECT_HOOKS: readonly HookPlace[] = [
+  { level: 'project', path: '.claude/settings.json', shape: 'hooks' },
+  { level: 'project', path: '.claude/settings.local.json', shape: 'hooks' },
+];
+const CLAUDE_USER_HOOKS: readonly HookPlace[] = [{ level: 'user', path: '.claude/settings.json', shape: 'hooks' }];
 
 export const AGENT_FOLDERS: readonly AgentFolders[] = [
   {
@@ -98,6 +164,21 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'AGENTS.md is read only when no CLAUDE.md or CLAUDE.local.md is there, unless one of them imports it. The MEMORY.md in its memory folder is loaded at the start of a session.',
+    hooks: {
+      files: [...CLAUDE_PROJECT_HOOKS, ...CLAUDE_USER_HOOKS],
+      onFailure: { says: 'on most events a hook that fails or times out lets the call run, unless the hook has "onFailure": "block"', source: 'https://code.claude.com/docs/en/hooks.md', read: READ },
+      sources: ['https://code.claude.com/docs/en/hooks.md'],
+      read: READ,
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.mcp.json', shape: { json: ['mcpServers'] } },
+        { level: 'user', path: '.claude.json', shape: { json: ['mcpServers'] } },
+        { level: 'user', path: '.claude.json', shape: { json: ['projects', '$project', 'mcpServers'] }, part: "this project's entry" },
+      ],
+      sources: ['https://code.claude.com/docs/en/mcp.md'],
+      read: READ,
+    },
   },
   {
     id: 'codex',
@@ -120,6 +201,27 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'User files are shown under ~/.codex, the default when CODEX_HOME is not set. The system skills folder /etc/codex/skills is not listed.',
+    hooks: {
+      files: [
+        { level: 'project', path: '.codex/hooks.json', shape: 'hooks' },
+        { level: 'user', path: '.codex/hooks.json', shape: 'hooks' },
+      ],
+      notCounted: [
+        { level: 'project', path: '.codex/config.toml', why: 'hooks written inline in config.toml are not counted' },
+        { level: 'user', path: '.codex/config.toml', why: 'hooks written inline in config.toml are not counted' },
+      ],
+      onFailure: { says: 'a PreToolUse hook that errors, times out or gives an answer it cannot read can let the call run; the page names no setting that changes this', source: 'https://learn.chatgpt.com/docs/hooks.md', read: READ },
+      sources: ['https://learn.chatgpt.com/docs/hooks.md'],
+      read: READ,
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.codex/config.toml', shape: { toml: 'tables' } },
+        { level: 'user', path: '.codex/config.toml', shape: { toml: 'tables' } },
+      ],
+      sources: ['https://learn.chatgpt.com/docs/config-file/config-reference.md'],
+      read: READ,
+    },
   },
   {
     id: 'gemini-cli',
@@ -138,6 +240,23 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'AGENTS.md is read only when its context.fileName setting names it. Where it keeps its private memory was not found.',
+    hooks: {
+      files: [
+        { level: 'project', path: '.gemini/settings.json', shape: 'hooks' },
+        { level: 'user', path: '.gemini/settings.json', shape: 'hooks' },
+      ],
+      onFailure: { says: 'a hook that exits with a code other than 0 or 2, or prints output that is not JSON, lets the call run', source: 'https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/hooks/index.md', read: READ },
+      sources: ['https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/hooks/index.md'],
+      read: READ,
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.gemini/settings.json', shape: { json: ['mcpServers'] } },
+        { level: 'user', path: '.gemini/settings.json', shape: { json: ['mcpServers'] } },
+      ],
+      sources: ['https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md'],
+      read: READ,
+    },
   },
   {
     id: 'cursor',
@@ -153,6 +272,17 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'User rules are kept in its settings, not in a file.',
+    hooks: {
+      files: [
+        { level: 'project', path: '.cursor/hooks.json', shape: 'hooks' },
+        { level: 'user', path: '.cursor/hooks.json', shape: 'hooks' },
+        ...CLAUDE_PROJECT_HOOKS,
+        ...CLAUDE_USER_HOOKS,
+      ],
+      onFailure: { says: 'a hook that crashes, times out or prints output it cannot read lets the call run, unless the hook has "failClosed": true', source: 'https://docs.grok.com/build/agents-window/hooks.md', read: READ },
+      sources: ['https://docs.grok.com/build/agents-window/hooks.md', 'https://docs.grok.com/build/agents-window/reference/third-party-hooks.md'],
+      read: READ,
+    },
   },
   {
     id: 'grok-build',
@@ -168,6 +298,25 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: "Its page says it also reads Claude Code's skills without naming the folders, so they are not listed. Its files under ~/.grok are not named either.",
+    hooks: {
+      files: [
+        { level: 'project', path: '.grok/hooks/*.json', shape: 'hooks' },
+        { level: 'user', path: '.grok/hooks/*.json', shape: 'hooks' },
+        { level: 'project', path: '.claude/settings.json', shape: 'hooks' },
+        { level: 'project', path: '.cursor/hooks.json', shape: 'hooks' },
+      ],
+      onFailure: { says: 'only exit 2 or a deny answer blocks; any other failure lets the call run, unless the hook has "failClosed": true', source: 'https://docs.grok.com/build/features/hooks.md', read: READ },
+      sources: ['https://docs.grok.com/build/features/hooks.md'],
+      read: READ,
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.grok/config.toml', shape: { toml: 'tables' } },
+        { level: 'user', path: '.grok/config.toml', shape: { toml: 'tables' } },
+      ],
+      sources: ['https://docs.grok.com/build/features/mcp-servers.md'],
+      read: READ,
+    },
   },
   {
     id: 'devin',
@@ -186,6 +335,12 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'Each folder it imports from another agent can be switched off with read_config_from.',
+    hooks: {
+      files: [{ level: 'project', path: '.devin/hooks.v1.json', shape: 'map' }, ...CLAUDE_PROJECT_HOOKS],
+      onFailure: null,
+      sources: ['https://docs.devin.ai/cli/extensibility/hooks/overview.md'],
+      read: READ,
+    },
   },
   {
     id: 'copilot-cli',
@@ -204,6 +359,27 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: "Copilot Memory is kept on GitHub's side, not on disk. Prompt files in .github/prompts are read in the editor when chosen, and are not listed.",
+    hooks: {
+      files: [
+        { level: 'project', path: '.github/hooks/*.json', shape: 'hooks' },
+        { level: 'project', path: '.github/copilot/settings.json', shape: 'hooks' },
+        { level: 'project', path: '.github/copilot/settings.local.json', shape: 'hooks' },
+        { level: 'user', path: '.copilot/hooks/*.json', shape: 'hooks' },
+        { level: 'user', path: '.copilot/settings.json', shape: 'hooks' },
+        ...CLAUDE_PROJECT_HOOKS,
+      ],
+      onFailure: { says: 'a preToolUse command hook that crashes or exits with an error denies the call; one that times out or prints output it cannot read lets it run', source: 'https://docs.github.com/en/copilot/reference/hooks-reference', read: '2026-12-07' },
+      sources: ['https://docs.github.com/en/copilot/reference/hooks-reference'],
+      read: READ,
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.mcp.json', shape: { json: ['mcpServers'], orTop: true } },
+        { level: 'user', path: '.copilot/mcp-config.json', shape: { json: ['mcpServers'], orTop: true } },
+      ],
+      sources: ['https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers'],
+      read: READ,
+    },
   },
   {
     id: 'cline',
@@ -362,6 +538,23 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'Project files are read only in a folder it trusts.',
+    hooks: {
+      files: [
+        { level: 'project', path: '.vibe/hooks.toml', shape: 'toml' },
+        { level: 'user', path: '.vibe/hooks.toml', shape: 'toml' },
+      ],
+      onFailure: { says: 'a hook that exits with an error, times out, cannot start or prints output it cannot use lets the call run, unless the hook has strict = true', source: 'https://docs.mistral.ai/vibe/code/cli/hooks.md', read: '2026-12-07' },
+      sources: ['https://docs.mistral.ai/vibe/code/cli/hooks.md'],
+      read: '2026-12-07',
+    },
+    mcp: {
+      files: [
+        { level: 'project', path: '.vibe/config.toml', shape: { toml: 'list' } },
+        { level: 'user', path: '.vibe/config.toml', shape: { toml: 'list' } },
+      ],
+      sources: ['https://docs.mistral.ai/vibe/code/cli/mcp-servers.md'],
+      read: READ,
+    },
   },
   {
     id: 'qwen-code',
@@ -380,6 +573,15 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'Its /learn command writes skills into .qwen/skills by itself.',
+    hooks: {
+      files: [
+        { level: 'project', path: '.qwen/settings.json', shape: 'hooks' },
+        { level: 'user', path: '.qwen/settings.json', shape: 'hooks' },
+      ],
+      onFailure: { says: 'a hook that cannot start, times out, exits with a code other than 0 or 2 or prints JSON it cannot read lets the call run, unless the hook has "onFailure": "block"', source: 'https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/', read: '2026-12-07' },
+      sources: ['https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/'],
+      read: '2026-12-07',
+    },
   },
   {
     id: 'factory-droid',
@@ -395,6 +597,17 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: 'Its page names five file names without saying whether more than one is read; the first one found is shown.',
+    hooks: {
+      files: (['project', 'user'] as const).flatMap((level) => [
+        { level, path: '.factory/settings.local.json', shape: 'hooks' as const },
+        { level, path: '.factory/hooks.json', shape: 'map' as const },
+        { level, path: '.factory/hooks/hooks.json', shape: 'map' as const, unless: '.factory/hooks.json' },
+        { level, path: '.factory/settings.json', shape: 'hooks' as const },
+      ]),
+      onFailure: { says: 'a hook that cannot start, times out, exits with an error or prints JSON it cannot use lets the call run, unless the hook has "onFailure": "block"', source: 'https://docs.factory.ai/reference/hooks-reference.md', read: '2026-12-07' },
+      sources: ['https://docs.factory.ai/reference/hooks-reference.md'],
+      read: '2026-12-07',
+    },
   },
   {
     id: 'openclaw',
@@ -499,9 +712,20 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
 
 export const AGENT_FOLDER_IDS: readonly string[] = AGENT_FOLDERS.map((a) => a.id);
 
+const WEB = /^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/;
+
+function isDate(d: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+}
+
 /** Every problem with a folder table: a row with no address or date, a repeated id, a path the readers cannot use. */
 export function folderTableProblems(table: readonly AgentFolders[]): string[] {
   const out: string[] = [];
+  const dated = (id: string, what: string, sources: readonly string[], read: string): void => {
+    if (sources.length === 0) out.push(`${id}: no address of the page the ${what === 'hooks' ? 'hooks were' : `${what} places were`} read from`);
+    for (const s of sources) if (!WEB.test(s)) out.push(`${id}: ${what} source ${JSON.stringify(s)} is not a web address`);
+    if (!isDate(read)) out.push(`${id}: no date the ${what} pages were read (YYYY-MM-DD)`);
+  };
   const seen = new Set<string>();
   const relative = (id: string, what: string, p: string): void => {
     const parts = p.split('/');
@@ -511,8 +735,8 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
     if (seen.has(a.id)) out.push(`${a.id}: two rows have this id`);
     seen.add(a.id);
     if (a.sources.length === 0) out.push(`${a.id}: no address of the page the row was read from`);
-    for (const s of a.sources) if (!/^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/.test(s)) out.push(`${a.id}: source ${JSON.stringify(s)} is not a web address`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.read) || Number.isNaN(Date.parse(`${a.read}T00:00:00Z`))) out.push(`${a.id}: no date the pages were read (YYYY-MM-DD)`);
+    for (const s of a.sources) if (!WEB.test(s)) out.push(`${a.id}: source ${JSON.stringify(s)} is not a web address`);
+    if (!isDate(a.read)) out.push(`${a.id}: no date the pages were read (YYYY-MM-DD)`);
     for (const g of a.instructions) for (const p of [...g.paths, ...(g.unless ?? [])]) relative(a.id, 'instruction path', p);
     const own = a.ownFolder;
     const under = (p: string): boolean => own !== undefined && (p === own || p.startsWith(`${own}/`));
@@ -527,6 +751,29 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
       if (m.path.includes('*') && m.below !== true && !under(m.path)) out.push(`${a.id}: memory path ${JSON.stringify(m.path)} has a * and is not matched below`);
     }
     for (const r of a.learnRuleFolders) relative(a.id, 'rule folder', r);
+    const settings = (what: string, path: string): void => {
+      relative(a.id, what, path);
+      const parts = path.split('/');
+      if (parts.slice(0, -1).some((x) => x.includes('*')) || (path.includes('*') && !/^\*\.[a-z]+$/.test(parts[parts.length - 1] ?? ''))) out.push(`${a.id}: ${what} ${JSON.stringify(path)} may have a * only as the last part, as *.ext`);
+    };
+    if (a.hooks !== undefined) {
+      dated(a.id, 'hooks', a.hooks.sources, a.hooks.read);
+      for (const f of a.hooks.files) {
+        settings('hook file', f.path);
+        if (f.unless !== undefined) relative(a.id, 'hook file', f.unless);
+      }
+      for (const f of a.hooks.notCounted ?? []) relative(a.id, 'hook file', f.path);
+      const fail = a.hooks.onFailure;
+      if (fail !== null) {
+        if (fail.says.trim() === '') out.push(`${a.id}: hook failure: nothing said`);
+        if (!WEB.test(fail.source)) out.push(`${a.id}: hook failure: source ${JSON.stringify(fail.source)} is not a web address`);
+        if (!isDate(fail.read)) out.push(`${a.id}: hook failure: no date the page was read (YYYY-MM-DD)`);
+      }
+    }
+    if (a.mcp !== undefined) {
+      dated(a.id, 'MCP', a.mcp.sources, a.mcp.read);
+      for (const f of a.mcp.files) settings('MCP file', f.path);
+    }
     for (const n of a.learnNames) if (n === '' || n.includes('/')) out.push(`${a.id}: instruction name ${JSON.stringify(n)} is not a file name`);
     if (own !== undefined && (own.includes('/') || !own.startsWith('.'))) out.push(`${a.id}: own folder ${JSON.stringify(own)} is not one dot folder`);
   }

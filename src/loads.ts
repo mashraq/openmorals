@@ -1,12 +1,16 @@
 import { join, posix } from 'node:path';
-import { AGENT_FOLDERS, type AgentFolders, type FolderLevel, type InstructionGroup, type MemoryPlace } from './hosts/folders.js';
+import { OURS, tomlHookTables, withoutTomlComments } from './doctor/hosts.js';
+import { AGENT_FOLDERS, type AgentFolders, type FolderLevel, type HookFailure, type HookPlace, type HookShape, type InstructionGroup, type McpPlace, type MemoryPlace } from './hosts/folders.js';
 
 /**
  * `openmorals loads` (Preview, 0.66.0): what each agent in the folder table (`src/hosts/folders.ts`) would load in this
  * project and for this user, from each agent's documentation. This file decides; it reads the disk only through the
  * `LoadsDisk` it is given (`src/loads-command.ts` gives the real one). It writes nothing. Every path is looked at part by
  * part with lstat, so a link is reported and never followed. A memory file is listed by name and size and never
- * opened: `head` is called only on an instruction file, to see whether it imports another.
+ * opened: `head` is called only on an instruction file, to see whether it imports another, and (0.69.0) on a settings
+ * file the table names for hooks or MCP servers. From a settings file only hook event names and counts, whether a hook
+ * runs openmorals, and MCP server names are kept: a hook's command and a server's command, arguments, environment and
+ * address are never put in the report. Sizes in tokens are estimates (`LOADS_ESTIMATE`), never a model's count.
  */
 
 export type LoadsEntryKind = 'file' | 'folder' | 'link' | 'other';
@@ -40,8 +44,18 @@ export interface LoadsLimits {
   memoryDepth: number;
   /** Bytes read from an instruction file to find an `@path` import. */
   importHeadBytes: number;
+  /** A settings file larger than this is not read, and is named under "could not be read". */
+  settingsBytes: number;
 }
-export const LOADS_LIMITS: Readonly<LoadsLimits> = Object.freeze({ entriesPerFolder: 1000, depth: 6, memoryFiles: 500, memoryDepth: 3, importHeadBytes: 256 * 1024 });
+export const LOADS_LIMITS: Readonly<LoadsLimits> = Object.freeze({ entriesPerFolder: 1000, depth: 6, memoryFiles: 500, memoryDepth: 3, importHeadBytes: 256 * 1024, settingsBytes: 8 * 1024 * 1024 });
+
+/** The rule of thumb behind every "about N tokens": one token for every 4 bytes. An estimate; no model is asked. */
+export const LOADS_ESTIMATE: Readonly<{ bytesPerToken: number }> = Object.freeze({ bytesPerToken: 4 });
+
+/** About how many tokens `bytes` of text is, by `LOADS_ESTIMATE`. */
+export function aboutTokens(bytes: number): number {
+  return Math.ceil(bytes / LOADS_ESTIMATE.bytesPerToken);
+}
 
 export interface LoadsInput {
   project: string;
@@ -57,6 +71,8 @@ export interface LoadsInstruction {
   level: FolderLevel;
   /** Null for a link or a file that could not be read. */
   bytes: number | null;
+  /** An estimate from `bytes` (`LOADS_ESTIMATE`); null when `bytes` is. */
+  aboutTokens: number | null;
   /** Where a linked file points; it is not followed. */
   link: string | null;
   /** The file that imports this one, when it is read only because of that import. */
@@ -67,6 +83,54 @@ export interface LoadsSkill {
   folder: string;
   level: FolderLevel;
   link: string | null;
+  /** The size of its SKILL.md; null for a link. */
+  bytes: number | null;
+  /** An estimate from `bytes` (`LOADS_ESTIMATE`); null when `bytes` is. */
+  aboutTokens: number | null;
+}
+/** One file an agent reads hooks from, as found here. Never holds a hook's command. */
+export interface LoadsHookFile {
+  path: string;
+  level: FolderLevel;
+  /** Each event with how many hooks it has; null when the file could not be read or is a link. */
+  events: Record<string, number> | null;
+  /** The events with a hook that runs openmorals. */
+  openmorals: string[];
+  error: string | null;
+  link: string | null;
+}
+export interface LoadsHooks {
+  files: LoadsHookFile[];
+  /** Files here that the agent reads hooks from and that are not counted, with why. */
+  notCounted: { path: string; level: FolderLevel; why: string }[];
+  /** What the agent's documentation says a failed or timed-out hook does; null when the table does not say. */
+  onFailure: HookFailure | null;
+  sources: readonly string[];
+  read: string;
+}
+/** One file an agent reads MCP servers from, as found here. Holds the server names and nothing else of an entry. */
+export interface LoadsMcpFile {
+  path: string;
+  level: FolderLevel;
+  /** Which part of the file, where one file holds more than one list. */
+  part: string | null;
+  /** Null when the file could not be read or is a link. */
+  servers: string[] | null;
+  error: string | null;
+  link: string | null;
+}
+export interface LoadsMcp {
+  files: LoadsMcpFile[];
+  sources: readonly string[];
+  read: string;
+}
+/** The instruction files and skills (SKILL.md) of one agent, added up. An estimate, not a count. */
+export interface LoadsSize {
+  bytes: number;
+  aboutTokens: number;
+  files: number;
+  /** Links and files whose size is not known, left out of the sums. */
+  notCounted: number;
 }
 export interface LoadsMemoryFile {
   name: string;
@@ -93,6 +157,11 @@ export interface AgentLoads {
   memory: LoadsMemoryFile[];
   /** Folders on the way that are links, and so were not looked into. */
   links: LoadsLink[];
+  /** Null when the table does not say where this agent reads hooks. */
+  hooks: LoadsHooks | null;
+  /** Null when the table does not say where this agent reads MCP servers. */
+  mcp: LoadsMcp | null;
+  size: LoadsSize;
 }
 export interface LoadsEveryProject {
   path: string;
@@ -125,6 +194,8 @@ export interface LoadsReport {
   /** Folders with more entries than were gone through. */
   cut: string[];
   limits: LoadsLimits;
+  /** The rule of thumb behind every token estimate. */
+  estimate: { bytesPerToken: number };
 }
 
 interface Scan {
@@ -134,6 +205,7 @@ interface Scan {
   unreadable: Set<string>;
   cut: Set<string>;
   lists: Map<string, readonly LoadsEntry[] | null>;
+  settings: Map<string, SettingsRead>;
 }
 
 type Reached = { kind: 'folder' } | { kind: 'file'; bytes: number } | { kind: 'link'; at: string; target: string } | { kind: 'none' };
@@ -237,7 +309,7 @@ function instructionFile(s: Scan, level: FolderLevel, rel: string, via: string |
   if (!st.ok) s.unreadable.add(`${shown(level, rel)}: ${st.error}`);
   else if (st.kind === 'link') link = s.disk.link(abs(s, level, rel)) ?? '(unreadable link)';
   else bytes = st.bytes;
-  return { path: shown(level, rel), level, bytes, link, via };
+  return { path: shown(level, rel), level, bytes, aboutTokens: bytes === null ? null : aboutTokens(bytes), link, via };
 }
 
 function imports(text: string, rel: string): boolean {
@@ -287,7 +359,7 @@ function skillsIn(s: Scan, level: FolderLevel, folder: string, links: LoadsLink[
   for (const e of entries ?? []) {
     const rel = `${folder}/${e.name}`;
     if (e.kind === 'link') {
-      out.push({ name: e.name, folder: shown(level, folder), level, link: s.disk.link(abs(s, level, rel)) ?? '(unreadable link)' });
+      out.push({ name: e.name, folder: shown(level, folder), level, link: s.disk.link(abs(s, level, rel)) ?? '(unreadable link)', bytes: null, aboutTokens: null });
       continue;
     }
     if (e.kind !== 'folder') continue;
@@ -296,8 +368,8 @@ function skillsIn(s: Scan, level: FolderLevel, folder: string, links: LoadsLink[
       if (!st.missing) s.unreadable.add(`${shown(level, `${rel}/SKILL.md`)}: ${st.error}`);
       continue;
     }
-    if (st.kind === 'file') out.push({ name: e.name, folder: shown(level, folder), level, link: null });
-    else if (st.kind === 'link') out.push({ name: e.name, folder: shown(level, folder), level, link: s.disk.link(abs(s, level, `${rel}/SKILL.md`)) ?? '(unreadable link)' });
+    if (st.kind === 'file') out.push({ name: e.name, folder: shown(level, folder), level, link: null, bytes: st.bytes, aboutTokens: aboutTokens(st.bytes) });
+    else if (st.kind === 'link') out.push({ name: e.name, folder: shown(level, folder), level, link: s.disk.link(abs(s, level, `${rel}/SKILL.md`)) ?? '(unreadable link)', bytes: null, aboutTokens: null });
   }
   return out;
 }
@@ -369,19 +441,311 @@ function memoryIn(s: Scan, place: MemoryPlace, links: LoadsLink[]): LoadsMemoryF
   return out;
 }
 
+type SettingsRead = { kind: 'link'; target: string } | { kind: 'error'; error: string } | { kind: 'text'; text: string };
+
+/** A settings file's text, read once per run. A file larger than the cap, or one that cannot be read, is named under `unreadable`. */
+function readSettings(s: Scan, level: FolderLevel, rel: string): SettingsRead {
+  const at = abs(s, level, rel);
+  const known = s.settings.get(at);
+  if (known !== undefined) return known;
+  const st = s.disk.stat(at);
+  let r: SettingsRead;
+  if (!st.ok) r = { kind: 'error', error: st.error };
+  else if (st.kind === 'link') r = { kind: 'link', target: s.disk.link(at) ?? '(unreadable link)' };
+  else if (st.kind !== 'file') r = { kind: 'error', error: 'not a file' };
+  else if (st.bytes > s.limits.settingsBytes) r = { kind: 'error', error: `larger than ${s.limits.settingsBytes} bytes, so not read` };
+  else {
+    const text = s.disk.head(at, s.limits.settingsBytes);
+    r = text === null ? { kind: 'error', error: 'cannot be read' } : { kind: 'text', text };
+  }
+  if (r.kind === 'error') s.unreadable.add(`${shown(level, rel)}: ${r.error}`);
+  s.settings.set(at, r);
+  return r;
+}
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** JSON text, parsed. A parser's message can quote the file's text, so only where the error is goes into the report. */
+function parseJson(text: string): Parsed<unknown> {
+  try {
+    return { ok: true, value: JSON.parse(text.replace(/^﻿/, '')) as unknown };
+  } catch (e) {
+    const m = /position (\d+)|line (\d+) column (\d+)/.exec(e instanceof Error ? e.message : String(e));
+    return { ok: false, error: m === null ? 'not valid JSON' : m[1] !== undefined ? `not valid JSON at position ${m[1]}` : `not valid JSON at line ${m[2] ?? ''} column ${m[3] ?? ''}` };
+  }
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Every string in a JSON value, joined with spaces: only tested against the OpenMorals hook command, never kept. */
+function strings(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v.map(strings).join(' ');
+  if (isObj(v)) return Object.values(v).map(strings).join(' ');
+  return '';
+}
+
+interface HookCount {
+  events: Record<string, number>;
+  openmorals: string[];
+}
+
+/** The hooks in a JSON hook file: per event, how many; and which events have a hook that runs openmorals. */
+function jsonHooks(value: unknown, shape: HookShape): Parsed<HookCount> {
+  if (!isObj(value)) return { ok: false, error: 'not a JSON object' };
+  const map = shape === 'hooks' ? value['hooks'] : value;
+  if (map === undefined) return { ok: true, value: { events: {}, openmorals: [] } };
+  if (!isObj(map)) return { ok: false, error: 'its hooks are in a shape loads does not read' };
+  const counts = new Map<string, number>();
+  const ours = new Set<string>();
+  for (const [event, list] of Object.entries(map)) {
+    if (!Array.isArray(list)) continue;
+    let n = 0;
+    for (const item of list) {
+      if (!isObj(item)) continue;
+      const hooks = Array.isArray(item['hooks']) ? item['hooks'].filter(isObj) : [item];
+      n += hooks.length;
+      if (hooks.some((h) => OURS.test(strings(h)))) ours.add(event);
+    }
+    if (n > 0) counts.set(event, (counts.get(event) ?? 0) + n);
+  }
+  return { ok: true, value: { events: Object.fromEntries(counts), openmorals: [...ours] } };
+}
+
+/** The `[[hooks]]` tables of a TOML hook file (Mistral Vibe), by their `type`. */
+function tomlHooks(text: string): Parsed<HookCount> {
+  const r = tomlHookTables(text);
+  if (r.unsure !== null) return { ok: false, error: `${r.unsure}, which loads does not read` };
+  const counts = new Map<string, number>();
+  const ours = new Set<string>();
+  for (const t of r.tables) {
+    const type = t.keys['type']?.value;
+    const event = typeof type === 'string' ? type : '(no type)';
+    counts.set(event, (counts.get(event) ?? 0) + 1);
+    const command = t.keys['command']?.value;
+    if (typeof command === 'string' && OURS.test(command)) ours.add(event);
+  }
+  return { ok: true, value: { events: Object.fromEntries(counts), openmorals: [...ours] } };
+}
+
+function hookFile(s: Scan, place: HookPlace, rel: string): LoadsHookFile {
+  const base: LoadsHookFile = { path: shown(place.level, rel), level: place.level, events: null, openmorals: [], error: null, link: null };
+  const r = readSettings(s, place.level, rel);
+  if (r.kind === 'link') return { ...base, link: r.target };
+  if (r.kind === 'error') return { ...base, error: r.error };
+  let counted: Parsed<HookCount>;
+  if (place.shape === 'toml') counted = tomlHooks(r.text);
+  else {
+    const parsed = parseJson(r.text);
+    counted = parsed.ok ? jsonHooks(parsed.value, place.shape) : parsed;
+  }
+  if (!counted.ok) {
+    s.unreadable.add(`${base.path}: ${counted.error}`);
+    return { ...base, error: counted.error };
+  }
+  return { ...base, events: counted.value.events, openmorals: counted.value.openmorals };
+}
+
+function hooksOf(s: Scan, a: AgentFolders, links: LoadsLink[]): LoadsHooks | null {
+  const t = a.hooks;
+  if (t === undefined) return null;
+  const files: LoadsHookFile[] = [];
+  const seen = new Set<string>();
+  for (const place of t.files) {
+    if (place.unless !== undefined && expand(s, place.level, place.unless, links).length > 0) continue;
+    for (const rel of expand(s, place.level, place.path, links)) {
+      const key = shown(place.level, rel);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      files.push(hookFile(s, place, rel));
+    }
+  }
+  const notCounted = (t.notCounted ?? []).filter((n) => expand(s, n.level, n.path, links).length > 0 && namesHooks(readSettings(s, n.level, n.path))).map((n) => ({ path: shown(n.level, n.path), level: n.level, why: n.why }));
+  return { files, notCounted, onFailure: t.onFailure, sources: t.sources, read: t.read };
+}
+
+/** Whether a file that is not counted holds hooks at all: a `hooks` table or key. A file that could not be read might. */
+function namesHooks(r: SettingsRead): boolean {
+  if (r.kind !== 'text') return true;
+  return /(^|\n)\s*(\[\[?\s*["']?hooks\b|["']?hooks["']?\s*[.=])/.test(withoutTomlComments(r.text));
+}
+
+const TOML_PART = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+const TOML_KEY = new RegExp(String.raw`^(${TOML_PART}(?:\s*\.\s*${TOML_PART})*)\s*=\s*(.*)$`);
+
+/** A TOML key or table name split at its dots, quotes taken off; null when it cannot be read. */
+function tomlName(text: string): string[] | null {
+  const out: string[] = [];
+  const re = new RegExp(String.raw`\s*(?:([A-Za-z0-9_-]+)|"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(\.|$)`, 'y');
+  let at = 0;
+  while (at < text.length) {
+    re.lastIndex = at;
+    const m = re.exec(text);
+    if (m === null) return null;
+    const part = m[1] ?? m[3] ?? tomlUnescape(m[2] ?? '');
+    if (part === null) return null;
+    out.push(part);
+    at = re.lastIndex;
+    if (m[4] === '') break;
+  }
+  return out.length === 0 || at < text.length ? null : out;
+}
+
+function tomlUnescape(body: string): string | null {
+  try {
+    return JSON.parse(`"${body}"`) as string;
+  } catch {
+    return null;
+  }
+}
+
+/** A TOML string value on one line, or null. */
+function tomlString(raw: string): string | null {
+  const v = raw.trim();
+  const basic = /^"((?:[^"\\]|\\.)*)"$/.exec(v);
+  if (basic !== null) return tomlUnescape(basic[1] ?? '');
+  const literal = /^'([^']*)'$/.exec(v);
+  return literal === null ? null : (literal[1] ?? '');
+}
+
+/** How many brackets a piece of TOML opens and does not close, outside its strings. */
+function openBrackets(text: string): number {
+  const bare = text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '');
+  const n = (c: string): number => bare.split(c).length - 1;
+  return n('[') - n(']') + n('{') - n('}');
+}
+
+/**
+ * The MCP server names in a TOML file: `[mcp_servers.<name>]` tables (`tables`) or `[[mcp_servers]]` tables with a
+ * `name` (`list`). Read line by line; a file that writes its servers any other way is not read, rather than read as none.
+ */
+function tomlServers(text: string, kind: 'tables' | 'list'): Parsed<string[]> {
+  if (/"{3}|'{3}/.test(text)) return { ok: false, error: 'it holds a multi-line string, which loads does not read' };
+  const shapeError: Parsed<string[]> = { ok: false, error: 'its MCP servers are in a shape loads does not read' };
+  const names: string[] = [];
+  const entries: { name: string | null }[] = [];
+  let entry: { name: string | null } | null = null;
+  let table: string[] = [];
+  let depth = 0;
+  for (const raw of withoutTomlComments(text).split('\n')) {
+    const line = raw.trim();
+    if (depth > 0) {
+      depth += openBrackets(line);
+      continue;
+    }
+    if (line === '') continue;
+    if (line.startsWith('[')) {
+      const header = /^(\[\[?)\s*([^[\]]*?)\s*(\]\]?)$/.exec(line);
+      const name = header === null || (header[1] ?? '').length !== (header[3] ?? '').length ? null : tomlName(header[2] ?? '');
+      if (header === null || name === null) return { ok: false, error: 'a table name in it cannot be read' };
+      table = name;
+      const list = header[1] === '[[';
+      if (name[0] !== 'mcp_servers') {
+        entry = null;
+        continue;
+      }
+      if (kind === 'tables') {
+        if (list || name.length === 1) return shapeError;
+        const server = name[1] ?? '';
+        if (!names.includes(server)) names.push(server);
+      } else if (list && name.length === 1) {
+        entry = { name: null };
+        entries.push(entry);
+      } else if (name.length === 1) return shapeError;
+      continue;
+    }
+    const kv = TOML_KEY.exec(line);
+    if (kv === null) continue;
+    const key = tomlName(kv[1] ?? '');
+    if (key === null) return { ok: false, error: 'a key in it cannot be read' };
+    const full = [...table, ...key];
+    if (full[0] === 'mcp_servers' && (table.length === 0 || (kind === 'tables' && table.length === 1))) return shapeError;
+    if (kind === 'list' && entry !== null && table.length === 1 && key.length === 1 && key[0] === 'name') {
+      const v = tomlString(kv[2] ?? '');
+      if (v === null) return shapeError;
+      entry.name = v;
+    }
+    depth = Math.max(0, openBrackets(kv[2] ?? ''));
+  }
+  if (kind === 'list') for (const e of entries) names.push(e.name ?? '(no name)');
+  return { ok: true, value: names };
+}
+
+/** The server names under the keys `shape` names; `$project` is the project folder's full path. */
+function jsonServers(s: Scan, value: unknown, shape: { json: readonly string[]; orTop?: boolean }): Parsed<string[]> {
+  const shapeError: Parsed<string[]> = { ok: false, error: 'its MCP servers are in a shape loads does not read' };
+  if (!isObj(value)) return { ok: false, error: 'not a JSON object' };
+  let at: unknown = value;
+  for (const [i, k] of shape.json.entries()) {
+    const key = k === '$project' ? s.base.project : k;
+    if (!isObj(at)) return shapeError;
+    if (!Object.prototype.hasOwnProperty.call(at, key)) {
+      if (i === 0 && shape.orTop === true) return { ok: true, value: Object.keys(value).filter((n) => isObj(value[n])) };
+      return { ok: true, value: [] };
+    }
+    at = at[key];
+  }
+  return isObj(at) ? { ok: true, value: Object.keys(at) } : shapeError;
+}
+
+function mcpFile(s: Scan, place: McpPlace, rel: string): LoadsMcpFile {
+  const base: LoadsMcpFile = { path: shown(place.level, rel), level: place.level, part: place.part ?? null, servers: null, error: null, link: null };
+  const r = readSettings(s, place.level, rel);
+  if (r.kind === 'link') return { ...base, link: r.target };
+  if (r.kind === 'error') return { ...base, error: r.error };
+  const shape = place.shape;
+  let found: Parsed<string[]>;
+  if ('toml' in shape) found = tomlServers(r.text, shape.toml);
+  else {
+    const parsed = parseJson(r.text);
+    found = parsed.ok ? jsonServers(s, parsed.value, shape) : parsed;
+  }
+  if (!found.ok) {
+    s.unreadable.add(`${base.path}: ${found.error}`);
+    return { ...base, error: found.error };
+  }
+  return { ...base, servers: found.value };
+}
+
+function mcpOf(s: Scan, a: AgentFolders, links: LoadsLink[]): LoadsMcp | null {
+  const t = a.mcp;
+  if (t === undefined) return null;
+  const files: LoadsMcpFile[] = [];
+  for (const place of t.files) for (const rel of expand(s, place.level, place.path, links)) files.push(mcpFile(s, place, rel));
+  return { files, sources: t.sources, read: t.read };
+}
+
+function sizeOf(instructions: readonly LoadsInstruction[], skills: readonly LoadsSkill[]): LoadsSize {
+  let bytes = 0;
+  let files = 0;
+  let notCounted = 0;
+  for (const x of [...instructions, ...skills]) {
+    if (x.bytes === null) notCounted++;
+    else {
+      bytes += x.bytes;
+      files++;
+    }
+  }
+  return { bytes, aboutTokens: aboutTokens(bytes), files, notCounted };
+}
+
 function agentLoads(s: Scan, a: AgentFolders, notRead: LoadsNotRead[]): AgentLoads {
   const links: LoadsLink[] = [];
   const instructions = instructionsOf(s, a, notRead, links);
   const skills = [...a.projectSkills.flatMap((f) => skillsIn(s, 'project', f, links)), ...a.userSkills.flatMap((f) => skillsIn(s, 'user', f, links))];
   const memory = a.memory.flatMap((m) => memoryIn(s, m, links));
-  return { id: a.id, name: a.name, live: a.live, read: a.read, sources: a.sources, note: a.note ?? null, instructions, skills, memory, links };
+  const hooks = hooksOf(s, a, links);
+  const mcp = mcpOf(s, a, links);
+  return { id: a.id, name: a.name, live: a.live, read: a.read, sources: a.sources, note: a.note ?? null, instructions, skills, memory, links, hooks, mcp, size: sizeOf(instructions, skills) };
 }
 
 const byText = <T>(key: (x: T) => string) => (x: T, y: T): number => (key(x) < key(y) ? -1 : key(x) > key(y) ? 1 : 0);
 
 export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsReport {
   const limits: LoadsLimits = { ...LOADS_LIMITS, ...input.limits };
-  const s: Scan = { disk, limits, base: { project: input.project, user: input.home }, unreadable: new Set(), cut: new Set(), lists: new Map() };
+  const s: Scan = { disk, limits, base: { project: input.project, user: input.home }, unreadable: new Set(), cut: new Set(), lists: new Map(), settings: new Map() };
   const wanted = input.agents ?? [];
   const table = (input.table ?? AGENT_FOLDERS).filter((a) => wanted.length === 0 || wanted.includes(a.id));
   const notRead: LoadsNotRead[] = [];
@@ -422,6 +786,7 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
     unreadable: [...s.unreadable].sort(),
     cut: [...s.cut].sort(),
     limits,
+    estimate: { ...LOADS_ESTIMATE },
   };
 }
 
@@ -430,28 +795,76 @@ function size(bytes: number | null, link: string | null): string {
   return bytes === null ? 'size unknown' : `${bytes} bytes`;
 }
 
+function estimated(bytes: number | null, link: string | null): string {
+  return bytes === null || link !== null ? size(bytes, link) : `${bytes} bytes, about ${aboutTokens(bytes)} tokens`;
+}
+
+/** A name from a settings file as printed: anything but plain ASCII is escaped, and a long name is cut. */
+function printable(name: string): string {
+  const cut = name.length > 100 ? `${name.slice(0, 100)}...` : name;
+  return cut.replace(/[^\x20-\x7e]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function hookLines(h: LoadsHooks, out: string[]): void {
+  if (h.files.length + h.notCounted.length === 0) return;
+  out.push('  Hooks (events, and how many hooks on each):');
+  for (const f of h.files) {
+    const what = f.link !== null ? size(null, f.link) : f.error !== null ? `could not be read: ${f.error}` : Object.keys(f.events ?? {}).length === 0 ? 'none' : Object.entries(f.events ?? {}).map(([e, n]) => `${printable(e)} ${n}`).join(', ');
+    out.push(`    ${f.path}  ${f.level}  ${what}`);
+  }
+  for (const n of h.notCounted) out.push(`    ${n.path}  ${n.level}  not counted: ${n.why}`);
+  const ours = h.files.filter((f) => f.openmorals.length > 0);
+  const unknown = h.files.filter((f) => f.events === null).length + h.notCounted.length;
+  if (ours.length > 0) out.push(`  OpenMorals hook: yes, on ${ours.map((f) => `${f.openmorals.map(printable).join(', ')} in ${f.path}`).join('; ')}`);
+  else if (unknown > 0) out.push(`  OpenMorals hook: unknown; ${plural(unknown, 'file')} not read or not counted`);
+  else out.push('  OpenMorals hook: not among them');
+  const fail = h.onFailure;
+  out.push(fail === null ? '  When a hook fails or times out: not in the table (the pages read do not say)' : `  When a hook fails or times out: ${fail.says} (documentation read ${fail.read}: ${fail.source})`);
+}
+
+function mcpLines(m: LoadsMcp, out: string[]): void {
+  if (m.files.length === 0) return;
+  out.push('  MCP servers (names only):');
+  for (const f of m.files) {
+    const what = f.link !== null ? size(null, f.link) : f.error !== null ? `could not be read: ${f.error}` : (f.servers ?? []).length === 0 ? 'none' : (f.servers ?? []).map(printable).join(', ');
+    out.push(`    ${f.path}${f.part !== null ? ` (${f.part})` : ''}  ${f.level}  ${what}`);
+  }
+}
+
 export function formatLoadsText(r: LoadsReport): string {
   const out: string[] = [];
   out.push("openmorals loads (Preview): what each coding agent would load here, from each agent's documentation.", `Project: ${r.project}`, `Home: ${r.home}`);
-  out.push('Only the project folder itself is read, not its parents. Memory files are listed by name and size and never opened. A link is shown and never followed. Nothing is written.', '');
+  out.push('Only the project folder itself is read, not its parents. Memory files are listed by name and size and never opened. A link is shown and never followed. Nothing is written.');
+  out.push(`Hooks are shown as events and counts, MCP servers by name: a hook's command and a server's command, arguments, environment and address are never shown. Sizes in tokens are estimates: one token for every ${r.estimate.bytesPerToken} bytes, a rule of thumb; no model was asked.`, '');
   for (const a of r.agents) {
-    const empty = a.instructions.length + a.skills.length + a.memory.length + a.links.length === 0;
+    const settings = (a.hooks === null ? 0 : a.hooks.files.length + a.hooks.notCounted.length) + (a.mcp === null ? 0 : a.mcp.files.length);
+    const empty = a.instructions.length + a.skills.length + a.memory.length + a.links.length + settings === 0;
     out.push(`${a.id} (${a.name}): ${a.live ? 'checked in a live run' : 'not checked in a live run'}; documentation read ${a.read}${empty ? '; nothing found here' : ''}`);
     if (empty) continue;
     out.push(`  Sources: ${a.sources.join(' ')}`);
     if (a.note !== null) out.push(`  Note: ${a.note}`);
     if (a.instructions.length > 0) {
       out.push('  Instructions:');
-      for (const f of a.instructions) out.push(`    ${f.path}  ${f.level}  ${size(f.bytes, f.link)}${f.via !== null ? `  (imported by ${f.via})` : ''}`);
+      for (const f of a.instructions) out.push(`    ${f.path}  ${f.level}  ${estimated(f.bytes, f.link)}${f.via !== null ? `  (imported by ${f.via})` : ''}`);
     }
     if (a.skills.length > 0) {
       out.push('  Skills:');
-      for (const k of a.skills) out.push(`    ${k.name}  ${k.folder}${k.link !== null ? `  ${size(null, k.link)}` : ''}`);
+      for (const k of a.skills) out.push(`    ${k.name}  ${k.folder}${k.link !== null ? `  ${size(null, k.link)}` : k.bytes !== null ? `  SKILL.md ${estimated(k.bytes, null)}` : ''}`);
+    }
+    if (a.instructions.length + a.skills.length > 0) {
+      const z = a.size;
+      out.push(`  Size (an estimate): ${z.bytes} bytes in ${plural(z.files, 'file')}, about ${z.aboutTokens} tokens${z.notCounted > 0 ? `; ${plural(z.notCounted, 'linked or unreadable file')} not counted` : ''}`);
     }
     if (a.memory.length > 0) {
       out.push('  Memory (names and sizes only, never opened):');
       for (const m of a.memory) out.push(`    ${m.folder}/${m.name}  ${size(m.bytes, m.link)}`);
     }
+    if (a.hooks !== null) hookLines(a.hooks, out);
+    if (a.mcp !== null) mcpLines(a.mcp, out);
     if (a.links.length > 0) {
       out.push('  Links on the way:');
       for (const l of a.links) out.push(`    ${l.folder} -> ${l.target} (link, not followed)`);

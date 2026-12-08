@@ -92,3 +92,33 @@ describe('the learn guard reads the same table as loads (0.66.0)', () => {
     assert.deepEqual(own, [], 'src/guards/learn.ts holds a folder or file name of its own; put it in src/hosts/folders.ts');
   });
 });
+
+describe('hooks and MCP places in the agent folder table (0.69.0)', () => {
+  const hooks = { files: [{ level: 'project' as const, path: '.x/hooks.json', shape: 'hooks' as const }], sources: ['https://example.com/hooks'], read: '2026-12-08', onFailure: { says: 'a failed hook lets the call run', source: 'https://example.com/hooks', read: '2026-12-08' } };
+  const mcp = { files: [{ level: 'user' as const, path: '.x/mcp.json', shape: { json: ['mcpServers'] } }], sources: ['https://example.com/mcp'], read: '2026-12-08' };
+
+  it('a hook failure line or a hook or MCP place with no address or no date fails the table check', () => {
+    assert.deepEqual(folderTableProblems([row({ hooks, mcp })]), []);
+    assert.ok(folderTableProblems([row({ hooks: { ...hooks, onFailure: { ...hooks.onFailure, source: '' } } })]).some((p) => /x: .*fail.*not a web address/.test(p)));
+    assert.ok(folderTableProblems([row({ hooks: { ...hooks, onFailure: { ...hooks.onFailure, read: '8 Dec' } } })]).some((p) => /x: .*fail.*no date/.test(p)));
+    assert.ok(folderTableProblems([row({ hooks: { ...hooks, sources: [] } })]).some((p) => /x: no address of the page .*hooks/.test(p)));
+    assert.ok(folderTableProblems([row({ mcp: { ...mcp, read: '' } })]).some((p) => /x: no date .*MCP/.test(p)));
+    assert.ok(folderTableProblems([row({ hooks: { ...hooks, files: [{ level: 'project', path: '/etc/hooks.json', shape: 'hooks' }] } })]).some((p) => /x: hook file .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ mcp: { ...mcp, files: [{ level: 'user', path: '../mcp.json', shape: { json: ['mcpServers'] } }] } })]).some((p) => /x: MCP file .*not a relative path/.test(p)));
+  });
+
+  it('every hook file the hook capability table names for an agent is in its folder row, counted or named as not counted', () => {
+    for (const h of HOST_CAPABILITIES) {
+      const a = AGENT_FOLDERS.find((x) => x.id === h.id);
+      if (a?.hooks === undefined) continue;
+      const known = [...a.hooks.files.map((f) => (f.level === 'user' ? `~/${f.path}` : f.path)), ...(a.hooks.notCounted ?? []).map((n) => (n.level === 'user' ? `~/${n.path}` : n.path))];
+      for (const f of h.hookFiles.filter((x) => /^(~\/)?\./.test(x))) assert.ok(known.includes(f), `${h.id}: ${f} is in the hook capability table and not in the folder table`);
+      if (h.failOpen !== 'unknown') assert.ok(a.hooks.onFailure !== null, `${h.id}: the hook capability table knows what a failed hook does, the folder table does not`);
+    }
+  });
+
+  it('the agents whose hooks and MCP servers the table can count', () => {
+    assert.deepEqual(AGENT_FOLDERS.filter((a) => a.hooks !== undefined).map((a) => a.id), ['claude-code', 'codex', 'gemini-cli', 'cursor', 'grok-build', 'devin', 'copilot-cli', 'mistral-vibe', 'qwen-code', 'factory-droid']);
+    assert.deepEqual(AGENT_FOLDERS.filter((a) => a.mcp !== undefined).map((a) => a.id), ['claude-code', 'codex', 'gemini-cli', 'grok-build', 'copilot-cli', 'mistral-vibe']);
+  });
+});

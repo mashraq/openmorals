@@ -27,7 +27,7 @@ Three routes, one engine: each runs the same TypeScript code, and the binary and
 - **npm, once it is published.** An exact version, installed globally, so the hook finds the same program every time:
 
   ```sh
-  npm install -g openmorals@0.68.0
+  npm install -g openmorals@0.69.0
   ```
 
   A package runner will be fine for a one-off check, but not for the hook: `init` refuses a hook command that runs through one. The package is ES modules only; `require()` from CommonJS is not supported. [API.md](API.md#stability-0420) says which exports are Stable before 1.0.
@@ -147,7 +147,7 @@ Starts your agent with a run id, after checking its hook is installed, and print
 openmorals loads
 ```
 
-A read-only report of what each coding agent would load in this project and for you: the instruction files it reads (level and size), the skills it would load, and its memory files by name and size, never opened. Then what loads in every project, a skill read twice through two folders one agent reads, and files that are there and not read. It reads one table of 24 agents' folders, taken from each agent's documentation and not checked in a live run; the learn guard reads the same table. A link is shown, never followed. It writes nothing. See [docs/loads.md](docs/loads.md).
+A read-only report of what each coding agent would load in this project and for you: the instruction files it reads (level and size), the skills it would load, and its memory files by name and size, never opened. Since 0.69.0 each instruction file and skill also gets an estimate in tokens (one token for every 4 bytes; no model is asked), and, where the table says where an agent reads them, its hooks show as events and counts, with whether the OpenMorals hook is among them and what its documentation says a failed hook does, and its MCP servers by name; a hook's command and a server's command, arguments, environment and address are never shown. `--project` and `--home` report on other folders. Then what loads in every project, a skill read twice through two folders one agent reads, and files that are there and not read. It reads one table of 24 agents' folders, taken from each agent's documentation and not checked in a live run; the learn guard reads the same table. A link is shown, never followed. It writes nothing. See [docs/loads.md](docs/loads.md).
 
 ## A second opinion on each ask
 
