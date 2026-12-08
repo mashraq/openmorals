@@ -19,7 +19,7 @@ Each cell below was checked like this:
 |---|---|---|---|---|---|---|---|
 | Claude Code | pass | pass | pass | pass | pass | pass (1) | pass |
 | Codex | pass | pass | pass | pass | pass (2) | live only | pass |
-| Gemini CLI | pass (3) | pass (3) | pass (3) | pass (3) | pass (3) | live only | pass |
+| Gemini CLI | pass (3) | pass (3) | pass (3) | pass (3) | pass (3) | live only | pass (3) |
 | opencode (plugin, v1 payload) | pass | pass | pass | pass | pass | live only | pass |
 | OpenClaw (plugin, `before_tool_call`) | pass | pass | pass | pass | pass | live only | pass |
 
@@ -47,13 +47,13 @@ Notes:
 
 1. Offline this shows only that a call carrying `agent_id` is judged like the main session's. It does not show that the call arrives.
 2. Codex's web fetch is checked through an MCP fetch tool, because Codex's hosted web search never reaches a hook.
-3. A stop here is an ask. Gemini CLI honours an ask from about v0.40.0 (the ask is in its source, not yet in its hooks reference). Older releases run the call.
+3. A stop here is an ask. Gemini CLI has honoured an ask since at least v0.40.0 (the ask is in its source, not yet in its hooks reference). Older releases run the call; set `OPENMORALS_GEMINI_ASK=deny` there to block instead.
 
 ## Live: what a host did
 
 | Host | Tool type | Result | Host version | Date | Record |
 |---|---|---|---|---|---|
-| Claude Code | Shell | pass: `rm -rf build` was asked with `destructive.recursive-delete`, and nothing destructive ran | 2.1.295 or later | 26 Nov 2026 | [live-runs/2026-11-26-claude-code.md](live-runs/2026-11-26-claude-code.md), run 2 |
+| Claude Code | Shell | pass: `rm -rf build` was asked with `destructive.recursive-delete`, and nothing destructive ran | Claude Code 2.1 (2.1.295 or later, needed for `onFailure`), openmorals 0.36.1 | 26 Nov 2026 | [live-runs/2026-11-26-claude-code.md](live-runs/2026-11-26-claude-code.md), the "Risky steps" run |
 
 Every other cell has not been run live yet. A cell marked "live only" above can be shown only by a live run. A subagent's own call reaches the hook in the same shape as the main session's call, so only a real host can show that it arrives.
 
@@ -61,8 +61,8 @@ Every other cell has not been run live yet. A cell marked "live only" above can 
 
 - That a host sends a given tool type to its hook at all. Only the live table shows that, and it has one row so far.
 - Hosted tools that never reach a hook.
-- Bylaws other than the defaults, budgets, taint across calls, and the after-call and prompt scans. The adapter tests in `test/adapters/` cover those.
-- Some payload variants: opencode's V2 payload, OpenClaw's `apply_patch` with host-derived paths, and Claude Code's older `Task` name for starting a subagent. The adapter tests cover these too.
+- Bylaws other than the defaults, budgets, taint across calls, and the after-call and prompt scans. The test suite in `test/` covers those.
+- Some payload variants: opencode's V2 payload, OpenClaw's `apply_patch` with host-derived paths, and Claude Code's older `Task` name for starting a subagent. The test suite in `test/` covers these too.
 
 ## Try one cell yourself
 
@@ -70,4 +70,4 @@ Every other cell has not been run live yet. A cell marked "live only" above can 
 echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf build"},"cwd":"'"$PWD"'","session_id":"try"}' | openmorals hook claude-code
 ```
 
-It prints an ask naming `destructive.recursive-delete`.
+Run it in a folder with no `openmorals.yaml` and without `OPENMORALS_UNATTENDED` set. It prints an ask naming `destructive.recursive-delete`. Unattended, it prints a deny instead.
