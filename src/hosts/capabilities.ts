@@ -24,6 +24,8 @@ export interface HostCapability {
   failOpen: boolean | 'unknown';
   /** What happens when the hook fails, in a sentence. */
   failDetail: string;
+  /** A short answer to "what happens when the hook fails", where `failOpen` alone would say more than the docs do (some failures run the call, others deny it). */
+  failShort?: string;
   /** The host's own switch that makes a failed hook block the call; null when it has none. */
   failFlag: string | null;
   /** A setting an administrator or the person can use to stop the project's hooks from running; null when none is documented. */
@@ -142,6 +144,7 @@ export const HOST_CAPABILITIES: readonly HostCapability[] = [
     ask: 'yes',
     askDetail: 'Copilot CLI hooks can ask (`permissionDecision: "ask"`; in autopilot mode an ask is a deny), but openmorals has no Copilot CLI adapter yet.',
     failOpen: true,
+    failShort: 'runs the call on a timeout or unreadable output; denies it on a crash or error exit',
     failDetail: 'Copilot CLI denies the call when a `preToolUse` command hook crashes or exits with an error, but runs it when the hook times out (30 seconds unless the hook sets `timeoutSec`) or prints output it cannot read. It has no setting to change that.',
     failFlag: null,
     hooksOff: '`disableAllHooks` at the top of a hooks file (that file\'s hooks) or of the repository\'s `.github/copilot/settings.json` (every hook but policy hooks); managed `allowManagedHooksOnly` and `strictPluginOnlyCustomization` stop user and repository hooks',

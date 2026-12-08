@@ -210,8 +210,12 @@ export function codexHostSafety(path: string | null, marker: RegExp, add: Add): 
     : { host: 'codex', check: 'managed hooks only', status: 'problem', detail: `allow_managed_hooks_only is true in ${path}: Codex runs only managed hooks, so the project's OpenMorals hook does not run`, fix: 'ask whoever manages Codex on this machine to add the OpenMorals hook to requirements.toml' });
 }
 
-/** A hook command that runs openmorals: any adapter's `hook`, or `guard`, after any `--flag` or `--flag=value` words (the CLI reads its command after such flags). */
-export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+(hook|guard)\b/;
+/**
+ * A hook command that runs this package's hook: `hook` and one of its targets, after any `--flag` or `--flag=value`
+ * words (the CLI reads its command after such flags). `guard` is not a hook (it reads a program's request, not a
+ * host's hook call), and another tool's `cli.js hook ...` is not this package's, so neither is read or changed as ours.
+ */
+export const OURS = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+(claude-code|codex|gemini-cli|opencode|openclaw)(?![\w-])/;
 const GROK_FAIL_EVENTS = ['PreToolUse', 'UserPromptSubmit'] as const;
 
 interface GrokHook {
@@ -369,20 +373,45 @@ function hooksInMap(file: string, map: unknown, shape: JsonShape): FoundHook[] {
   return out;
 }
 
-function readHookJson(host: HostId, name: string, file: string, add: Add): unknown {
+/** A host's hook files that doctor could not read, or read without finding the hook their text names: the `hook` line then says it does not know. */
+type Unknown = string[];
+
+function readHookJson(host: HostId, name: string, file: string, add: Add, unknown: Unknown): unknown {
   const r = readJson(file);
   if (r === null) return undefined;
   if (!r.ok) {
     add({ host, check: 'hook file', status: 'warn', detail: r.unreadable === true ? `${file} ${r.error}; doctor cannot check it` : `${file} is not valid JSON (${r.error}); ${name} may ignore it` });
+    unknown.push(file);
     return undefined;
   }
   return r.value;
 }
 
-function jsonFilesIn(folder: string): string[] {
+/** Every string in a parsed JSON value, joined with spaces (a command's `args` follow it). */
+function jsonStrings(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(jsonStrings).join(' ');
+  if (isObj(value)) return Object.values(value).map(jsonStrings).join(' ');
+  return '';
+}
+
+/** A file whose text names the OpenMorals hook where the reader found none: it is in a shape doctor does not read. */
+function shapeNotRead(host: HostId, file: string, found: number, text: string, add: Add, unknown: Unknown): void {
+  if (found > 0 || !OURS.test(text)) return;
+  add({ host, check: 'hook file', status: 'warn', detail: `${file} names an openmorals hook in a shape doctor does not read, so doctor cannot say whether it runs` });
+  unknown.push(file);
+}
+
+/** The JSON files in a hook folder; a folder that is there but cannot be listed is named. */
+function jsonFilesIn(host: HostId, folder: string, add: Add, unknown: Unknown): string[] {
   try {
     return readdirSync(folder).filter((f) => f.endsWith('.json')).sort().map((f) => join(folder, f));
-  } catch {
+  } catch (e) {
+    const code = isObj(e) && typeof e['code'] === 'string' ? e['code'] : 'error';
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      add({ host, check: 'hook file', status: 'warn', detail: `${folder} cannot be listed (${code}); doctor cannot check the hook files in it` });
+      unknown.push(folder);
+    }
     return [];
   }
 }
@@ -398,7 +427,11 @@ function setUp(inProject: boolean, forUser: boolean): string {
 const NO_ADAPTER_FIX = 'until there is an adapter, guard this work with openmorals check, scan and ci';
 
 /** The `hook` line: what the hook files show. "hook registered" is a reading of the file, not of the host. */
-function hookLine(host: HostId, name: string, ours: readonly FoundHook[], where: string, add: Add): void {
+function hookLine(host: HostId, name: string, ours: readonly FoundHook[], where: string, unknown: readonly string[], add: Add): void {
+  if (ours.length === 0 && unknown.length > 0) {
+    add({ host, check: 'hook', status: 'warn', detail: `not known: ${name} is set up ${where}, and doctor could not read the hooks in ${uniq(unknown).join(', ')} (see the hook file line), so it cannot say whether a hook of ${name} runs openmorals`, fix: 'make that file readable in the shape the host documents, then run openmorals doctor again' });
+    return;
+  }
   if (ours.length === 0) {
     add({ host, check: 'hook', status: 'note', detail: `none registered: ${name} is set up ${where}, and no hook file doctor reads for it runs openmorals. openmorals does not guard ${name} yet` });
     return;
@@ -460,18 +493,21 @@ function copilotHostSafety(dir: string, home: string, env: NodeJS.ProcessEnv, cl
   const forUser = !same && existsSync(copilotHome);
   if (!inProject && !forUser) return null;
   const repoSettings = join(dir, '.github', 'copilot', 'settings.json');
+  const unknown: Unknown = [];
   const files = [
-    ...jsonFilesIn(join(dir, '.github', 'hooks')),
+    ...jsonFilesIn(H, join(dir, '.github', 'hooks'), add, unknown),
     repoSettings,
     join(dir, '.github', 'copilot', 'settings.local.json'),
-    ...(forUser ? [...jsonFilesIn(join(copilotHome, 'hooks')), join(copilotHome, 'settings.json')] : []),
+    ...(forUser ? [...jsonFilesIn(H, join(copilotHome, 'hooks'), add, unknown), join(copilotHome, 'settings.json')] : []),
   ];
   const ours: FoundHook[] = [];
   const off: string[] = [];
   for (const f of files) {
-    const v = readHookJson(H, cap.name, f, add);
+    const v = readHookJson(H, cap.name, f, add, unknown);
+    if (v === undefined) continue;
+    const found = isObj(v) ? hooksInMap(f, v['hooks'], COPILOT_SHAPE) : [];
+    shapeNotRead(H, f, found.length, jsonStrings(v), add, unknown);
     if (!isObj(v)) continue;
-    const found = hooksInMap(f, v['hooks'], COPILOT_SHAPE);
     ours.push(...found);
     // In a hooks file the switch skips that file's hooks; in the repository's settings.json it skips every hook but policy hooks.
     if (v['disableAllHooks'] === true && (found.length > 0 || f === repoSettings)) off.push(f);
@@ -480,7 +516,7 @@ function copilotHostSafety(dir: string, home: string, env: NodeJS.ProcessEnv, cl
   if (viaClaude) {
     add({ host: H, check: 'hook', status: 'warn', detail: `hook registered: Copilot CLI also reads this project's .claude/settings.json, which runs the OpenMorals hook for Claude Code. That is what the file shows, not a run in Copilot CLI: openmorals has no Copilot CLI adapter and has not seen its hook input, so it cannot say its answers are read as meant`, fix: NO_ADAPTER_FIX });
   } else {
-    hookLine(H, cap.name, ours, setUp(inProject, forUser), add);
+    hookLine(H, cap.name, ours, setUp(inProject, forUser), unknown, add);
   }
   const registered = ours.length > 0 || viaClaude;
   if (registered && off.length > 0) {
@@ -505,23 +541,27 @@ function factoryHooksJson(folder: string): string {
 }
 
 /** The OpenMorals hooks Droid reads from one settings folder, and the files there that set `hooksDisabled: true`. */
-function factoryFolder(folder: string, add: Add): { ours: FoundHook[]; off: string[] } {
+function factoryFolder(folder: string, add: Add, unknown: Unknown): { ours: FoundHook[]; off: string[] } {
   const H = 'factory-droid';
   const name = hostCapability(H).name;
   const ours: FoundHook[] = [];
   const off: string[] = [];
   const inSettings = (file: string): FoundHook[] => {
-    const v = readHookJson(H, name, file, add);
-    if (!isObj(v) || !isObj(v['hooks'])) return [];
-    if (v['hooks']['hooksDisabled'] === true) off.push(file);
-    return hooksInMap(file, v['hooks'], ON_FAILURE_SHAPE);
+    const v = readHookJson(H, name, file, add, unknown);
+    if (v === undefined) return [];
+    const found = isObj(v) && isObj(v['hooks']) ? hooksInMap(file, v['hooks'], ON_FAILURE_SHAPE) : [];
+    shapeNotRead(H, file, found.length, jsonStrings(v), add, unknown);
+    if (isObj(v) && isObj(v['hooks']) && v['hooks']['hooksDisabled'] === true) off.push(file);
+    return found;
   };
   ours.push(...inSettings(join(folder, 'settings.local.json')));
   const hooksFile = factoryHooksJson(folder);
-  const hooksJson = readHookJson(H, name, hooksFile, add);
-  if (isObj(hooksJson)) {
-    if (hooksJson['hooksDisabled'] === true) off.push(hooksFile);
-    ours.push(...hooksInMap(hooksFile, hooksJson, ON_FAILURE_SHAPE));
+  const hooksJson = readHookJson(H, name, hooksFile, add, unknown);
+  if (hooksJson !== undefined) {
+    const found = isObj(hooksJson) ? hooksInMap(hooksFile, hooksJson, ON_FAILURE_SHAPE) : [];
+    shapeNotRead(H, hooksFile, found.length, jsonStrings(hooksJson), add, unknown);
+    if (isObj(hooksJson) && hooksJson['hooksDisabled'] === true) off.push(hooksFile);
+    ours.push(...found);
   }
   // An event that hooks.json defines replaces the same event in that folder's settings.json.
   const replaced = isObj(hooksJson) ? Object.keys(hooksJson).filter((k) => Array.isArray(hooksJson[k])) : [];
@@ -541,10 +581,11 @@ function factoryHostSafety(dir: string, home: string, add: Add): MoreHost | null
   const inProject = existsSync(join(dir, '.factory'));
   const forUser = !same && existsSync(join(home, '.factory'));
   if (!inProject && !forUser) return null;
-  const project = factoryFolder(join(dir, '.factory'), add);
-  const user = forUser ? factoryFolder(join(home, '.factory'), add) : { ours: [], off: [] };
+  const unknown: Unknown = [];
+  const project = factoryFolder(join(dir, '.factory'), add, unknown);
+  const user = forUser ? factoryFolder(join(home, '.factory'), add, unknown) : { ours: [], off: [] };
   const ours = [...project.ours, ...user.ours];
-  hookLine(H, cap.name, ours, setUp(inProject, forUser), add);
+  hookLine(H, cap.name, ours, setUp(inProject, forUser), unknown, add);
   const off = [...project.off, ...user.off];
   let failOpen = false;
   if (ours.length > 0) {
@@ -573,13 +614,17 @@ function qwenHostSafety(dir: string, home: string, add: Add): MoreHost | null {
   const projectFile = join(dir, '.qwen', 'settings.json');
   const ours: FoundHook[] = [];
   const off: string[] = [];
+  const unknown: Unknown = [];
   for (const f of [projectFile, ...(forUser ? [join(home, '.qwen', 'settings.json')] : [])]) {
-    const v = readHookJson(H, cap.name, f, add);
+    const v = readHookJson(H, cap.name, f, add, unknown);
+    if (v === undefined) continue;
+    const found = isObj(v) ? hooksInMap(f, v['hooks'], QWEN_SHAPE) : [];
+    shapeNotRead(H, f, found.length, jsonStrings(v), add, unknown);
     if (!isObj(v)) continue;
     if (v['disableAllHooks'] === true) off.push(f);
-    ours.push(...hooksInMap(f, v['hooks'], QWEN_SHAPE));
+    ours.push(...found);
   }
-  hookLine(H, cap.name, ours, setUp(inProject, forUser), add);
+  hookLine(H, cap.name, ours, setUp(inProject, forUser), unknown, add);
   let failOpen = false;
   if (ours.length > 0) {
     if (off.length > 0) {
@@ -653,14 +698,23 @@ function count(text: string, c: string): number {
   return text.split(c).length - 1;
 }
 
-function readHookToml(host: HostId, file: string, add: Add): TomlHookTable[] {
+/** The `[[hooks]]` tables of a host's TOML file; `found` counts the OpenMorals hooks among them, so a file naming one that was not read is named. */
+function readHookToml(host: HostId, file: string, add: Add, unknown: Unknown, found: (tables: readonly TomlHookTable[]) => number): TomlHookTable[] {
   const text = readText(file);
   if (text === null) {
-    if (existsSync(file)) add({ host, check: 'hook file', status: 'warn', detail: `${file} cannot be read; doctor cannot check it` });
+    if (existsSync(file)) {
+      add({ host, check: 'hook file', status: 'warn', detail: `${file} cannot be read; doctor cannot check it` });
+      unknown.push(file);
+    }
     return [];
   }
   const r = tomlHookTables(text);
-  if (r.unsure !== null) add({ host, check: 'hook file', status: 'warn', detail: `doctor cannot read the hooks in ${file} (${r.unsure}), so it says nothing about them` });
+  if (r.unsure !== null) {
+    add({ host, check: 'hook file', status: 'warn', detail: `doctor cannot read the hooks in ${file} (${r.unsure}), so it says nothing about them` });
+    unknown.push(file);
+    return r.tables;
+  }
+  shapeNotRead(host, file, found(r.tables), withoutTomlComments(text), add, unknown);
   return r.tables;
 }
 
@@ -690,13 +744,14 @@ function vibeHostSafety(dir: string, home: string, add: Add): MoreHost | null {
   const forUser = !same && existsSync(join(home, '.vibe'));
   if (!inProject && !forUser) return null;
   const projectFile = join(dir, '.vibe', 'hooks.toml');
-  const projectTables = readHookToml(H, projectFile, add);
+  const unknown: Unknown = [];
+  const projectTables = readHookToml(H, projectFile, add, unknown, (ts) => vibeHooks(projectFile, ts).length);
   const userFile = join(home, '.vibe', 'hooks.toml');
   // The project's entry wins over a user entry of the same name.
   const names = new Set(projectTables.map((t) => tomlString(t, 'name')).filter((n): n is string => n !== null));
-  const userTables = forUser ? readHookToml(H, userFile, add).filter((t) => !names.has(tomlString(t, 'name') ?? '\u0000')) : [];
+  const userTables = forUser ? readHookToml(H, userFile, add, unknown, (ts) => vibeHooks(userFile, ts).length).filter((t) => !names.has(tomlString(t, 'name') ?? '\u0000')) : [];
   const ours = [...vibeHooks(projectFile, projectTables), ...vibeHooks(userFile, userTables)];
-  hookLine(H, cap.name, ours, setUp(inProject, forUser), add);
+  hookLine(H, cap.name, ours, setUp(inProject, forUser), unknown, add);
   let failOpen = false;
   if (ours.length > 0) {
     failOpen = switchLines(H, cap.name, ours, VIBE_FAIL_TYPES, 'strict = true', (f) => !same && f === projectFile, add);
@@ -713,11 +768,13 @@ function kimiHostSafety(home: string, add: Add): MoreHost | null {
   const file = join(home, '.kimi-code', 'config.toml');
   if (!existsSync(file)) return null;
   const ours: FoundHook[] = [];
-  for (const t of readHookToml(H, file, add)) {
+  const unknown: Unknown = [];
+  const commands = (ts: readonly TomlHookTable[]): string[] => ts.map((t) => tomlString(t, 'command')).filter((c): c is string => c !== null && OURS.test(c));
+  for (const t of readHookToml(H, file, add, unknown, (ts) => commands(ts).length)) {
     const command = tomlString(t, 'command');
     if (command !== null && OURS.test(command)) ours.push({ file, event: tomlString(t, 'event') ?? 'a hook with no event', closed: false, unattended: /\s--unattended\b/.test(command) });
   }
-  hookLine(H, cap.name, ours, 'for this user', add);
+  hookLine(H, cap.name, ours, 'for this user', unknown, add);
   if (ours.length > 0) {
     add({ host: H, check: 'on failure', status: 'warn', detail: cap.failDetail, fix: 'doctor cannot change this. Kimi\'s docs say not to use a hook as the only barrier: keep its permission approvals on' });
     askLine(H, ours.filter((h) => h.event === 'PreToolUse'), true, add);
@@ -875,6 +932,11 @@ function onFailureBlock(h: Json): boolean {
   return true;
 }
 
+/** What the switch now does on a host openmorals has no adapter for, said where --fix sets it. */
+function noAdapterNote(name: string): string {
+  return `${name} will now refuse the call (or the prompt) when this hook cannot start, times out, exits with an error or prints something ${name} cannot use. openmorals has no ${name} adapter and was not run in ${name}, so keep openmorals on the PATH ${name} uses; the backup above undoes this`;
+}
+
 /** The user folders of the hosts whose project files doctor --fix changes: when the project is the home folder, these are user files. */
 const USER_HOST_FOLDERS = ['.grok', '.factory', '.vibe', '.qwen'] as const;
 
@@ -895,14 +957,15 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
   const userFolders = USER_HOST_FOLDERS.map((f) => realOrSelf(join(guard.home, f)));
   const claudeOurs = /\b(openmorals(\.js)?|cli\.(c|m)?js)["']?(?:\s+--[\w-]+(?:=\S+)?)*\s+hook\s+claude-code\b/;
   const factory = join(dir, '.factory');
+  const factoryNote = noAdapterNote(hostCapability('factory-droid').name);
   const targets: { file: string; edit: FixEdit; note?: string }[] = [
     ...[join(dir, '.claude', 'settings.json'), join(dir, '.claude', 'settings.local.json')].map((file) => ({ file, edit: jsonEdit((v) => setInMap(hooksOf(v), FAIL_CLOSED_EVENTS, commandOf(claudeOurs), onFailureBlock)) })),
     ...grokHookFiles(dir).map((file) => ({ file, edit: jsonEdit((v) => setInMap(hooksOf(v), GROK_FAIL_EVENTS, commandOf(OURS), (h) => (h['failClosed'] === true ? false : ((h['failClosed'] = true), true)))) })),
-    ...[join(factory, 'settings.local.json'), join(factory, 'settings.json')].map((file) => ({ file, edit: jsonEdit((v) => setInMap(hooksOf(v), FACTORY_FAIL_EVENTS, commandOf(OURS), onFailureBlock)) })),
+    ...[join(factory, 'settings.local.json'), join(factory, 'settings.json')].map((file) => ({ file, edit: jsonEdit((v) => setInMap(hooksOf(v), FACTORY_FAIL_EVENTS, commandOf(OURS), onFailureBlock)), note: factoryNote })),
     // Droid's hooks.json holds the event map itself, with no `hooks` key around it.
-    { file: factoryHooksJson(factory), edit: jsonEdit((v) => setInMap(v, FACTORY_FAIL_EVENTS, commandOf(OURS), onFailureBlock)) },
-    { file: join(dir, '.vibe', 'hooks.toml'), edit: strictOnOurs },
-    { file: join(dir, '.qwen', 'settings.json'), edit: jsonEdit((v) => setInMap(hooksOf(v), QWEN_FAIL_EVENTS, (h) => hookLines(h, QWEN_SHAPE).find((c) => OURS.test(c)) ?? null, onFailureBlock)), note: 'Qwen Code\'s docs say an edit to a project\'s hooks makes it ask you to approve them again' },
+    { file: factoryHooksJson(factory), edit: jsonEdit((v) => setInMap(v, FACTORY_FAIL_EVENTS, commandOf(OURS), onFailureBlock)), note: factoryNote },
+    { file: join(dir, '.vibe', 'hooks.toml'), edit: strictOnOurs, note: noAdapterNote(hostCapability('mistral-vibe').name) },
+    { file: join(dir, '.qwen', 'settings.json'), edit: jsonEdit((v) => setInMap(hooksOf(v), QWEN_FAIL_EVENTS, (h) => hookLines(h, QWEN_SHAPE).find((c) => OURS.test(c)) ?? null, onFailureBlock)), note: `${noAdapterNote(hostCapability('qwen-code').name)}. Qwen Code's docs say an edit to a project's hooks makes it ask you to approve them again` },
   ];
   for (const t of targets) {
     if (!existsSync(t.file)) continue;

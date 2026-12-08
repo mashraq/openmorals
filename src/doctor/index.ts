@@ -10,7 +10,7 @@ import { ALL_HOOK_EVENTS, FAIL_CLOSED_EVENTS } from '../init.js';
 import type { HookEvent } from '../init.js';
 import { configDir, sessionStatePath } from '../paths.js';
 import { antigravityHostSafety, askCheck, claudeHostSafety, claudeScope, codexHostSafety, defaultSystemPaths, fixFailClosed, grokHostSafety, moreHostSafety, readClaudeManaged, type FixChange, type FixSkip, type SettingsFile, type SystemPaths } from './hosts.js';
-import { hostCapability } from '../hosts/capabilities.js';
+import { HOST_CAPABILITIES, hostCapability } from '../hosts/capabilities.js';
 import { isObj, readJson, safe, type Json } from './read.js';
 
 /**
@@ -713,6 +713,12 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
 
 const MARK: Record<CheckStatus, string> = { ok: 'ok     ', problem: 'PROBLEM', warn: 'warn   ', note: 'note   ', skipped: 'skipped' };
 
+/** A host in the last line, with what its docs say where only some failures run the call. */
+function failOpenName(id: string): string {
+  const short = HOST_CAPABILITIES.find((h) => h.id === id)?.failShort;
+  return short === undefined ? id : `${id} (${short})`;
+}
+
 export function formatDoctor(r: DoctorReport): string {
   const lines = [`openmorals doctor: ${r.dir}`];
   let host = '';
@@ -725,7 +731,7 @@ export function formatDoctor(r: DoctorReport): string {
     if (c.fix !== undefined && (c.status === 'problem' || c.status === 'warn')) lines.push(`           what to do: ${c.fix}`);
   }
   lines.push('');
-  if (r.failOpenHosts.length > 0) lines.push(`Hosts here that run a call when the hook fails: ${r.failOpenHosts.join(', ')}.`);
+  if (r.failOpenHosts.length > 0) lines.push(`Hosts here that run a call when the hook fails: ${r.failOpenHosts.map(failOpenName).join(', ')}.`);
   const selfTestSkipped = r.checks.some((c) => c.host === 'claude-code' && c.check === 'self-test' && c.status === 'skipped' && c.detail !== '--no-run');
   lines.push(r.problems === 0 && selfTestSkipped
     ? `No problems found${r.warnings > 0 ? `, ${r.warnings} warning${r.warnings === 1 ? '' : 's'}` : ''}, but the self-test did not run, so this does not show that the guard is live.`
@@ -753,8 +759,9 @@ export const DOCTOR_USAGE = `  openmorals doctor [DIR] [--json] [--no-run] [--fi
       More hosts without an adapter (0.60.0, read from their hook files, built
       from each host's documentation and not run in the host): Copilot CLI,
       Factory Droid, Mistral Vibe, Kimi Code CLI and Qwen Code. For each, doctor
-      says "hook registered" when a hook file runs openmorals (that is what the
-      file shows, not a run in the host) and whether a failed hook blocks the
+      says "hook registered" when a hook file runs openmorals hook <agent>
+      (that is what the file shows, not a run in the host), "not known" when
+      it could not read a hook file, and whether a failed hook blocks the
       call or lets it through.
       --no-run skips the self-test; --json prints the report as JSON.
       --fix sets each agent's own fail-closed switch on the OpenMorals hooks in

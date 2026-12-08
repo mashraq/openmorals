@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { installAgentHook } from '../src/adapters/install.js';
+import { AGENT_NAMES, installAgentHook } from '../src/adapters/install.js';
 import { codeModeOn, defaultSystemPaths, fixFailClosed, managedOnlySet, OURS } from '../src/doctor/hosts.js';
 import { doctorCommand, runDoctor } from '../src/doctor/index.js';
 import type { DoctorReport, SelfCli, SpawnResult, Spawner } from '../src/doctor/index.js';
@@ -291,12 +291,18 @@ describe('openmorals doctor: host safety (E1)', () => {
   });
 
   it('recognises an openmorals hook with --flags before or after the subcommand, as the CLI reads it', () => {
-    assert.ok(OURS.test('openmorals guard --json'));
     assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" hook claude-code --json'));
-    assert.ok(OURS.test('openmorals --unattended guard'));
+    assert.ok(OURS.test('openmorals --unattended hook codex'));
     assert.ok(OURS.test('node "/opt/x/dist/src/cli.js" --json --budget=5 hook claude-code'));
+    for (const target of AGENT_NAMES) assert.ok(OURS.test(`openmorals hook ${target}`), target);
     assert.ok(!OURS.test('openmorals doctor'));
     assert.ok(!OURS.test('other-tool guard'));
+  });
+
+  it('only this package\'s hook counts: not openmorals guard, and not another tool\'s cli.js hook', () => {
+    for (const other of ['openmorals guard --json', 'jq -c . | openmorals guard --json', 'openmorals --unattended guard', 'node ./tools/othertool/cli.js hook pre-tool', 'npx some-cli.js hook run', 'node vendor/lint/cli.mjs guard --strict', 'openmorals hook', 'openmorals hook claude-code-x']) {
+      assert.ok(!OURS.test(other), other);
+    }
   });
 
   it('reads allow_managed_hooks_only only at the top of requirements.toml or under [hooks]', () => {

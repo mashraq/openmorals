@@ -3,9 +3,10 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkS
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { strictOnOurs, tomlHookTables } from '../src/doctor/hosts.js';
-import { DOCTOR_USAGE, doctorCommand, runDoctor } from '../src/doctor/index.js';
+import { DOCTOR_USAGE, doctorCommand, formatDoctor, runDoctor } from '../src/doctor/index.js';
 import type { DoctorCheck, DoctorReport, SelfCli } from '../src/doctor/index.js';
 import { hostCapability, type HostId } from '../src/hosts/capabilities.js';
+import { renderHostTable } from '../src/hosts/table.js';
 import { initProject } from '../src/init.js';
 import { tempDir } from './helpers.js';
 
@@ -60,16 +61,21 @@ function bare(): string {
   return tempDir('om-mh-proj');
 }
 
-/** Claude-shaped hooks, as Factory Droid and Qwen Code write them. */
+/** Another tool's hook whose entry point is also named cli.js: not this package's hook, so never read or changed as ours. */
+const OTHER_CMD = 'node ./tools/othertool/cli.js hook pre-tool';
+/** openmorals guard wired by hand as a hook: it reads a program's request, not a hook call, so it is not the hook either. */
+const GUARD_CMD = 'jq -c . | openmorals guard --json';
+const LINT = { matcher: 'Execute', hooks: [{ type: 'command', command: OTHER_CMD }] };
+const GUARD = { hooks: [{ type: 'command', command: GUARD_CMD }] };
+
+/** Claude-shaped hooks, as Factory Droid and Qwen Code write them, with another tool's hook and a hand-wired guard beside ours. */
 function claudeShaped(extra: Record<string, unknown> = {}, command = CMD): Record<string, unknown> {
   return {
-    PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 30, ...extra }] }, { matcher: 'Execute', hooks: [{ type: 'command', command: 'bin/lint.sh' }] }],
-    UserPromptSubmit: [{ hooks: [{ type: 'command', command, timeout: 30, ...extra }] }],
+    PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 30, ...extra }] }, LINT],
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command, timeout: 30, ...extra }] }, GUARD],
     PostToolUse: [{ hooks: [{ type: 'command', command }] }],
   };
 }
-
-const LINT = { matcher: 'Execute', hooks: [{ type: 'command', command: 'bin/lint.sh' }] };
 
 function registered(r: DoctorReport, host: HostId): DoctorCheck {
   const c = one(r, host, /^hook$/);
@@ -89,6 +95,21 @@ function noneRegistered(r: DoctorReport, host: HostId): void {
   assert.equal(one(r, host, /^on failure$/).status, 'note');
   assert.equal(check(r, host, /blocks on failure$/).length, 0);
 }
+
+/** The `hook` line when a hook file of the host could not be read, or names the hook in a shape doctor does not read. */
+function notKnown(r: DoctorReport, host: HostId, file: string): DoctorCheck {
+  const c = one(r, host, /^hook$/);
+  assert.equal(c.status, 'warn', 'doctor could not read a hook file, so it does not answer the question');
+  assert.match(c.detail, /^not known: /);
+  assert.ok(c.detail.includes(file), c.detail);
+  assert.ok(check(r, host, /^hook file$/).some((x) => x.status === 'warn' && x.detail.includes(file)), 'the file is named on its own line too');
+  assert.equal(r.failOpenHosts.includes(host), false);
+  assert.equal(check(r, host, /blocks on failure$/).length, 0);
+  return c;
+}
+
+/** Unreadable files only mean something when the tests do not run as root. */
+const ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 
 describe('doctor: Copilot CLI (report only: its docs give no fail-closed switch)', () => {
   const H = 'copilot-cli';
@@ -181,8 +202,11 @@ describe('doctor: Copilot CLI (report only: its docs give no fail-closed switch)
 
   it('a hooks file that does not parse is a warning', () => {
     const dir = bare();
-    writeText(join(dir, '.github', 'hooks', 'bad.json'), '{ not json');
-    assert.equal(one(run(dir), H, /^hook file$/).status, 'warn');
+    const file = join(dir, '.github', 'hooks', 'bad.json');
+    writeText(file, '{ not json');
+    const r = run(dir);
+    assert.equal(one(r, H, /^hook file$/).status, 'warn');
+    notKnown(r, H, file);
   });
 });
 
@@ -210,7 +234,9 @@ describe('doctor: Factory Droid ("onFailure": "block")', () => {
     const s = readJsonFile(file);
     assert.equal(s['hooks'].PreToolUse[0].hooks[0].onFailure, 'block');
     assert.equal(s['hooks'].UserPromptSubmit[0].hooks[0].onFailure, 'block');
-    assert.deepEqual(s['hooks'].PreToolUse[1], LINT, 'another hook is not touched');
+    assert.deepEqual(s['hooks'].PreToolUse[1], LINT, 'another tool\'s cli.js hook is not touched');
+    assert.deepEqual(s['hooks'].UserPromptSubmit[1], GUARD, 'a hand-wired openmorals guard is not touched');
+    assert.match(res.stdout, /Factory Droid will now refuse the call \(or the prompt\) when this hook cannot start, times out, exits with an error or prints something Factory Droid cannot use\. openmorals has no Factory Droid adapter/);
     assert.equal(s['hooks'].PostToolUse[0].hooks[0].onFailure, undefined, 'the post-tool hook keeps the default');
     assert.equal(s['model'], 'x');
     assert.ok(readdirSync(join(dir, '.factory')).some((f) => f.startsWith('settings.json.openmorals-backup-')));
@@ -344,6 +370,8 @@ describe('doctor: Qwen Code ("onFailure": "block")', () => {
     assert.equal(s['hooks'].PreToolUse[0].hooks[0].onFailure, 'block');
     assert.equal(s['hooks'].UserPromptSubmit[0].hooks[0].onFailure, 'block');
     assert.deepEqual(s['hooks'].PreToolUse[1], LINT);
+    assert.deepEqual(s['hooks'].UserPromptSubmit[1], GUARD);
+    assert.match(res.stdout, /Qwen Code will now refuse the call \(or the prompt\) when this hook cannot start, times out, exits with an error or prints something Qwen Code cannot use\. openmorals has no Qwen Code adapter/);
     assert.equal(s['hooks'].PostToolUse[0].hooks[0].onFailure, undefined);
     assert.equal(s['theme'], 'dark');
     const after = run(dir);
@@ -361,10 +389,13 @@ describe('doctor: Qwen Code ("onFailure": "block")', () => {
     assert.equal(readJsonFile(file)['hooks'].PreToolUse[0].hooks[0].onFailure, 'block');
   });
 
-  it('a hook sitting straight in the event list is not Qwen Code\'s documented form and is not counted', () => {
+  it('a hook sitting straight in the event list is not Qwen Code\'s documented form: not counted, and named as a shape doctor does not read', () => {
     const dir = bare();
-    writeJson(join(dir, '.qwen', 'settings.json'), { hooks: { PreToolUse: [{ type: 'command', command: CMD }] } });
-    noneRegistered(run(dir), H);
+    const file = join(dir, '.qwen', 'settings.json');
+    writeJson(file, { hooks: { PreToolUse: [{ type: 'command', command: CMD }] } });
+    const r = run(dir);
+    notKnown(r, H, file);
+    assert.match(one(r, H, /^hook file$/).detail, /names an openmorals hook in a shape doctor does not read/);
   });
 
   it('disableAllHooks is a warning; the user file is read and never changed', () => {
@@ -405,7 +436,12 @@ strict = false # not yet
 [[hooks]]
 name = "lint"
 type = "pre_tool"
-command = "bin/lint.sh"
+command = "node tools/lint/cli.js hook run"
+
+[[hooks]]
+name = "guard-by-hand"
+type = "pre_agent"
+command = "openmorals guard --json"
 
 [[hooks]]
 name = "openmorals-after"
@@ -436,10 +472,11 @@ describe('doctor: Mistral Vibe (strict = true)', () => {
     const res = fix(dir);
     assert.match(res.stdout, /--fix: changed .*\.vibe\/hooks\.toml \(backup /);
     assert.match(res.stdout, /pre_tool: openmorals hook claude-code/);
+    assert.match(res.stdout, /Mistral Vibe will now refuse the call \(or the prompt\) when this hook cannot start, times out, exits with an error or prints something Mistral Vibe cannot use\. openmorals has no Mistral Vibe adapter/);
     const expected = VIBE
       .replace('command = "openmorals hook claude-code" # the guard\n', 'command = "openmorals hook claude-code" # the guard\nstrict = true\n')
       .replace('strict = false # not yet', 'strict = true # not yet');
-    assert.equal(readFileSync(file, 'utf8'), expected, 'one line added, one value changed, nothing else');
+    assert.equal(readFileSync(file, 'utf8'), expected, 'one line added, one value changed, nothing else: another tool\'s cli.js hook and a hand-wired guard stay as they were');
     assert.ok(readdirSync(join(dir, '.vibe')).some((f) => f.startsWith('hooks.toml.openmorals-backup-')));
     const after = run(dir);
     assert.equal(check(after, H, /blocks on failure$/).length, 2);
@@ -449,14 +486,14 @@ describe('doctor: Mistral Vibe (strict = true)', () => {
   });
 
   it('the edit keeps Windows line endings and the hook\'s indent', () => {
-    const text = '[[hooks]]\r\n  name = "openmorals"\r\n  type = "pre_tool"\r\n  command = "openmorals guard"\r\n';
+    const text = '[[hooks]]\r\n  name = "openmorals"\r\n  type = "pre_tool"\r\n  command = "openmorals hook claude-code"\r\n';
     const r = strictOnOurs(text);
     assert.ok(r !== null && 'out' in r);
-    assert.equal(r.out, '[[hooks]]\r\n  name = "openmorals"\r\n  type = "pre_tool"\r\n  command = "openmorals guard"\r\n  strict = true\r\n');
+    assert.equal(r.out, '[[hooks]]\r\n  name = "openmorals"\r\n  type = "pre_tool"\r\n  command = "openmorals hook claude-code"\r\n  strict = true\r\n');
     assert.equal(strictOnOurs(r.out), null);
-    const last = strictOnOurs('[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals guard"');
+    const last = strictOnOurs('[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals hook claude-code"');
     assert.ok(last !== null && 'out' in last);
-    assert.equal(last.out, '[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals guard"\nstrict = true');
+    assert.equal(last.out, '[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals hook claude-code"\nstrict = true');
   });
 
   it('a file doctor cannot read line by line is named and left alone', () => {
@@ -466,10 +503,12 @@ describe('doctor: Mistral Vibe (strict = true)', () => {
     writeText(file, text);
     const r = run(dir);
     assert.match(one(r, H, /^hook file$/).detail, /cannot read the hooks in .* \(it holds a multi-line string\)/);
+    notKnown(r, H, file);
     assert.match(fix(dir).stdout, /left .*hooks\.toml alone: doctor cannot read its hooks/);
     assert.equal(readFileSync(file, 'utf8'), text);
     assert.equal(strictOnOurs('[[hooks]]\ncommand = """\nbin/lint.sh\n"""\n'), null, 'a file with no hook of ours is not named');
-    assert.deepEqual(strictOnOurs('[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals guard"\nstrict = 1\n'), { why: 'a strict value in it is not true or false' });
+    assert.deepEqual(strictOnOurs('[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals hook claude-code"\nstrict = 1\n'), { why: 'a strict value in it is not true or false' });
+    assert.equal(strictOnOurs('[[hooks]]\ntype = "pre_tool"\ncommand = "openmorals guard --json"\n'), null, 'a hand-wired guard is not a hook of ours');
   });
 
   it('reads [[hooks]] tables only: comments, quoted keys, other tables and what it must refuse', () => {
@@ -574,5 +613,126 @@ describe('doctor: the five hosts together', () => {
     assert.match(DOCTOR_USAGE, /strict = true/);
     assert.match(DOCTOR_USAGE, /Copilot CLI and Kimi Code CLI document no such switch/);
     assert.doesNotMatch(DOCTOR_USAGE, /plugin installed/i);
+  });
+});
+
+describe('doctor --fix changes only this package\'s hook: another tool\'s cli.js hook and a hand-wired openmorals guard stay as they are', () => {
+  it('Factory Droid: a hooks.json holding only those two is not read as ours and is left byte for byte', () => {
+    const dir = bare();
+    const file = join(dir, '.factory', 'hooks.json');
+    writeJson(file, { PreToolUse: [LINT], UserPromptSubmit: [GUARD] });
+    const before = readFileSync(file, 'utf8');
+    noneRegistered(run(dir), 'factory-droid');
+    assert.match(fix(dir).stdout, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.deepEqual(readdirSync(join(dir, '.factory')), ['hooks.json'], 'no backup: nothing was written');
+  });
+
+  it('Qwen Code: a settings.json holding only those two is not read as ours and is left byte for byte', () => {
+    const dir = bare();
+    const file = join(dir, '.qwen', 'settings.json');
+    writeJson(file, { hooks: { PreToolUse: [LINT], UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'openmorals', args: ['guard', '--json'] }] }] } });
+    const before = readFileSync(file, 'utf8');
+    noneRegistered(run(dir), 'qwen-code');
+    assert.match(fix(dir).stdout, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.deepEqual(readdirSync(join(dir, '.qwen')), ['settings.json']);
+  });
+
+  it('Mistral Vibe: a hooks.toml holding only those two is not read as ours and is left byte for byte', () => {
+    const dir = bare();
+    const file = join(dir, '.vibe', 'hooks.toml');
+    const text = `[[hooks]]\nname = "lint"\ntype = "pre_tool"\ncommand = "${OTHER_CMD}"\n\n[[hooks]]\nname = "guard"\ntype = "pre_agent"\ncommand = "${GUARD_CMD}"\n`;
+    writeText(file, text);
+    noneRegistered(run(dir), 'mistral-vibe');
+    assert.match(fix(dir).stdout, /nothing to change/);
+    assert.equal(readFileSync(file, 'utf8'), text);
+    assert.deepEqual(readdirSync(join(dir, '.vibe')), ['hooks.toml']);
+  });
+});
+
+describe('doctor: a hook file it could not read is never answered with "none registered"', () => {
+  it('an unreadable Qwen Code settings file and Vibe hooks file: hook not known', { skip: ROOT }, () => {
+    const dir = bare();
+    const qwen = join(dir, '.qwen', 'settings.json');
+    writeJson(qwen, { hooks: claudeShaped() });
+    const vibe = join(dir, '.vibe', 'hooks.toml');
+    writeText(vibe, VIBE);
+    chmodSync(qwen, 0o000);
+    chmodSync(vibe, 0o000);
+    try {
+      const r = run(dir);
+      notKnown(r, 'qwen-code', qwen);
+      notKnown(r, 'mistral-vibe', vibe);
+    } finally {
+      chmodSync(qwen, 0o644);
+      chmodSync(vibe, 0o644);
+    }
+  });
+
+  it('a Copilot CLI hooks folder that cannot be listed is named, and the hook is not known', { skip: ROOT }, () => {
+    const dir = bare();
+    const folder = join(dir, '.github', 'hooks');
+    writeJson(join(folder, 'openmorals.json'), { version: 1, hooks: { preToolUse: [{ type: 'command', bash: CMD }] } });
+    chmodSync(folder, 0o000);
+    try {
+      const r = run(dir);
+      assert.match(one(r, 'copilot-cli', /^hook file$/).detail, /hooks cannot be listed \(EACCES\); doctor cannot check the hook files in it/);
+      notKnown(r, 'copilot-cli', folder);
+    } finally {
+      chmodSync(folder, 0o755);
+    }
+  });
+
+  it('a file that names the hook in a shape no reader takes is named, not passed over', () => {
+    const shape = /names an openmorals hook in a shape doctor does not read/;
+    const droid = bare();
+    const wrapped = join(droid, '.factory', 'hooks.json');
+    writeJson(wrapped, { hooks: { PreToolUse: claudeShaped()['PreToolUse'] } });
+    let r = run(droid);
+    notKnown(r, 'factory-droid', wrapped);
+    assert.match(one(r, 'factory-droid', /^hook file$/).detail, shape);
+
+    const copilot = bare();
+    const list = join(copilot, '.github', 'hooks', 'a.json');
+    writeJson(list, { version: 1, hooks: [{ type: 'command', bash: CMD }] });
+    r = run(copilot);
+    notKnown(r, 'copilot-cli', list);
+
+    const vibe = bare();
+    const header = join(vibe, '.vibe', 'hooks.toml');
+    writeText(header, `[[hooks]\nname = "openmorals"\ntype = "pre_tool"\ncommand = "${CMD}"\n`);
+    r = run(vibe);
+    notKnown(r, 'mistral-vibe', header);
+    assert.match(one(r, 'mistral-vibe', /^hook file$/).detail, shape);
+
+    const home = tempDir('om-mh-home');
+    const kimi = join(home, '.kimi-code', 'config.toml');
+    writeText(kimi, `[[hooks]]\nevent = "PreToolUse"\ncommand = "${CMD}\n`);
+    r = run(bare(), home);
+    notKnown(r, 'kimi-code', kimi);
+  });
+
+  it('a hook only in a TOML comment is not the hook: none registered', () => {
+    const dir = bare();
+    writeText(join(dir, '.vibe', 'hooks.toml'), `# command = "${CMD}"\n[[hooks]]\nname = "lint"\ntype = "pre_tool"\ncommand = "bin/lint.sh"\n`);
+    noneRegistered(run(dir), 'mistral-vibe');
+  });
+});
+
+describe('Copilot CLI\'s failure behaviour is not shortened to "runs the call"', () => {
+  const SHORT = 'runs the call on a timeout or unreadable output; denies it on a crash or error exit';
+
+  it('the generated table says which failures run the call and which deny it', () => {
+    const row = renderHostTable().split('\n').find((l) => l.startsWith('| Copilot CLI |')) ?? '';
+    assert.equal(row.split(' | ')[3], SHORT);
+    assert.equal(hostCapability('copilot-cli').failShort, SHORT);
+  });
+
+  it('the doctor\'s last line qualifies Copilot CLI the same way', () => {
+    const dir = bare();
+    writeJson(join(dir, '.github', 'hooks', 'openmorals.json'), { version: 1, hooks: { preToolUse: [{ type: 'command', bash: CMD }] } });
+    const text = formatDoctor(run(dir));
+    assert.ok(text.includes(`Hosts here that run a call when the hook fails: copilot-cli (${SHORT}).`), text);
   });
 });

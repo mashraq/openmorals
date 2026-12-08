@@ -11,6 +11,7 @@ function cell(text: string): string {
 }
 
 function fail(h: HostCapability): string {
+  if (h.failShort !== undefined) return h.failShort;
   return h.failOpen === 'unknown' ? 'not documented' : h.failOpen ? 'runs the call' : 'blocks the call';
 }
 
