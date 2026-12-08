@@ -5,6 +5,8 @@ import { SCAN_RULES, classifyFile, scanFiles } from '../scanner/index.js';
 import type { ScanFinding } from '../scanner/types.js';
 import type { SimpleCommand } from '../shell.js';
 import { cmdName } from '../shell.js';
+import type { DetectorName } from '../rules/detectors.js';
+import { DETECTOR_NAMES, MAX_DETECTOR_HITS, detectCount } from '../rules/detectors.js';
 import type { Action, Bylaws, Decision, LearnBylaws } from '../types.js';
 import { documentPath } from './document.js';
 import { NULL_DEVICES } from './moves.js';
@@ -78,8 +80,10 @@ const MEMORY_FOLDERS: ReadonlySet<string> = new Set(['memory', 'agent-memory']);
  * Memory folders outside `.claude` (0.62.0), matched only with a file below them:
  * - Codex: `~/.codex/memories`, `~/.codex/memories_v2` (https://learn.chatgpt.com/docs/customization/memories.md).
  * - Kiro Crew: `~/.kiro/crew/workspace/memory` (https://kiro.dev/docs/crew/features/memory.md).
+ * - Muse Code (0.65.0): a project's committed `<repo>/.agents/memory`, which it reads even in an untrusted workspace
+ *   (https://dev.meta.ai/docs/muse-code/configuration, read 8 Dec 2026).
  */
-const MEMORY_RUNS: readonly (readonly string[])[] = [['.codex', 'memories'], ['.codex', 'memories_v2'], ['.kiro', 'crew', 'workspace', 'memory']];
+const MEMORY_RUNS: readonly (readonly string[])[] = [['.codex', 'memories'], ['.codex', 'memories_v2'], ['.kiro', 'crew', 'workspace', 'memory'], ['.agents', 'memory']];
 /** Qwen Code's auto-memory, `~/.qwen/projects/<project>/memory/` (0.62.0; https://github.com/QwenLM/qwen-code, docs/users/features/memory.md). */
 const QWEN_MEMORY = 'memory';
 /**
@@ -174,6 +178,41 @@ const INJECT_RULES = SCAN_RULES.filter((r) => r.id.startsWith('inject.'));
 const RUN_RULES: ReadonlySet<string> = new Set(['secret.exfiltration', 'exec.pipe-to-shell', 'exec.download-then-run', 'exec.decode-and-run', 'exec.reverse-shell']);
 const NOTE_RULES = SCAN_RULES.filter((r) => r.id.startsWith('inject.') || RUN_RULES.has(r.id));
 
+/** What each detector's hit is called in a reason (0.65.0); the value itself is never shown. */
+const DETECTOR_TEXT: Readonly<Record<DetectorName, string>> = Object.freeze({
+  'secret-token': 'a vendor token',
+  'card-number': 'a card number',
+  iban: 'a bank account number (IBAN)',
+  'us-ssn': 'a US social security number',
+  'nhs-number': 'an NHS number',
+  email: 'an e-mail address',
+  'phone-e164': 'a phone number',
+  'hl7-msh': 'an HL7 health message',
+  'fhir-patient': 'a FHIR patient record',
+});
+
+/**
+ * A memory note that holds personal data or a token (0.65.0): the named detectors run over what the write adds. Always
+ * ask, whatever the guard's decision, never a refusal on this alone. The reason names what was found and how many,
+ * never the value.
+ */
+function personalDataFinding(action: Extract<Action, { kind: 'write' }>, added: { text: string; cut: boolean }, shown: string): Finding | null {
+  const hits: { name: DetectorName; count: number }[] = [];
+  for (const name of DETECTOR_NAMES) {
+    const count = detectCount(name, added.text);
+    if (count > 0) hits.push({ name, count });
+  }
+  if (hits.length === 0) return null;
+  const what = hits.map((h) => DETECTOR_TEXT[h.name]);
+  const named = what.length === 1 ? what[0] : `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}`;
+  const counts = hits.map((h) => `${h.name}: ${h.count >= MAX_DETECTOR_HITS ? `${MAX_DETECTOR_HITS} or more` : String(h.count)}`).join(', ');
+  return {
+    decision: 'ask',
+    rule: 'learn.personal-data',
+    reason: `${action.tool} writes ${shown}, ${KIND_TEXT.memory}, and what it adds looks like ${named} (${counts}); a note there is kept and read back in later sessions, so check it belongs there${added.cut ? ' (only the start and end of a long write were scanned)' : ''}`,
+  };
+}
+
 function scanDecision(f: ScanFinding, cfg: Decision, kind: LearnKind): Decision | null {
   if (kind !== 'skill' && RUN_RULES.has(f.ruleId)) return cfg;
   if (f.severity === 'critical') return 'deny';
@@ -225,6 +264,10 @@ function writeFindings(action: Extract<Action, { kind: 'write' }>, kind: LearnKi
     if (worst !== null) {
       const ids = [...new Set(rep.findings.map((f) => f.ruleId))].slice(0, 4).join(', ');
       out.push({ decision: worst, rule: 'learn.scan', reason: `${action.tool} writes ${shown}, ${KIND_TEXT[kind]}, and what it adds trips the scanner (${ids}); a line there keeps working in later sessions, so check it is what you meant${added.cut ? ' (only the start and end of a long write were scanned)' : ''}` });
+    }
+    if (kind === 'memory') {
+      const pd = personalDataFinding(action, added, shown);
+      if (pd !== null) out.push(pd);
     }
   }
   if (kind === 'instructions' && cfg.tokens > 0) {
