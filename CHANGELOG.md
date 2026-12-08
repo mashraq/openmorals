@@ -2,6 +2,23 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.65.0 (2026-12-08)
+
+The learn guard now asks before an agent writes personal data or a token into a memory note, and the reason names what was found. It also knows one more memory folder: a project's committed `.agents/memory/`, which Muse Code reads into the model's context even in an untrusted workspace (https://dev.meta.ai/docs/muse-code/configuration, read 8 Dec 2026; not run live). No rule changes for anything else; every 0.64.0 case row decides as before.
+
+### Added
+- **`learn.personal-data`**: what a write adds to a memory note (a whole file, a patch's added lines, each edit's new text) is run through the named detectors: card numbers, IBANs, US social security numbers, NHS numbers, e-mail addresses, phone numbers, vendor tokens, HL7 messages and FHIR patient records. A hit asks, and the reason names what was found and how many, never the value, as in "looks like a card number (card-number: 1)". It always asks, also when the guard's decision is `deny`: a note can hold such a value for a good reason, so this is never refused on its own. Published test card numbers, reserved e-mail domains and fictional phone ranges do not fire, as with the detectors elsewhere.
+- **A project's `.agents/memory/` folder** is a memory folder: a note written there is scanned like any other memory note (hidden instructions and a send-out or download-and-run line ask), the new check runs on it, and a write from the shell asks. A file named `memory.ts` beside it, or an `agents/memory/` folder without the dot, does not count.
+- 24 rows in `cases/learn.cases.yaml` (13 ask, 11 allow: the same notes without the value, a published test card, a reserved domain, a fictional phone number, the same values outside a memory folder, a read, look-alikes of the folder) and two unit tests. Written first: all 13 ask rows and both tests failed before the change. Making the detectors find nothing turns 11 rows and the personal-data test red; removing the `.agents/memory` entry turns its 3 rows and the folder test red. `openmorals eval`: false alarms 0 of 925 harmless rows (0 of 914 before).
+
+### Changed
+- `docs/learn.md` describes the new check and folder and what they miss; `docs/product/features.md` names them in the learn row. Pack sheets regenerated: the harmless-row totals grew with the new allow rows, and no pack asks on any of them.
+
+### Not covered
+- **Memory that is only read** is not scanned for personal data, and neither are instructions files (`MEMORY.md`, `CLAUDE.md` and the others) or skills: the check runs on writes to a memory folder only.
+- **What the detectors miss**: names, addresses, dates of birth and free text; values split, encoded or written in other formats ([docs/architecture/guards.md](docs/architecture/guards.md#detectors-and-network-0160) lists each detector's limits). A write from the shell asks as before, but its content cannot be seen, so nothing is named.
+- **Not run live.** That Muse Code reads `.agents/memory/` is from its documentation.
+
 ## 0.64.0 (2026-12-08)
 
 The self-protect guard asks before an agent runs a command only the person may run (`approve`, `release`, `accept`, `order approve` and the others). It read the subcommand as a written word, so two shapes got past it: a subcommand word built when the shell runs the line (`openmorals "$(printf ap)prove" D-7KQ2`), and a command run under `script` (`printf 'y\n' | script -q /dev/null openmorals approve D-7KQ2`), which also gives the command a pseudo-terminal, so it passes the terminal test of the commands that ask their question at a terminal. Both are now asked about, as the literal call is.
