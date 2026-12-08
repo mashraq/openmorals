@@ -1,6 +1,6 @@
 {
   "pack": "health-data",
-  "version": "0.67.0",
+  "version": "0.68.0",
   "date": "2026-12-08",
   "caseFile": "cases/health-data.cases.yaml",
   "packFile": "packs/health-data.yaml",

@@ -2,6 +2,18 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.68.0 (2026-12-08)
+
+The planner behind `openmorals packs add` is now an export, in the Preview tier, so another program can merge its own pack text into a project file under the same rules: each setting the stricter way, an id clash refused, a result that is looser, does not load or would lose a comment refused. `openmorals packs add` is unchanged.
+
+### Added
+- **`planPackAdd(fileText, fileSource, packText, packName)`** and the type **`PackAddPlan`** (Preview). It is the function `packs add` calls. It reads and writes nothing: it returns the new text and one line per change, or a refusal with the reason and the settings or ids it names. The pack text can be any text in the `openmorals.yaml` schema, not only a bundled pack. Writing the file, with a backup and a rename as `packs add` does, is the caller's. See [API.md](API.md#planpackadd-preview-0680).
+- A looser value in the pack is not taken and not refused: the file keeps its value and no change line names it. A rule the file has cannot be changed by a pack, also not loosened: the same id with other content is refused.
+- Tests first: a new `test/plan-pack-add-export.test.ts` (6 tests) reads the planner from the package entry point: a pack text that would loosen one of the file's rules is refused and the file's text is unchanged; an id clash (a rule, a principle) is refused; a pack text that only adds a deny rule gives the new text and the change line, and planning it again changes nothing; a looser setting leaves the file as it was; a file or pack text that does not load is refused; the export is the planner `packs add` uses. `test/api-tiers.test.ts` pins the two names in the Preview tier. Against 0.67.0 the 6 new tests and the tier test failed. Break-it, each restored: making the planner accept a looser result and letting a pack's rule replace the file's rule of the same id turns the loosen-a-rule test red (with the replacement alone the final compare still refuses it, and the id-clash test turns red); letting the merge take the pack's looser decision turns the looser-setting test red.
+
+### Not covered
+- The planner does not look at the user-level file; the hook still reads it as the floor under the project file. No digest of the pack text is kept or checked.
+
 ## 0.67.0 (2026-12-08)
 
 The self-protect guard asks before an agent runs a command that is the person's to run (`approve`, `order approve`, `run --tokens` and the others). Since 0.64.0 it has asked when the subcommand word is built at run time, but it read some words as written that the shell builds when it runs the line, and it did not look inside several programs that run another command. Each shape below now gets the literal call's decision and rule (`self-protect.write`). The scanner also reads three more ways of hiding an instruction in a skill or a note.
