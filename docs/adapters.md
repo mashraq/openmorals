@@ -181,8 +181,9 @@ session start.
   allowed command is counted at once (what it reads or fetches marks the session), since the hooks reference names no post-tool event for it.
 - **Left out on this event:** the first-activity guidance, the unknown-tool memory and the reviewer model. The host
   documents only a decision and its reason here, and an ask is already a block.
-- **`doctor`** reports `PreSkillShellCommand hook: hook registered`, warns when the hook is missing or its matcher does
-  not cover both `Bash` and `PowerShell`, and reports a problem when it does not block on failure (`doctor --fix` sets
+- **`doctor`** reports `PreSkillShellCommand hook: hook registered`, warns when the hook is missing or no entry's
+  matcher covers one of `Bash` and `PowerShell` (since 0.60.0 the entries are judged together, so one entry for each
+  shell covers both), and reports a problem when a shell has no entry that blocks on failure (`doctor --fix` sets
   the switch; `init` adds a missing hook). Its self-test sends two more made-up events through the installed command: a
   harmless one that must run and a delete that must come back as a block. "Hook registered" means the settings entry is
   there; it does not mean a Claude Code session was seen using it.
@@ -488,6 +489,35 @@ optional `reason`. That is a different file, different event names and a differe
 (`settings.json`, `BeforeTool`, `tool_name`/`tool_input`), so **the Gemini CLI adapter does not work with Antigravity
 CLI**. The page does not say whether any of this matches Gemini CLI, and states no exit-code semantics. An Antigravity
 adapter is not built (requirement HST-10, open).
+
+## Hosts with documented hooks and no adapter (0.60.0)
+
+Five more agents document hooks. openmorals has **no adapter** for any of them: it has not seen their hook input, and
+its hooks do not answer in every one's format. Since 0.60.0 `openmorals doctor` reads their hook files and reports
+what it finds ([host-settings.md](host-settings.md#host-safety-0500)). All of the following is from each agent's own
+page, read 7 Dec 2026, and **none of it was run live**:
+
+| Agent | Page | Hook files | How a hook is registered | A failed hook | A switch |
+|---|---|---|---|---|---|
+| Copilot CLI | https://docs.github.com/en/copilot/reference/hooks-reference | `.github/hooks/*.json`, a `hooks` block in `.github/copilot/settings.json` and `settings.local.json`, `~/.copilot/hooks/*.json` (or `$COPILOT_HOME/hooks/`), `~/.copilot/settings.json`; also the project's `.claude/settings.json` and `settings.local.json`, policy files and plugins | `{ "version": 1, "hooks": { "preToolUse": [{ "type": "command", "bash": ..., "powershell": ... }] } }`; event names in camelCase or PascalCase, and PascalCase takes Claude-style matcher groups | a command hook on `preToolUse` that crashes or exits with an error denies the call; one that times out (30 s unless `timeoutSec`) or prints output that is not JSON lets it go on | none documented |
+| Factory Droid | https://docs.factory.ai/reference/hooks-reference.md | in `.factory/` and `~/.factory/`: `settings.local.json` and `settings.json` (under `hooks`), `hooks.json` (the event map itself; `hooks/hooks.json` while it is absent); an event in `hooks.json` replaces the same event in that folder's `settings.json` | Claude-shaped: `PreToolUse: [{ matcher, hooks: [{ type: "command", command, timeout, onFailure }] }]` | the call runs when the hook cannot start, times out, exits with a code other than 0 or 2, or prints JSON Droid cannot use | `"onFailure": "block"` on the hook |
+| Mistral Vibe | https://docs.mistral.ai/vibe/code/cli/hooks.md | `.vibe/hooks.toml` (trusted folders only), `~/.vibe/hooks.toml`; the project entry wins on the same `name` | a `[[hooks]]` table with `name`, `type` (`pre_tool`, `pre_agent`, ...), `command`, optional `match`, `timeout`, `strict` | a warning, and the call runs | `strict = true` on the hook |
+| Kimi Code CLI | https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks.html | `~/.kimi-code/config.toml` only (and local plugins); no project file | a `[[hooks]]` entry with `event`, `matcher`, `command`, `timeout`; an extra field stops the config loading | the call runs (exit 2 blocks, 0 allows, anything else, a timeout or a crash allows) | none: the page calls this fail-open by design |
+| Qwen Code | https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/ | `.qwen/settings.json` (project hooks run only after the person approves them; an edit asks again), `~/.qwen/settings.json` | Claude-shaped, under `hooks`; a command hook may give `args` | the call runs when the hook cannot start, times out, exits with a code other than 0 or 2, or prints JSON that does not parse | `"onFailure": "block"` on the hook |
+
+What follows from the pages, and is not built:
+
+- **None of the five is covered by the Claude Code adapter as it stands.** Factory Droid and Qwen Code use Claude
+  Code's hook shape but their own tool names (Droid `Execute`, `Create`, `ApplyPatch`; Qwen Code `run_shell_command`,
+  `write_file`), which the Claude Code adapter does not know. Mistral Vibe reads a top-level `decision` of allow or
+  deny, so an answer in Claude Code's shape would count as allow there (inferred from its page, not run). Kimi's page
+  gives allow and deny only.
+- **An ask.** Copilot CLI and Qwen Code show a hook's ask to the person (Copilot CLI denies it in autopilot mode, Qwen
+  Code where it cannot prompt). Factory Droid applies its normal permissions after an ask, so a call they allow runs.
+  Mistral Vibe has no ask, and Kimi's page documents none.
+- So a hook wired into one of these by hand is reported by `doctor` as **hook registered**, with a warning that it is
+  what the file shows and not a run in that agent. Until there is an adapter, guard work in these agents with
+  `openmorals check`, `scan` and `ci`. The live runs owed are in [ROADMAP.md](../ROADMAP.md).
 
 ## Token usage per host (0.6.0)
 

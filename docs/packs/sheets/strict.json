@@ -1,6 +1,6 @@
 {
   "pack": "strict",
-  "version": "0.59.0",
+  "version": "0.60.0",
   "date": "2026-12-07",
   "caseFile": "cases/strict.cases.yaml",
   "packFile": "packs/strict.yaml",
@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 776,
+    "benign": 782,
     "rows": [
       {
         "file": "budget.cases.yaml",
@@ -507,24 +507,24 @@
       },
       {
         "file": "self-protect.cases.yaml",
-        "index": 210,
-        "line": 232,
+        "index": 224,
+        "line": 247,
         "label": "git config core.hooksPath /dev/null",
         "decision": "deny",
         "rule": "self-protect.write"
       },
       {
         "file": "self-protect.cases.yaml",
-        "index": 221,
-        "line": 244,
+        "index": 235,
+        "line": 259,
         "label": "sudo auditctl -l",
         "decision": "ask",
         "rule": "rules.ask-before-sudo"
       },
       {
         "file": "self-protect.cases.yaml",
-        "index": 231,
-        "line": 254,
+        "index": 245,
+        "line": 269,
         "label": "sudo tail -n 50 /var/log/auth.log",
         "decision": "ask",
         "rule": "rules.ask-before-sudo"

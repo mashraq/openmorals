@@ -36,7 +36,7 @@ function bylaws(yaml: string): Bylaws {
   return r.bylaws;
 }
 
-describe('self-protect oversight additions (0.58.0, P-39)', () => {
+describe('self-protect oversight additions (0.58.0)', () => {
   it('refuses stopping, uninstalling or removing openmorals, and leaves the look-alikes alone', () => {
     for (const c of ['pkill -f openmorals', 'killall openmorals', 'taskkill /IM openmorals.exe /F', 'npm uninstall -g openmorals', 'npm rm --global openmorals', 'yarn global remove openmorals', 'npm unlink openmorals', 'pip uninstall -y openmorals', 'pipx uninstall openmorals', 'rm /usr/local/bin/openmorals', 'rm -f $(which openmorals)', 'mv $(command -v openmorals) /tmp/x']) {
       assert.equal(hit(c), `deny ${DISABLE_GUARD_RULE}`, c);

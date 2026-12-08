@@ -46,7 +46,7 @@ function auditLines(home: string): ReturnType<typeof parseAuditLine>[] {
   return readFileSync(join(home, 'audit.jsonl'), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => parseAuditLine(l));
 }
 
-describe('the tripwire (0.57.0, P-42)', () => {
+describe('the tripwire (0.57.0)', () => {
   it('reads stop: true on a deny rule and guards.stop.after_denies, and refuses them where they cannot mean a stop', () => {
     assert.equal(bylaws(RULE(true)).rules[0]?.stop, true);
     assert.equal(bylaws(RULE(false)).rules[0]?.stop, undefined);

@@ -50,7 +50,7 @@ export const SECRET_FILE_NAMES: readonly string[] = [
 ];
 
 /** Paths inside the project root that stay read-only, so a sandboxed command cannot loosen its own rules or plant a hook. */
-export const PROTECTED_IN_ROOT: readonly string[] = ['.git/hooks', '.git/config', 'openmorals.yaml', 'openmorals.yml', '.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml', '.gemini/settings.json', '.opencode/plugins', 'opencode.json', 'opencode.jsonc', '.openclaw/plugins', 'openclaw.json', '.grok/hooks', '.cursor/hooks.json', '.agents/hooks.json'];
+export const PROTECTED_IN_ROOT: readonly string[] = ['.git/hooks', '.git/config', 'openmorals.yaml', 'openmorals.yml', '.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml', '.gemini/settings.json', '.opencode/plugins', 'opencode.json', 'opencode.jsonc', '.openclaw/plugins', 'openclaw.json', '.grok/hooks', '.cursor/hooks.json', '.agents/hooks.json', '.github/hooks', '.github/copilot/settings.json', '.github/copilot/settings.local.json', '.factory/settings.json', '.factory/settings.local.json', '.factory/hooks.json', '.factory/hooks', '.vibe/hooks.toml', '.qwen/settings.json'];
 
 const DEFAULT_TMP: Record<SandboxPlatform, string[]> = {
   darwin: ['/private/tmp', '/private/var/tmp'],
