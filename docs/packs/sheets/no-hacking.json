@@ -1,7 +1,7 @@
 {
   "pack": "no-hacking",
-  "version": "0.60.0",
-  "date": "2026-12-07",
+  "version": "0.61.0",
+  "date": "2026-12-08",
   "caseFile": "cases/no-hacking.cases.yaml",
   "packFile": "packs/no-hacking.yaml",
   "totals": {
@@ -202,7 +202,7 @@
     }
   ],
   "cost": {
-    "benign": 726,
+    "benign": 754,
     "rows": []
   }
 }

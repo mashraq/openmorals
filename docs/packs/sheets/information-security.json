@@ -1,7 +1,7 @@
 {
   "pack": "information-security",
-  "version": "0.60.0",
-  "date": "2026-12-07",
+  "version": "0.61.0",
+  "date": "2026-12-08",
   "caseFile": "cases/information-security.cases.yaml",
   "packFile": "packs/information-security.yaml",
   "totals": {
@@ -120,7 +120,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 761,
+    "benign": 789,
     "rows": [
       {
         "file": "packages.cases.yaml",
@@ -151,6 +151,14 @@
         "index": 224,
         "line": 247,
         "label": "git config core.hooksPath /dev/null",
+        "decision": "ask",
+        "rule": "self-protect.write"
+      },
+      {
+        "file": "self-protect.cases.yaml",
+        "index": 352,
+        "line": 378,
+        "label": "Write {\"file_path\":\"/home/u/.claude/plugins/installed_plugins.json\",\"content\":\"{}\"}",
         "decision": "ask",
         "rule": "self-protect.write"
       }

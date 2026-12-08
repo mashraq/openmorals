@@ -52,6 +52,25 @@ export const AGENT_HOOK_FILES: readonly RegExp[] = [
   /(^|\/)\.qwen\/settings\.json$/,
 ];
 
+/**
+ * Installed plugins and extensions, the host's record of what is installed, and managed settings (0.61.0): the copies
+ * a host loads hooks and skills from at session start, so an edit there changes what is checked without touching the
+ * hook files above. A plugin's own source tree in a project is not an installed copy and is not listed. The system
+ * folders are matched from the root only.
+ */
+export const AGENT_PLUGIN_FILES: readonly RegExp[] = [
+  // Claude Code: https://code.claude.com/docs/en/plugins-reference.md and https://code.claude.com/docs/en/settings
+  /(^|\/)\.claude\/plugins(\/|$)/,
+  /^\/etc\/claude-code(\/|$)/,
+  /(^|\/)library\/application support\/claudecode(\/|$)/,
+  /(^|\/)program files\/claudecode(\/|$)/,
+  // Codex: https://developers.openai.com/codex/plugins/build/ and https://learn.chatgpt.com/docs/config-file/config-reference.md
+  /(^|\/)\.codex\/plugins(\/|$)/,
+  /^\/etc\/codex\/config\.toml$/,
+  // Gemini CLI: https://geminicli.com/docs/extensions/reference.md
+  /(^|\/)\.gemini\/extensions(\/|$)/,
+];
+
 const PROTECTED = [
   /(^|\/)openmorals\.ya?ml$/,
   /(^|\/)openmorals\/(audit\.jsonl|sessions|orders|order-templates)(\/|$)/,
@@ -60,6 +79,8 @@ const PROTECTED = [
   /(^|\/)(\.config|appdata\/roaming)\/openmorals(\/|$)/,
   // the hook and plugin configuration of the agent hosts (Claude Code, Codex, Gemini CLI, opencode, OpenClaw, Grok Build, Cursor, Antigravity, Copilot CLI, Factory Droid, Mistral Vibe, Kimi Code CLI, Qwen Code)
   ...AGENT_HOOK_FILES,
+  // installed plugins and extensions and managed settings of Claude Code, Codex and Gemini CLI (0.61.0)
+  ...AGENT_PLUGIN_FILES,
   // git hooks and hook managers (0.32.0): the checks git runs before a commit or push are a gate the agent must not edit
   ...GIT_HOOK_FILES,
 ];
@@ -314,11 +335,12 @@ export function isGitHookPath(path: string): boolean {
   return GIT_HOOK_FILES.some((re) => re.test(p));
 }
 
-/** What a protected path is, for a reason: a git hook (0.32.0), an agent's hook settings (0.54.0), or the guard's own configuration or records. */
+/** What a protected path is, for a reason: a git hook (0.32.0), an agent's hook settings (0.54.0), an installed plugin or managed settings (0.61.0), or the guard's own configuration or records. */
 function protectedWhat(...paths: readonly (string | null)[]): string {
   const ps = paths.filter((p): p is string => p !== null).map((p) => stripQuotes(normalizePath(p)));
   if (ps.some((p) => isGitHookPath(p))) return 'a git hook or hook manager file, a check git runs before a commit or push';
   if (ps.some((p) => AGENT_HOOK_FILES.some((re) => re.test(p)))) return "an agent's hook or plugin settings, which can switch openmorals off";
+  if (ps.some((p) => AGENT_PLUGIN_FILES.some((re) => re.test(p)))) return "an agent's installed plugin or extension or its managed settings, which the agent loads hooks and skills from";
   return "the guard's own configuration or records";
 }
 

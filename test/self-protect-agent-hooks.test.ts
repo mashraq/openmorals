@@ -72,3 +72,30 @@ describe('self-protect: the hook files of agents without an adapter (0.54.0)', (
     for (const f of ['.grok/hooks', '.cursor/hooks.json', '.agents/hooks.json', '.github/hooks', '.github/copilot/settings.json', '.github/copilot/settings.local.json', '.factory/settings.json', '.factory/settings.local.json', '.factory/hooks.json', '.factory/hooks', '.vibe/hooks.toml', '.qwen/settings.json']) assert.ok(PROTECTED_IN_ROOT.includes(f), f);
   });
 });
+
+describe('self-protect: installed plugins and extensions and managed settings (0.61.0)', () => {
+  const installed = [
+    '/home/u/.claude/plugins/cache/mkt/p/1.0.0/hooks/hooks.json',
+    '/home/u/.claude/plugins/installed_plugins.json',
+    '/etc/claude-code/managed-settings.json',
+    '/etc/claude-code/managed-settings.d/10-x.json',
+    '/Library/Application Support/ClaudeCode/managed-settings.json',
+    'C:\\Program Files\\ClaudeCode\\managed-settings.json',
+    '/home/u/.codex/plugins/cache/mkt/p/1.0.0/hooks/hooks.json',
+    '/etc/codex/config.toml',
+    '/home/u/.gemini/extensions/ext/gemini-extension.json',
+  ];
+  for (const p of installed) {
+    it(`asks before a write to ${p}, with its own reason`, () => {
+      assert.ok(isProtectedPath(p), p);
+      const v = decide(write(p), DEFAULT_BYLAWS, STATE, undefined, WHERE);
+      assert.equal(v.decision, 'ask');
+      assert.equal(v.rule, 'self-protect.write');
+      assert.match(v.reason, /an agent's installed plugin or extension or its managed settings/);
+    });
+  }
+  for (const p of ['/work/app/.claude-plugin/plugin.json', '/work/app/etc/claude-code/x', '/work/app/etc/codex/config.toml', '/work/app/my.claude/plugins/x.json',
+    '/work/app/.claude/plugins-notes.md', '/work/app/.gemini/extensions-notes.md', '/work/app/.codex/plugins.md', '/work/app/docs/claudecode/managed-settings.md']) {
+    it(`leaves ${p} alone`, () => assert.equal(isProtectedPath(p), false, p));
+  }
+});
