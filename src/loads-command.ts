@@ -2,24 +2,35 @@ import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, st
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_FOLDER_IDS } from './hosts/folders.js';
-import { buildLoadsReport, formatLoadsText, LOADS_LIMITS, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
+import { buildLoadsReport, formatLoadsText, LOADS_ESTIMATE, LOADS_LIMITS, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
 
-/** The shell of `openmorals loads` (Preview, 0.66.0): the real disk, the arguments and the exit code. It writes nothing. */
+/**
+ * The shell of `openmorals loads` (Preview, 0.66.0): the real disk, the arguments and the exit code. It writes nothing.
+ * 0.69.0: `--help` (`-h`) answers before anything is read; `--project` and `--home` name the folders to report on.
+ */
 
 export const LOADS_EXIT = Object.freeze({ report: 0, couldNotRead: 2, usage: 64 });
 
-export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json]
+export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--project <dir>] [--home <dir>]
       (Preview) What each coding agent would load in this project and for you, from
       each agent's documentation (no agent is run): the instruction files it reads
       here (project or user level, size), each skill it would load (name, folder),
-      and its memory files by name and size only, never opened. Then what loads in
-      every project, a skill read twice (one name in two folders one agent reads),
-      and files that are there and not read. Each agent says whether a live run has
+      and its memory files by name and size only, never opened. Each instruction
+      file and skill gets an estimate in tokens (one token for every ${LOADS_ESTIMATE.bytesPerToken} bytes, a rule
+      of thumb; no model is asked), with a total per agent. Where the table says
+      where an agent reads them: its hooks as events and counts, whether the
+      OpenMorals hook is among them and what its documentation says a failed hook
+      does; and its MCP servers by name. A hook's command and a server's command,
+      arguments, environment and address are never shown. Then what loads in every
+      project, a skill read twice (one name in two folders one agent reads), and
+      files that are there and not read. Each agent says whether a live run has
       checked it. Only the project folder itself is read, not its parents. A link
       is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
       files per folder are listed, and a folder with more is named. Writes nothing.
-      Exit 0 report printed, 2 a folder could not be read (the report says which),
-      64 usage error.`;
+      --project <dir> and --home <dir> report on that folder instead of the current
+      one and your home folder. --help (-h) prints this and reads nothing.
+      Exit 0 report printed, 2 a folder or settings file could not be read (the
+      report says which), 64 usage error.`;
 
 function kindOf(e: Dirent | Stats): LoadsEntryKind {
   if (e.isSymbolicLink()) return 'link';
@@ -82,17 +93,18 @@ export function loadsReport(input: LoadsInput): LoadsReport {
 }
 
 export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: string }): { stdout: string; stderr: string; exitCode: number } {
+  if (argv.includes('--help') || argv.includes('-h')) return { stdout: `Usage:\n${LOADS_USAGE}\n`, stderr: '', exitCode: LOADS_EXIT.report };
   const usage = (msg: string) => ({ stdout: '', stderr: `openmorals loads: ${msg}; nothing was done\n\nUsage:\n${LOADS_USAGE}\n`, exitCode: LOADS_EXIT.usage });
   let parsed;
   try {
-    parsed = parseArgs({ args: [...argv], options: { agent: { type: 'string', multiple: true }, json: { type: 'boolean' } }, allowPositionals: false, strict: true });
+    parsed = parseArgs({ args: [...argv], options: { agent: { type: 'string', multiple: true }, json: { type: 'boolean' }, project: { type: 'string' }, home: { type: 'string' } }, allowPositionals: false, strict: true });
   } catch (e) {
     return usage(e instanceof Error ? e.message : String(e));
   }
   const agents = parsed.values.agent ?? [];
   for (const id of agents) if (!AGENT_FOLDER_IDS.includes(id)) return usage(`unknown --agent ${JSON.stringify(id)} (one of ${AGENT_FOLDER_IDS.join(', ')})`);
-  const project = resolve(ctx.cwd);
-  const home = resolve(ctx.cwd, ctx.home);
+  const project = resolve(ctx.cwd, parsed.values.project ?? '.');
+  const home = resolve(ctx.cwd, parsed.values.home ?? ctx.home);
   for (const [what, dir] of [['project', project], ['home', home]] as const) {
     let ok = false;
     let why = 'not a folder';

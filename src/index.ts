@@ -16,7 +16,7 @@ export type { AgentFolders } from './hosts/folders.js';
 export { AGENT_FOLDERS } from './hosts/folders.js';
 export type { LoadsReport } from './loads.js';
 export { formatLoadsText } from './loads.js';
-export { loadsCommand, loadsReport } from './loads-command.js';
+export { LOADS_USAGE, loadsCommand, loadsReport } from './loads-command.js';
 export type { AgentsMemory, StopFile, TokenControlInput, TokenControlResult, TranscriptFile, TranscriptMemory } from './tokens/index.js';
 export { DEFAULT_FANOUT, EMPTY_AGENTS, MAIN_AGENT, SPAWN_TOOLS, STOPPED_RULE, agentFindings, agentLimits, clearStop, countAgentCall, countLines, defaultSpawns, lineUsage, readStop, readTranscripts, stopPath, stopRun, clearRunStop, stopSessions, stopVerdict, tokenControl, transcriptFiles, transcriptTotals } from './tokens/index.js';
 export type { SessionRow } from './tokens/command.js';
