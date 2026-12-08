@@ -1,6 +1,6 @@
 {
   "pack": "strict",
-  "version": "0.66.0",
+  "version": "0.67.0",
   "date": "2026-12-08",
   "caseFile": "cases/strict.cases.yaml",
   "packFile": "packs/strict.yaml",
@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 883,
+    "benign": 913,
     "rows": [
       {
         "file": "budget.cases.yaml",

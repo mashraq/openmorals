@@ -6,6 +6,22 @@ export function splitLines(text: string): string[] {
   return text.split(LINE_BREAK);
 }
 
+/** How many following lines a line ending in `\`, `|` or `&&` is joined with. */
+export const MAX_CONTINUATION_LINES = 8;
+const CONTINUED = /(?:\\|\||&&)\s*$/;
+
+/** Line `i` as written, then joined with each following line while it ends in `\`, `|` or `&&` (at most 8 more). */
+export function continuationCandidates(lines: readonly string[], i: number): string[] {
+  const physical = lines[i] ?? "";
+  const candidates: string[] = [physical];
+  let logical = physical;
+  for (let j = i + 1; j < lines.length && j <= i + MAX_CONTINUATION_LINES && CONTINUED.test(logical); j++) {
+    logical = `${logical.replace(/\\\s*$/, "")} ${(lines[j] ?? "").trim()}`;
+    candidates.push(logical);
+  }
+  return candidates;
+}
+
 export function lineOfIndex(text: string, index: number): number {
   let line = 1;
   const re = /\r\n|\r|\n|\u2028|\u2029/g;

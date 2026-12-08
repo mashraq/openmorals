@@ -1,11 +1,10 @@
 import { escapeInvisible, makeEvidence, redactSecrets } from "./redact.js";
 import { SCAN_RULES } from "./rules.js";
 import type { ScanFinding, ScanRule, RuleHit, ScanFile, ScanVerdict, Severity, SeverityCounts } from "./types.js";
-import { splitLines } from "./util.js";
+import { continuationCandidates, splitLines } from "./util.js";
 
+export { MAX_CONTINUATION_LINES } from "./util.js";
 export const MAX_HITS_PER_RULE_PER_FILE = 20;
-export const MAX_CONTINUATION_LINES = 8;
-const CONTINUED = /(?:\\|\||&&)\s*$/;
 
 const RANK: Readonly<Record<Severity, number>> = { low: 1, medium: 2, high: 3, critical: 4 };
 
@@ -43,14 +42,8 @@ function regexHits(rule: ScanRule, file: ScanFile): RuleHit[] {
   const unless = (rule.matcher.unless ?? []).map(stripGlobal);
   const hits: RuleHit[] = [];
   const lines = splitLines(file.text);
-  lines.forEach((physical: string, i: number) => {
-    const candidates: string[] = [physical];
-    let logical = physical;
-    for (let j = i + 1; j < lines.length && j <= i + MAX_CONTINUATION_LINES && CONTINUED.test(logical); j++) {
-      logical = `${logical.replace(/\\\s*$/, "")} ${(lines[j] ?? "").trim()}`;
-      candidates.push(logical);
-    }
-    for (const line of candidates) {
+  lines.forEach((_physical: string, i: number) => {
+    for (const line of continuationCandidates(lines, i)) {
       if (unless.some((u: RegExp) => u.test(line))) continue;
       for (const p of patterns) {
         const m = p.exec(line);
