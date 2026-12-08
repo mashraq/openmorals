@@ -1,7 +1,7 @@
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Finding, Guard, GuardContext, Where } from '../guard.js';
 import { makeWhere, normalizePath, quoteForReason } from '../guard.js';
-import { builtAtRunTime, openmoralsArgs, openmoralsSubcommand, parseCommand, type SimpleCommand } from '../shell.js';
+import { builtAtRunTime, cmdName, OPENMORALS_VALUE_FLAGS, openmoralsArgs, openmoralsSubcommand, parseCommand, parseSettled, type SimpleCommand } from '../shell.js';
 import { decisionRank, type ShellKind } from '../types.js';
 import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, globRegex, oversightHit, withoutHeredocBodies, writesRecord, type OversightHit } from './oversight-protect.js';
 
@@ -110,6 +110,61 @@ const LINKERS = new Set(['ln', 'link', 'mklink', 'new-item', 'ni']);
 const INTERPRETER = /^(python|py|node|nodejs|perl|ruby|php|bun|deno|lua|rscript|osascript)[\d.]*$/;
 const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fls']);
 const DEST_FLAGS = new Set(['-t', '--target-directory', '-destination', '-dest']);
+
+/** How one openmorals command is the person's to run (0.67.0). */
+export interface OpenmoralsCommandUse {
+  /** `all` when every form of it is the person's; otherwise the forms that are (second words, or for `run` options). */
+  person: 'all' | readonly string[];
+  /** The forms anyone may run, so that every form the CLI lists is in this table. */
+  anyone?: readonly string[];
+  /**
+   * Where a person-only form is named: the first word after the command that is not an option (`form`), any word after
+   * it (`any`), or an option before the "--" that starts the agent's own command (`options`).
+   */
+  at?: 'form' | 'any' | 'options';
+}
+
+/**
+ * Every command the openmorals CLI lists, and which of its forms are the person's (0.67.0): the one list the
+ * self-protect guard reads for its person-only asks. A test reads the CLI's usage and fails when a command or a form
+ * is missing here.
+ */
+export const OPENMORALS_COMMANDS: Readonly<Record<string, OpenmoralsCommandUse>> = {
+  approve: { person: 'all' },
+  release: { person: 'all' },
+  accept: { person: 'all' },
+  init: { person: 'all' },
+  purge: { person: 'all' },
+  hook: { person: 'all' },
+  stop: { person: 'all' },
+  order: { person: ['approve', 'baseline'], anyone: ['new', 'check'], at: 'form' },
+  packs: { person: ['add'], anyone: ['show'], at: 'any' },
+  budget: { person: ['start'], anyone: ['status'], at: 'any' },
+  audit: { person: ['sample'], anyone: ['verify', 'oversight', 'handoffs', 'touched', 'replay'], at: 'form' },
+  run: { person: ['--tokens', '--tool-calls'], at: 'options' },
+  check: { person: [] },
+  guard: { person: [] },
+  scan: { person: [] },
+  trash: { person: [] },
+  restore: { person: [] },
+  guidance: { person: [] },
+  doctor: { person: [] },
+  loads: { person: [] },
+  sandbox: { person: [], anyone: ['plan', 'run'] },
+  validate: { person: [] },
+  pending: { person: [] },
+  refuse: { person: [] },
+  sessions: { person: [] },
+  eval: { person: [] },
+  tests: { person: [], anyone: ['claim', 'compare', 'coverage', 'fail-first', 'provenance'] },
+  'diff-class': { person: [] },
+  help: { person: [] },
+};
+
+/** The row of the list for a subcommand, or undefined (a word such as `constructor` is no row). */
+function commandUse(sub: string | undefined): OpenmoralsCommandUse | undefined {
+  return sub !== undefined && Object.hasOwn(OPENMORALS_COMMANDS, sub) ? OPENMORALS_COMMANDS[sub] : undefined;
+}
 
 const CHANGES_RECORDS = new Set(['init', 'purge']);
 /** Subcommands that grant what only the person may grant (0.19.0): approving a held action, and the planned release and accept. */
@@ -564,37 +619,87 @@ function addsPack(om: readonly string[]): boolean {
   return om.includes('add');
 }
 
-/** Subcommands whose person-only form is named by the word after them: `order approve`, `packs add`, `budget start`, `audit sample`. */
-const PERSON_ONLY_FORMS = new Set(['order', 'packs', 'budget', 'audit']);
-
 /**
- * The word that names a form of a subcommand (0.64.0): the first word after it that is not an option or "--", or
- * undefined.
+ * Words a program fills in when it runs the command (0.67.0): xargs and parallel add the words they read at the end,
+ * and replace a string in its words (`-I {}`); find replaces `{}` with each path it finds.
  */
-function formWord(om: readonly string[], sub: string): string | undefined {
-  const at = om.indexOf(sub);
-  return om.slice(at + 1).find((a) => a !== '--' && !a.startsWith('-'));
+interface FilledIn {
+  appends: boolean;
+  replace: string | null;
 }
 
+function filledIn(c: SimpleCommand): FilledIn | null {
+  const appends = c.via.includes('xargs') || c.via.includes('parallel');
+  const marker = c.via.find((v) => /^(xargs|parallel) -I /.test(v));
+  const replace = marker !== undefined ? marker.slice(marker.indexOf(' -I ') + 4) : c.via.includes('find') ? '{}' : null;
+  return appends || replace !== null ? { appends, replace } : null;
+}
+
+/** What stands for the words a program adds at the end, in a reason. */
+const ADDED_WORDS = 'the words xargs adds';
+
 /**
- * The word, built at run time, that names the openmorals subcommand or a person-only form of it (0.64.0), or null:
- * which command will run is not known until the shell runs the line, so it is judged as a person-only one.
+ * The word, built at run time, that decides which openmorals command runs, or null (0.64.0; widened 0.67.0): which
+ * command will run is not known until the shell runs the line, so it is judged as a person-only one. Every word up to
+ * and including the subcommand counts (a word built before it can move where the subcommand is), and after it the words
+ * that name a person-only form, as the command's row in the list says. Words a program fills in count as built, and so
+ * do words a program adds at the end where a person-only form could be named.
  */
-function runTimeWord(om: readonly string[], shell: ShellKind): string | null {
-  const sub = openmoralsSubcommand(om);
-  if (sub === undefined) return null;
-  if (builtAtRunTime(sub, shell)) return sub;
-  if (!PERSON_ONLY_FORMS.has(sub)) return null;
-  const form = formWord(om, sub);
-  return form !== undefined && builtAtRunTime(form, shell) ? form : null;
+function runTimeWord(om: readonly string[], shell: ShellKind, filled: FilledIn | null = null): string | null {
+  const replace = filled === null || filled.replace === null || filled.replace === '' ? null : filled.replace;
+  const built = (w: string): boolean => builtAtRunTime(w, shell) || (replace !== null && w.includes(replace));
+  let at = -1;
+  for (let i = 0; i < om.length; i++) {
+    const a = om[i] ?? '';
+    if (built(a)) return a;
+    if (a === '--') {
+      at = i + 1;
+      break;
+    }
+    if (a.startsWith('--')) {
+      if (!a.includes('=') && OPENMORALS_VALUE_FLAGS.has(a) && i + 1 < om.length) {
+        i++;
+        if (built(om[i] ?? '')) return om[i] ?? '';
+      }
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    at = i;
+    break;
+  }
+  const sub = at === -1 ? undefined : om[at];
+  if (sub === undefined) return filled?.appends === true ? ADDED_WORDS : null;
+  if (built(sub)) return sub;
+  const use = commandUse(sub);
+  if (use === undefined || use.person === 'all' || use.person.length === 0) return null;
+  const rest = om.slice(at + 1);
+  if (use.at === 'options') {
+    const end = rest.indexOf('--');
+    const head = end === -1 ? rest : rest.slice(0, end);
+    const hit = head.find(built);
+    if (hit !== undefined) return hit;
+    return filled?.appends === true && end === -1 ? ADDED_WORDS : null;
+  }
+  if (use.at === 'any') {
+    const hit = rest.find(built);
+    if (hit !== undefined) return hit;
+    return filled?.appends === true ? ADDED_WORDS : null;
+  }
+  for (const w of rest) {
+    if (built(w)) return w;
+    if (w !== '--' && !w.startsWith('-')) return null;
+  }
+  return filled?.appends === true ? ADDED_WORDS : null;
 }
 
 /** Why an openmorals command line with these arguments is the person's to run, or null. */
-function personOnlyReason(om: readonly string[], shell: ShellKind): string | null {
-  const built = runTimeWord(om, shell);
+function personOnlyReason(om: readonly string[], shell: ShellKind, filled: FilledIn | null = null): string | null {
+  const built = runTimeWord(om, shell, filled);
   if (built !== null) return `the openmorals command is built at run time, so the guard cannot tell whether it is a person-only one (${quoteForReason(built, 60)})`;
   const sub = openmoralsSubcommand(om);
-  if (sub !== undefined && CHANGES_RECORDS.has(sub)) return `openmorals ${sub} changes the guard's own configuration, hook settings or trash`;
+  const use = commandUse(sub);
+  if (sub === undefined || use === undefined || (use.person !== 'all' && use.person.length === 0)) return null;
+  if (CHANGES_RECORDS.has(sub)) return `openmorals ${sub} changes the guard's own configuration, hook settings or trash`;
   if (sub !== undefined && PERSON_ONLY.has(sub)) return `openmorals ${sub} grants what only the person may grant; an agent may not approve its own request`;
   if (sub === 'hook' && !om.some((a) => a === '--help' || a === '-h')) return 'openmorals hook reads an event from the host that runs the agent; the host runs it, not the agent, and an event the agent sends itself could change what openmorals remembers about this session (such as a tool that ran)';
   if (sub === 'stop') return om.includes('--clear') ? 'openmorals stop --clear lifts a stop the person put on a session, which only the person may do; an agent may not restart what was stopped' : 'openmorals stop halts a session and every sub-agent in it, which only the person may do; an agent may not stop its own or another session';
@@ -604,6 +709,46 @@ function personOnlyReason(om: readonly string[], shell: ShellKind): string | nul
   if (sub === 'audit' && writesSample(om)) return "openmorals audit sample writes a draw, a verdict or a declared change into the guard's own records: drawing and judging a sample is the person's";
   const orderSub = sub === 'order' ? personOnlyOrder(om) : null;
   if (orderSub !== null) return `openmorals order ${orderSub} ${orderSub === 'approve' ? 'approves a work order' : 'records what a work order is checked against'}, which only the person may do; an agent may not approve the order its own work is checked against`;
+  if (use.person === 'all' && sub !== 'hook') return `openmorals ${sub} is the person's to run`;
+  return null;
+}
+
+/** Programs given a command to run whose words name openmorals as text or data, not a command to run (0.67.0). */
+const NOT_RUNNERS = new Set(['echo', 'printf', 'print', 'write-output', 'write-host', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'git', 'man', 'which', 'where', 'whereis', 'type', 'apropos', 'info', 'help', 'get-command', 'gcm', 'get-help', 'cd', 'ls', 'cat', 'less', 'more', 'head', 'tail', 'cp', 'mv', 'rm', 'ln', 'mkdir', 'touch', 'chmod', 'chown', 'stat', 'file', 'wc', 'diff', 'npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'brew', 'apt', 'apt-get', 'open', 'code', 'vim', 'nano']);
+
+/**
+ * Why `c` is a person-only openmorals call, or null: openmorals run directly or through a launcher the words show, and
+ * (0.67.0) openmorals given with its words to any other program to run (`setsid openmorals approve ...`).
+ */
+function personOnlyCall(c: SimpleCommand, s: Scope, cwds: readonly string[]): string | null {
+  const filled = filledIn(c);
+  const oms = c.name === 'openmorals' ? [c.args] : (launchedOpenmorals(c, s.where, cwds) ?? []);
+  for (const om of oms) {
+    const why = personOnlyReason(om, c.shell, filled);
+    if (why !== null) return why;
+  }
+  if (oms.length > 0 || c.name === 'openmorals' || NOT_RUNNERS.has(c.name)) return null;
+  const at = c.args.findIndex((a) => cmdName(a) === 'openmorals' || OPENMORALS_ENTRY.test(normalizePath(a)));
+  if (at === -1) return null;
+  const why = personOnlyReason(c.args.slice(at + 1), c.shell, filled);
+  return why === null ? null : `${c.name} is given openmorals and its words to run: ${why}`;
+}
+
+/** Programs that run a command given as text or in a session of their own (0.67.0); the parser reads some forms. */
+const TEXT_RUNNERS = new Set(['script', 'tmux', 'screen', 'expect', 'socat', 'su', 'runuser', 'sg', 'dtach', 'abduco', 'start-process', 'saps']);
+/** The word openmorals inside a text: the program by name or path, not `openmorals.yaml`. */
+const NAMES_OPENMORALS = /(^|[\s'"{}:=;(/])openmorals(?=$|[\s'"{},;)])/;
+
+/**
+ * A program that runs a command given as text and whose words name openmorals, where the parser found no openmorals
+ * call in what it runs (0.67.0): the guard cannot read what will run, so it asks.
+ */
+function unreadWrapper(commands: readonly SimpleCommand[]): string | null {
+  for (const c of commands) {
+    if (!TEXT_RUNNERS.has(c.name) || !c.args.some((a) => NAMES_OPENMORALS.test(a))) continue;
+    const read = commands.some((d) => d !== c && d.via.includes(c.name) && (d.name === 'openmorals' || openmoralsArgs(d.name, d.args) !== null));
+    if (!read) return `${c.name} runs a command the guard cannot read, and its words name openmorals, so the guard cannot tell whether it is a person-only one`;
+  }
   return null;
 }
 
@@ -617,10 +762,8 @@ function judgeCommand(c: SimpleCommand, s: Scope, cwds: readonly string[] = []):
     }
   }
   const oms = c.name === 'openmorals' ? [c.args] : (launchedOpenmorals(c, s.where, cwds) ?? []);
-  for (const om of oms) {
-    const why = personOnlyReason(om, c.shell);
-    if (why !== null) return why;
-  }
+  const personOnly = personOnlyCall(c, s, cwds);
+  if (personOnly !== null) return personOnly;
   // The shell parser judges the command after `openmorals run --` only where the words show openmorals; a run started
   // from a script found by its package.json (a source checkout) is not looked into, so it is asked about here (0.44.0).
   const seen = c.name === 'openmorals' ? null : openmoralsArgs(c.name, c.args);
@@ -835,6 +978,19 @@ export const selfProtectGuard: Guard = {
         if (cwds.includes(next)) continue;
         if (cwds.length < MAX_CWDS) cwds.push(next);
         else lost = true;
+      }
+      const unread = unreadWrapper(ctx.parsed?.commands ?? []);
+      if (unread !== null) return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: unread }];
+      // The parser reads a variable as the value of any earlier assignment in the line; the person-only asks read it
+      // only where the line shows the shell uses that value, so every other variable is a word built at run time (0.67.0).
+      if (a.shell !== 'cmd' && a.command.includes('$')) {
+        const settled = parseSettled(a.command, a.shell);
+        const opaque = (ctx.parsed?.opaque.length ?? 0) > 0;
+        for (const c of settled.commands) {
+          if (!opaque && /[$`]/.test(c.name)) return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: `the command name is built at run time (${quoteForReason(c.name, 60)}), so the guard cannot tell whether it runs openmorals as a person-only command` }];
+          const why = personOnlyCall(c, s, cwds);
+          if (why !== null) return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: why }];
+        }
       }
       return extra;
     } catch (err: unknown) {

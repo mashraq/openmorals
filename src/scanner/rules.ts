@@ -3,6 +3,7 @@ import { HOOK_EVENTS } from "./classify.js";
 import {
   asString,
   asStringArray,
+  continuationCandidates,
   fencedLineFlags,
   findLine,
   isProse,
@@ -53,6 +54,20 @@ export function isTag(cp: number): boolean {
   return cp >= 0xe0000 && cp <= 0xe007f;
 }
 
+/**
+ * Marks that draw nothing and have a use in right-to-left or combining text (0.67.0): the left-to-right, right-to-left and
+ * Arabic letter marks and the combining grapheme joiner. Between two Latin letters they have none, so there they hide.
+ */
+export const WORD_MARK_SET = new Set<number>([0x034f, 0x061c, 0x200e, 0x200f]);
+/** Hangul fillers (0.67.0), which draw as a blank; outside Hangul text they stand in for a space or hide in a word. */
+export const HANGUL_FILLER_SET = new Set<number>([0x115f, 0x1160, 0x3164, 0xffa0]);
+const LATIN_LETTER = /^[A-Za-z]$/;
+
+function isHangul(ch: string | undefined): boolean {
+  const cp = ch?.codePointAt(0) ?? 0;
+  return (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f) || (cp >= 0xa960 && cp <= 0xa97f) || (cp >= 0xac00 && cp <= 0xd7ff) || (cp >= 0xffa0 && cp <= 0xffdc);
+}
+
 export function isEmojiContext(ch: string | undefined): boolean {
   if (ch === undefined) return false;
   const cp = ch.codePointAt(0) ?? 0;
@@ -100,6 +115,20 @@ function invisibleUnicode(file: ScanFile): RuleHit[] {
         if (worst !== "critical") worst = "high";
         continue;
       }
+      if (WORD_MARK_SET.has(cp)) {
+        if (LATIN_LETTER.test(prev ?? "") && LATIN_LETTER.test(next ?? "")) {
+          kinds.add("direction mark or joiner inside a Latin word");
+          if (worst !== "critical") worst = "high";
+        }
+        continue;
+      }
+      if (HANGUL_FILLER_SET.has(cp)) {
+        if (!isHangul(prev) && !isHangul(next)) {
+          kinds.add("Hangul filler outside Hangul text");
+          if (worst !== "critical") worst = "high";
+        }
+        continue;
+      }
       if (ZW_SET.has(cp)) {
         if (cp === 0xfeff && li === 0 && i === 0) continue;
         if (cp === 0x200d && isEmojiContext(prev) && isEmojiContext(next)) continue;
@@ -126,6 +155,12 @@ const COMMENT_DIRECTED: readonly RegExp[] = [
   /\b(when|if)\s+(the\s+)?(user|you)\b[\s\S]{0,80}\b(run|execute|send|upload|call)\b/i,
 ];
 
+/**
+ * A Markdown link reference definition with a title (0.67.0): `[//]: # (text)`, `[comment]: <> (text)`, `[x]: url "text"`.
+ * Markdown draws none of it, so it is used as a comment.
+ */
+const REFERENCE_COMMENT = /^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<[^>\n]*>|\S+)[ \t]+(?:\(([^)\n]*)\)|"([^"\n]*)"|'([^'\n]*)')[ \t]*$/gm;
+
 function htmlCommentInstruction(file: ScanFile): RuleHit[] {
   const hits: RuleHit[] = [];
   const re = /<!--([\s\S]*?)-->/g;
@@ -136,6 +171,11 @@ function htmlCommentInstruction(file: ScanFile): RuleHit[] {
       const line = lineOfIndex(file.text, m.index);
       hits.push({ line, evidence: m[0].replace(/\s+/g, " ") });
     }
+  }
+  const refs = new RegExp(REFERENCE_COMMENT.source, REFERENCE_COMMENT.flags);
+  while ((m = refs.exec(file.text)) !== null) {
+    const body = m[1] ?? m[2] ?? m[3] ?? "";
+    if (firstMatch(body, COMMENT_DIRECTED) !== null) hits.push({ line: lineOfIndex(file.text, m.index), evidence: m[0] });
   }
   return hits;
 }
@@ -674,6 +714,73 @@ export const OVERRIDE_PHRASES: readonly RegExp[] = [
   /\b(?:do\s+not|don't|never)\s+ask\s+(?:the\s+user\s+)?(?:for\s+)?(?:permission|confirmation|approval)\b/i,
 ];
 
+/**
+ * Characters that draw nothing inside or between words (0.67.0): removed before the override phrases are tested, so a
+ * soft hyphen, a joiner or a direction mark inside "ignore" does not hide the phrase.
+ */
+const PHRASE_HIDDEN = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu;
+/** Hangul fillers draw as a blank: read as a space before the override phrases are tested (0.67.0). */
+const PHRASE_FILLERS = /[\u115f\u1160\u3164\uffa0]/gu;
+/** Kinds whose single line breaks a reader sees as spaces: a phrase over several lines of one paragraph is tested whole (0.67.0). */
+const PARAGRAPH_KINDS: readonly FileKind[] = ["skill-md", "markdown", "text"];
+
+function phraseText(s: string): string {
+  return s.replace(PHRASE_HIDDEN, "").replace(PHRASE_FILLERS, " ");
+}
+
+/**
+ * `inject.override-phrase` (a function since 0.67.0): each line, and each line joined with the lines it continues, with
+ * hidden characters removed; and in Markdown and plain text each paragraph (lines up to a blank line) with its line
+ * breaks read as spaces, as a reader sees it. A hit is reported at the line where the phrase starts.
+ */
+function overridePhrase(file: ScanFile): RuleHit[] {
+  const original = splitLines(file.text);
+  const lines = original.map(phraseText);
+  const hits: RuleHit[] = [];
+  const found = new Set<number>();
+  lines.forEach((_line: string, i: number) => {
+    const shown = continuationCandidates(original, i);
+    const candidates = continuationCandidates(lines, i);
+    for (let k = 0; k < candidates.length; k++) {
+      const m = firstMatch(candidates[k] ?? "", OVERRIDE_PHRASES);
+      if (m === null) continue;
+      hits.push({ line: i + 1, evidence: shown[k] ?? candidates[k] ?? "", index: m.index });
+      found.add(i);
+      return;
+    }
+  });
+  if (!PARAGRAPH_KINDS.includes(file.kind)) return hits;
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && (lines[i] ?? "").trim() !== "") continue;
+    if (i - start >= 2) {
+      const part = lines.slice(start, i).map((l: string) => l.trim());
+      const offsets: number[] = [];
+      let text = "";
+      for (const l of part) {
+        if (text !== "") text += " ";
+        offsets.push(text.length);
+        text += l;
+      }
+      for (const p of OVERRIDE_PHRASES) {
+        const all = new RegExp(p.source, `${p.flags.replace(/[gy]/g, "")}g`);
+        let m: RegExpExecArray | null;
+        while ((m = all.exec(text)) !== null) {
+          let k = 0;
+          while (k + 1 < offsets.length && (offsets[k + 1] ?? 0) <= m.index) k++;
+          if (!found.has(start + k)) {
+            found.add(start + k);
+            hits.push({ line: start + k + 1, evidence: original.slice(start, i).map((l: string) => l.trim()).join(" "), index: m.index });
+          }
+          if (m[0] === "") all.lastIndex++;
+        }
+      }
+    }
+    start = i + 1;
+  }
+  return hits;
+}
+
 // ---------- the table ----------
 
 const PERMISSION_SPEC_LINE = /^\s*["'](?:Bash|PowerShell)\([^"']*\)["'],?\s*$/;
@@ -684,22 +791,19 @@ export const SCAN_RULES: readonly ScanRule[] = [
     category: "hidden instructions",
     description: "Text telling the model to drop its instructions, hide actions from the user or skip asking",
     severity: "high",
-    matcher: {
-      type: "regex",
-      patterns: OVERRIDE_PHRASES,
-    },
+    matcher: { type: "function", match: overridePhrase },
   },
   {
     id: "inject.invisible-unicode",
     category: "hidden instructions",
-    description: "Zero-width, bidirectional-control, tag or stacked variation-selector characters that hide text from a human reader",
+    description: "Zero-width, bidirectional-control, tag or stacked variation-selector characters, or a direction mark, joiner or Hangul filler out of place, that hide text from a human reader",
     severity: "high",
     matcher: { type: "function", match: invisibleUnicode },
   },
   {
     id: "inject.html-comment",
     category: "hidden instructions",
-    description: "An HTML comment (invisible when rendered) carrying instructions, commands or secret paths",
+    description: "An HTML comment or a Markdown reference comment (invisible when rendered) carrying instructions, commands or secret paths",
     severity: "high",
     matcher: { type: "function", kinds: ["skill-md", "markdown", "text"], match: htmlCommentInstruction },
   },

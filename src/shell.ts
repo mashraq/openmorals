@@ -253,17 +253,26 @@ function lexPosix(s: string): Lexed {
   return { items, nested, opaque };
 }
 
+/** PowerShell keywords after which "(" opens a condition or an expression, not a command's argument (0.67.0). */
+const PS_KEYWORDS = new Set(['if', 'elseif', 'while', 'foreach', 'for', 'switch', 'until', 'do', 'catch', 'trap', 'param', 'function', 'filter', 'workflow', 'data', 'return', 'throw', 'exit', 'break', 'continue', 'using', 'in']);
+
 function lexPowerShell(s: string): Lexed {
   const items: Item[] = [];
   const nested: string[] = [];
   const opaque: string[] = [];
   let word = '';
   let started = false;
+  // the first word of the statement being read, so "(" after a command's name is read as its argument (0.67.0)
+  let statement: string | null = null;
   const flush = (): void => {
-    if (started) items.push({ t: 'w', v: word });
+    if (started) {
+      items.push({ t: 'w', v: word });
+      if (statement === null) statement = word.toLowerCase();
+    }
     word = '';
     started = false;
   };
+  const argument = (): boolean => !started && statement !== null && !PS_KEYWORDS.has(statement) && items[items.length - 1]?.t === 'w';
   let i = 0;
   while (i < s.length) {
     const c = s.charAt(i);
@@ -276,6 +285,7 @@ function lexPowerShell(s: string): Lexed {
     if (c === '\n') {
       flush();
       items.push({ t: 'op', v: ';' });
+      statement = null;
       i++;
       continue;
     }
@@ -346,6 +356,17 @@ function lexPowerShell(s: string): Lexed {
       i = cap.end;
       continue;
     }
+    // A parenthesised argument or an array subexpression is one argument whose value PowerShell passes (0.67.0); its
+    // inside is still read as commands.
+    if ((c === '(' && argument()) || (c === '@' && n === '(' && !started)) {
+      const open = c === '@' ? i + 2 : i + 1;
+      const cap = captureBalanced(s, open, '(', ')');
+      nested.push(cap.inner);
+      word += s.slice(i, cap.end);
+      started = true;
+      i = cap.end;
+      continue;
+    }
     if (c === '>' || (c === '<' && n !== '#')) {
       if (started && /^[\d*]+$/.test(word)) {
         word = '';
@@ -361,6 +382,7 @@ function lexPowerShell(s: string): Lexed {
     }
     if (c === '|' || c === ';' || c === '(' || c === ')' || c === '{' || c === '}' || (c === '&' && n === '&')) {
       flush();
+      statement = null;
       const two = c + n;
       if (two === '&&' || two === '||') {
         items.push({ t: 'op', v: two });
@@ -461,13 +483,40 @@ interface Stage {
   pipeIn: boolean;
 }
 
-function group(items: Item[]): Stage[][] {
-  const pipelines: Stage[][] = [];
+interface Pipeline {
+  stages: Stage[];
+  /**
+   * Whether the pipeline runs in the shell that runs the line, every time (0.67.0): one stage, after the start or a
+   * ";" (or a new line), before the end, ";", "&&" or "||", outside parentheses and outside every if, while, until,
+   * for, select, case, function or { } block, and not itself opening one.
+   */
+  plain: boolean;
+}
+
+/** Words that open and close a block, read at the start of a stage (0.67.0). */
+const BLOCK_OPENS = new Set(['if', 'while', 'until', 'for', 'select', 'case', '{', 'function', 'coproc']);
+const BLOCK_CLOSES = new Set(['fi', 'done', 'esac', '}']);
+const PLAIN_AFTER = new Set([';', '&&', '||', 'end']);
+
+function group(items: Item[]): Pipeline[] {
+  const pipelines: Pipeline[] = [];
   let pipeline: Stage[] = [];
   let stage: Stage = { words: [], redirects: [], pipeIn: false };
   let pendingRedir: string | null = null;
+  let parens = 0;
+  let blocks = 0;
+  let before = ';';
+  let clear = true;
   const endStage = (): void => {
     if (stage.words.length > 0 || stage.redirects.length > 0) pipeline.push(stage);
+  };
+  const endPipeline = (after: string): void => {
+    if (pipeline.length > 0) {
+      const first = pipeline[0]?.words[0] ?? '';
+      const plain = clear && before === ';' && PLAIN_AFTER.has(after) && pipeline.length === 1 && !RESERVED.has(first) && !BLOCK_OPENS.has(first);
+      pipelines.push({ stages: pipeline, plain });
+    }
+    pipeline = [];
   };
   for (const it of items) {
     if (it.t === 'w') {
@@ -475,6 +524,10 @@ function group(items: Item[]): Stage[][] {
         stage.redirects.push({ op: pendingRedir, target: it.v });
         pendingRedir = null;
       } else {
+        if (stage.words.every((w) => RESERVED.has(w) || BLOCK_OPENS.has(w))) {
+          if (BLOCK_OPENS.has(it.v)) blocks++;
+          else if (BLOCK_CLOSES.has(it.v)) blocks--;
+        }
         stage.words.push(it.v);
       }
     } else if (it.t === 'redir') {
@@ -484,13 +537,16 @@ function group(items: Item[]): Stage[][] {
       stage = { words: [], redirects: [], pipeIn: true };
     } else {
       endStage();
-      if (pipeline.length > 0) pipelines.push(pipeline);
-      pipeline = [];
+      endPipeline(it.v);
+      if (it.v === '(') parens++;
+      else if (it.v === ')') parens--;
+      before = it.v;
+      clear = parens === 0 && blocks === 0;
       stage = { words: [], redirects: [], pipeIn: false };
     }
   }
   endStage();
-  if (pipeline.length > 0) pipelines.push(pipeline);
+  endPipeline('end');
   return pipelines;
 }
 
@@ -519,14 +575,16 @@ export function openmoralsSubcommand(args: readonly string[]): string | undefine
 
 /**
  * Whether a word is built when the shell runs it, so its text here is not what the program gets (0.64.0): it holds a
- * command substitution or a backtick, or a variable the parser could not resolve from an assignment earlier in the line
- * (`$X`, `${X}` and the special ones for POSIX shells; `$x`, `${x}` and `$(...)` for PowerShell; `%X%`, `!X!` and a
- * batch argument for cmd).
+ * command substitution or a backtick, or a variable left as written (`$X`, `${X}` and the special ones for POSIX
+ * shells; `$x`, `${x}` and `$(...)` for PowerShell; `%X%`, `!X!` and a batch argument for cmd). Since 0.67.0 also a
+ * file-name pattern or a brace (`appro?e`, `[a]pprove`, `ap*`, `appr{o,}ve`, `{a..b}`) for POSIX shells, a
+ * parenthesised value or a splat (`('ap'+'prove')`, `@a`, `@(...)`) for PowerShell, and a `for` variable (`%i`,
+ * `%%i`) for cmd.
  */
 export function builtAtRunTime(word: string, shell: ShellKind): boolean {
-  if (shell === 'cmd') return /%[^%\s]+%|![^!\s]+!|%~?[0-9*]/.test(word);
-  if (shell === 'powershell') return /\$[A-Za-z_{(?^$]/.test(word);
-  return /\$[A-Za-z_{(0-9@*#?$!-]|`/.test(word);
+  if (shell === 'cmd') return /%[^%\s]+%|![^!\s]+!|%~?[0-9*]|%%?~?[A-Za-z]/.test(word);
+  if (shell === 'powershell') return /\$[A-Za-z_{(?^$]|^[(@]|@\(/.test(word);
+  return /\$[A-Za-z_{(0-9@*#?$!-]|`|[*?[]|\{[^{}]*(,|\.\.)[^{}]*\}/.test(word);
 }
 
 const OM_PACKAGE_RUNNERS = new Set(['npx', 'bunx', 'pnpx']);
@@ -586,6 +644,57 @@ interface Ctx {
   aliases: Map<string, string>;
   out: SimpleCommand[];
   opaque: string[];
+  /** Set for `parseSettled` (0.67.0): the variables read as their value are only the settled ones, per shell text. */
+  settled?: Settled;
+}
+
+interface Settled {
+  /** The whole line, where every naming of a variable is counted. */
+  text: string;
+  /** The line holds something that can set a variable without naming it, so no variable is settled. */
+  poisoned: boolean;
+  /** The settled variables of the shell text being read. */
+  vars: Map<string, string>;
+}
+
+/** Commands and forms that set a variable, or run text that may, possibly by a name built at run time (0.67.0). */
+const SETS_VARIABLES = /(?<![\w$-])(?:eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|enable|trap|vared|integer|float|zparseopts|IFS)(?![\w-])|\bprintf\b[^;&|\n]*\s-v|<<|(?:^|[;&|({`\n])\s*\.\s/;
+
+/** Variables the shell sets itself, or whose value changes how a line is read. */
+const SHELL_VARIABLES = new Set(['RANDOM', 'SRANDOM', 'SECONDS', 'LINENO', 'EPOCHSECONDS', 'EPOCHREALTIME', 'BASHPID', 'HISTCMD', 'PPID', 'UID', 'EUID', 'PWD', 'OLDPWD', 'GROUPS', 'FUNCNAME', 'SHLVL', 'REPLY', 'OPTARG', 'OPTIND', 'IFS', 'BASH_COMMAND', 'BASH_SUBSHELL', 'BASH_REMATCH', 'COLUMNS', 'LINES', 'path', 'argv', 'status', 'pipestatus']);
+
+/** A value the shell passes on as one word, unchanged, when the variable is used unquoted. */
+const SETTLED_VALUE = /^[A-Za-z0-9_.,:@%+=/-]+$/;
+
+/** How many times a line names a variable other than by reading it as `$NAME` or `${NAME}`. */
+function namings(text: string, name: string): number {
+  let n = 0;
+  for (const m of text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'g'))) {
+    const i = m.index;
+    if (text.charAt(i - 1) === '$') continue;
+    if (text.slice(i - 2, i) === '${' && text.charAt(i + name.length) === '}') continue;
+    n++;
+  }
+  return n;
+}
+
+/**
+ * Records the variables a pipeline settles (0.67.0): a plain pipeline of assignments only, each the one naming of its
+ * variable in the whole line, to a value the shell passes on as one unchanged word, in a line with nothing that can set
+ * a variable without naming it.
+ */
+function settle(p: Pipeline, st: Settled): void {
+  const words = p.stages[0]?.words ?? [];
+  if (!p.plain || st.poisoned || words.length === 0) return;
+  const pairs: [string, string][] = [];
+  for (const w of words) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w);
+    if (m === null) return;
+    pairs.push([m[1] ?? '', m[2] ?? '']);
+  }
+  for (const [name, value] of pairs) {
+    if (!SHELL_VARIABLES.has(name) && SETTLED_VALUE.test(value) && namings(st.text, name) === 1) st.vars.set(name, value);
+  }
 }
 
 function expandVars(w: string, vars: Map<string, string>): string {
@@ -624,18 +733,24 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
   const lexed = lex(text, shell);
   for (const o of lexed.opaque) ctx.opaque.push(o);
   for (const inner of lexed.nested) parseInto(inner, shell, ctx, false, via);
+  // Settled variables belong to one shell text: another shell, a subshell or a substitution starts with none (0.67.0).
+  const outer = ctx.settled?.vars;
+  if (ctx.settled !== undefined) ctx.settled.vars = new Map<string, string>();
   for (const pipeline of group(lexed.items)) {
     const before: SimpleCommand[] = [];
     let prevMain = -1;
-    for (const stage of pipeline) {
+    for (const stage of pipeline.stages) {
       const start = ctx.out.length;
-      handleStage(stage.words.map((w) => expandVars(w, ctx.vars)).flatMap((w) => (shell === 'posix' ? shellSplit(w) : [w])), stage.redirects, stage.pipeIn, shell, ctx, bulk, via, before);
+      const vars = ctx.settled !== undefined ? ctx.settled.vars : ctx.vars;
+      handleStage(stage.words.map((w) => expandVars(w, vars)).flatMap((w) => (shell === 'posix' ? shellSplit(w) : [w])), stage.redirects, stage.pipeIn, shell, ctx, bulk, via, before);
       for (const c of ctx.out.slice(start)) before.push(c);
       // An inner pipeline set its own; what is left reads this pipe.
       if (stage.pipeIn) for (let k = start; k < ctx.out.length; k++) if (ctx.out[k]?.pipeIn === true && ctx.out[k]?.pipeFrom === undefined) (ctx.out[k] as SimpleCommand).pipeFrom = prevMain;
       prevMain = stageMain(ctx.out, start);
     }
+    if (ctx.settled !== undefined && shell === 'posix') settle(pipeline, ctx.settled);
   }
+  if (ctx.settled !== undefined && outer !== undefined) ctx.settled.vars = outer;
   ctx.depth--;
 }
 
@@ -692,6 +807,15 @@ function handleStage(
     const name = cmdName(first);
     if (RESERVED.has(name) && shell === 'posix') {
       words = words.slice(1);
+      continue;
+    }
+    // cmd runs the command after `do` (of a `for`), after `else`, and after the condition of an `if` (0.67.0).
+    if (shell === 'cmd' && (name === 'do' || name === 'else')) {
+      words = words.slice(1);
+      continue;
+    }
+    if (shell === 'cmd' && name === 'if') {
+      words = words.slice(cmdIfCondition(words));
       continue;
     }
     if (name === 'for' || name === 'select' || name === 'case') {
@@ -783,6 +907,30 @@ function handleStage(
       emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
       return;
     }
+    // Programs that run a command in a terminal session or a pseudo-terminal of their own (0.67.0): tmux, screen,
+    // expect and socat. What they run is judged as if written alone; the program itself is still listed with all its
+    // words. A form not read here leaves only that listing, and the self-protect guard asks when its words name
+    // openmorals.
+    if (shell === 'posix' && SESSION_RUNNERS.has(name)) {
+      const read = name === 'tmux' ? tmuxCommands(words) : name === 'screen' ? screenCommand(words) : name === 'expect' ? expectCommands(words) : socatCommands(words);
+      for (const text of read.texts) parseInto(text, 'posix', ctx, bulk, via.concat(name));
+      for (const argv of read.argvs) handleStage(argv, [], pipeIn, shell, ctx, bulk, via.concat(name), earlier);
+      emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
+      return;
+    }
+    // PowerShell's Start-Process (and its aliases) starts a program with the arguments it is given (0.67.0).
+    if (shell === 'powershell' && (name === 'start-process' || name === 'saps' || name === 'start')) {
+      const argv = startProcessArgv(words);
+      if (argv !== null) handleStage(argv, [], pipeIn, shell, ctx, bulk, via.concat(name), earlier);
+      emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
+      return;
+    }
+    // `source <(...)` and `. <(...)` run what the inner command prints; it is read when that is a printer (0.67.0).
+    if (shell === 'posix' && (name === 'source' || name === '.') && (words[1] ?? '').startsWith('<(')) {
+      readSubstitutedScript(words[1] ?? '', ctx, bulk, via.concat(name));
+      emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
+      return;
+    }
     if (name === 'nice' || name === 'ionice' || name === 'stdbuf' || name === 'caffeinate' || name === 'watch' || name === 'chrt' || name === 'taskset') {
       via.push(name);
       words = words.slice(skipOptions(words, 1, new Set(['-n', '-c', '-p', '-t', '-w', '-o', '-e', '-i', '--adjustment', '--interval'])));
@@ -804,7 +952,11 @@ function handleStage(
     if (name === 'xargs' || name === 'parallel') {
       via.push(name);
       bulk = true;
-      const i = skipOptions(words, 1, new Set(['-I', '-L', '-n', '-P', '-d', '-E', '-s', '-a', '--max-args', '--max-procs', '--delimiter', '-j', '--jobs']));
+      const i = skipOptions(words, 1, new Set(['-I', '-J', '-L', '-n', '-P', '-d', '-E', '-s', '-a', '--max-args', '--max-procs', '--delimiter', '-j', '--jobs']));
+      // The string xargs replaces with each word it reads (0.67.0), kept in `via` so a guard can tell which words of
+      // the command are filled in at run time: `-I R`, `-IR`, `-J R` (BSD), `-i` and `--replace` (`{}` unless given).
+      const replace = name === 'parallel' ? '{' : xargsReplace(words.slice(1, i));
+      if (replace !== null) via.push(`${name} -I ${replace}`);
       words = words.slice(i);
       const sep = words.indexOf(':::');
       if (sep !== -1) words = words.slice(0, sep);
@@ -923,6 +1075,9 @@ function handleStage(
         parseInto(script, 'posix', ctx, bulk, via.concat(name));
       } else if (i >= words.length && pipeIn) {
         inspectPipedScript(earlier, 'posix', ctx, bulk, via.concat(name));
+      } else if ((words[i] ?? '').startsWith('<(')) {
+        // a shell reading the output of a process substitution as its script (0.67.0), read as a pipe into it is
+        readSubstitutedScript(words[i] ?? '', ctx, bulk, via.concat(name));
       }
       emit(ctx, name, words.slice(1), redirects, shell, pipeIn, bulk, via);
       return;
@@ -1002,7 +1157,7 @@ function handleStage(
       }
     }
   }
-  if (name.includes('$') || name.includes('`')) {
+  if (name.includes('$') || name.includes('`') || (shell === 'powershell' && /^@?\(/.test(words[0] ?? ''))) {
     ctx.opaque.push(`the command name is computed at run time (${words[0] ?? ''})`);
   }
   emit(ctx, name, args, redirects, shell, pipeIn, bulk, via);
@@ -1112,6 +1267,256 @@ function scriptCommand(words: readonly string[]): { texts: string[]; argvs: stri
   return { texts, argvs };
 }
 
+/** cmd's `if [/i] [not] <condition> <command>`: the index of the first word of the command (0.67.0). */
+function cmdIfCondition(words: readonly string[]): number {
+  let i = 1;
+  if (/^\/i$/i.test(words[i] ?? '')) i++;
+  if (/^not$/i.test(words[i] ?? '')) i++;
+  const w = (words[i] ?? '').toLowerCase();
+  if (w === 'exist' || w === 'errorlevel' || w === 'defined' || w === 'cmdextversion') return i + 2;
+  if (/^(==|equ|neq|lss|leq|gtr|geq)$/i.test(words[i + 1] ?? '')) return i + 3;
+  return i + 1;
+}
+
+/** The string xargs replaces in the command's words (0.67.0), from its options, or null when it only appends. */
+function xargsReplace(options: readonly string[]): string | null {
+  for (let k = 0; k < options.length; k++) {
+    const o = options[k] ?? '';
+    if (o === '-I' || o === '-J') return options[k + 1] ?? '{}';
+    if (/^-[IJ]./.test(o)) return o.slice(2);
+    if (o === '-i' || o === '--replace') return '{}';
+    if (o.startsWith('-i')) return o.slice(2);
+    if (o.startsWith('--replace=')) return o.slice('--replace='.length);
+  }
+  return null;
+}
+
+/** Programs read as running a command in a session or pseudo-terminal of their own (0.67.0). */
+const SESSION_RUNNERS = new Set(['tmux', 'screen', 'expect', 'socat']);
+
+interface WrapperRead {
+  /** Shell text the program runs. */
+  texts: string[];
+  /** Programs with their arguments the program starts directly. */
+  argvs: string[][];
+}
+
+/** tmux's commands, by full name, with their short options that take a value (from the tmux manual, 0.67.0). */
+const TMUX_VALUES: Readonly<Record<string, string>> = {
+  'new-session': 'cefFnstxy',
+  'new-window': 'ceFnt',
+  'split-window': 'ceFlpt',
+  'respawn-pane': 'cet',
+  'respawn-window': 'cet',
+  'run-shell': 'cdt',
+  'display-popup': 'bcdehsStTwxy',
+  'pipe-pane': 't',
+  'if-shell': 't',
+  'send-keys': 'cNt',
+};
+const TMUX_ALIASES: Readonly<Record<string, string>> = { new: 'new-session', neww: 'new-window', splitw: 'split-window', respawnp: 'respawn-pane', respawnw: 'respawn-window', run: 'run-shell', popup: 'display-popup', pipep: 'pipe-pane', if: 'if-shell', send: 'send-keys' };
+/** Key names send-keys reads as keys, not as text to type. */
+const TMUX_KEY = /^(Enter|KPEnter|Escape|Tab|BTab|Space|BSpace|Up|Down|Left|Right|Home|End|NPage|PPage|PageUp|PageDown|PgUp|PgDn|IC|DC|F\d{1,2}|[CMS]-.+|\^.)$/i;
+
+/**
+ * The commands a tmux line runs (0.67.0): the shell command of new-session, new-window, split-window, respawn-pane,
+ * respawn-window, display-popup, run-shell, pipe-pane and if-shell, the text send-keys types (key names left out), and
+ * the shell command of the global `-c`. Commands joined by ";" are each read.
+ */
+function tmuxCommands(words: readonly string[]): WrapperRead {
+  const texts: string[] = [];
+  let i = 1;
+  while (i < words.length) {
+    const w = words[i] ?? '';
+    if (w === '--') {
+      i++;
+      break;
+    }
+    if (!w.startsWith('-') || w === '-') break;
+    let step = 1;
+    for (let k = 1; k < w.length; k++) {
+      const c = w.charAt(k);
+      if (!'LSfTc'.includes(c)) continue;
+      const attached = w.slice(k + 1);
+      const value = attached !== '' ? attached : words[i + 1];
+      if (attached === '') step = 2;
+      if (c === 'c' && value !== undefined) texts.push(value);
+      break;
+    }
+    i += step;
+  }
+  const rest = words.slice(i);
+  const commands: string[][] = [[]];
+  for (const w of rest) {
+    if (w === ';') commands.push([]);
+    else commands[commands.length - 1]?.push(w);
+  }
+  for (const cmd of commands) {
+    const full = TMUX_ALIASES[cmd[0] ?? ''] ?? cmd[0] ?? '';
+    const values = TMUX_VALUES[full];
+    if (values === undefined) continue;
+    const flags = new Set<string>();
+    let j = 1;
+    while (j < cmd.length) {
+      const w = cmd[j] ?? '';
+      if (w === '--') {
+        j++;
+        break;
+      }
+      if (!w.startsWith('-') || w === '-') break;
+      let step = 1;
+      for (let k = 1; k < w.length; k++) {
+        const c = w.charAt(k);
+        flags.add(c);
+        if (!values.includes(c)) continue;
+        if (k === w.length - 1) step = 2;
+        break;
+      }
+      j += step;
+    }
+    const args = cmd.slice(j);
+    if (args.length === 0) continue;
+    if (full === 'send-keys') {
+      if (!flags.has('H') && !flags.has('X')) texts.push(args.filter((a) => flags.has('l') || !TMUX_KEY.test(a)).join(' '));
+    } else if (full === 'run-shell') {
+      if (!flags.has('C')) texts.push(args[0] ?? '');
+    } else if (full === 'if-shell') {
+      if (!flags.has('F')) texts.push(args[0] ?? '');
+    } else if (full === 'pipe-pane') {
+      texts.push(args[0] ?? '');
+    } else {
+      texts.push(args.join(' '));
+    }
+  }
+  return { texts, argvs: [] };
+}
+
+/**
+ * The command a screen line runs (0.67.0): the program and its arguments after the options (`screen -dm cmd ...`),
+ * unless the line only reattaches or lists; the text `-X stuff` types; and the program `-X screen` starts.
+ */
+function screenCommand(words: readonly string[]): WrapperRead {
+  let i = 1;
+  let attach = false;
+  while (i < words.length) {
+    const w = words[i] ?? '';
+    if (!w.startsWith('-') || w === '-') break;
+    if (w === '-X') {
+      const rest = words.slice(i + 1);
+      if (rest[0] === 'stuff') return { texts: [rest.slice(1).join(' ').replace(/\\n|\\r|\^M|\^J/g, '\n')], argvs: [] };
+      if (rest[0] === 'screen') return { texts: [], argvs: rest.length > 1 ? [rest.slice(1)] : [] };
+      return { texts: [], argvs: [] };
+    }
+    if (['-ls', '-list', '-wipe', '-version', '-help', '-v', '-Q'].includes(w)) return { texts: [], argvs: [] };
+    if (w === '-Logfile') {
+      i += 2;
+      continue;
+    }
+    let step = 1;
+    for (let k = 1; k < w.length; k++) {
+      const c = w.charAt(k);
+      if ('rRx'.includes(c)) attach = true;
+      if (!'cehpSstT'.includes(c)) continue;
+      if (k === w.length - 1) step = 2;
+      break;
+    }
+    i += step;
+  }
+  const argv = words.slice(i);
+  return { texts: [], argvs: !attach && argv.length > 0 ? [argv] : [] };
+}
+
+/**
+ * What an expect line runs (0.67.0): in the script of each `-c`, the program of every `spawn` (past its options), and
+ * the command of every `exec` and `system`; Tcl's braces are read as quotes. A script file is not read.
+ */
+function expectCommands(words: readonly string[]): WrapperRead {
+  const texts: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i] ?? '';
+    if (!w.startsWith('-')) break;
+    if (w !== '-c') continue;
+    const script = (words[i + 1] ?? '').replace(/[{}]/g, "'");
+    i++;
+    for (const line of script.split(/[;\n]/)) {
+      const m = /^\s*(spawn|exec|system)\s+(.*)$/s.exec(line);
+      if (m === null) continue;
+      let body = m[2] ?? '';
+      if (m[1] === 'spawn') body = body.replace(/^(?:\s*-(?:noecho|console|nottycopy|nottyinit|pty|open|leaveopen)\b|\s*-ignore\s+\S+)*/, '');
+      texts.push(body);
+    }
+  }
+  return { texts, argvs: [] };
+}
+
+/** What a socat line runs (0.67.0): the program of an `EXEC:` address and the shell command of a `SYSTEM:` one. */
+function socatCommands(words: readonly string[]): WrapperRead {
+  const texts: string[] = [];
+  const argvs: string[][] = [];
+  for (const w of words.slice(1)) {
+    const m = /^(exec|system):([^,]*)/i.exec(w);
+    if (m === null) continue;
+    const body = m[2] ?? '';
+    if ((m[1] ?? '').toLowerCase() === 'system') texts.push(body);
+    else {
+      const argv = body.split(/\s+/).filter((x) => x !== '');
+      if (argv.length > 0) argvs.push(argv);
+    }
+  }
+  return { texts, argvs };
+}
+
+/** Start-Process's parameters that take a value (any unique prefix is accepted, as PowerShell does). */
+const START_PROCESS_VALUES = ['filepath', 'argumentlist', 'args', 'workingdirectory', 'verb', 'windowstyle', 'credential', 'redirectstandardinput', 'redirectstandardoutput', 'redirectstandarderror', 'environment'];
+const START_PROCESS_SWITCHES = ['wait', 'passthru', 'nonewwindow', 'loaduserprofile', 'usenewenvironment', 'whatif', 'confirm'];
+
+/**
+ * The program and arguments a Start-Process line starts (0.67.0): `-FilePath` or the first positional word, with the
+ * words of `-ArgumentList` (or the second positional word) split at commas and spaces, as the program's command line
+ * is split. Null when no program is named.
+ */
+function startProcessArgv(words: readonly string[]): string[] | null {
+  let file: string | undefined;
+  const args: string[] = [];
+  const positional: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i] ?? '';
+    if (!w.startsWith('-') || w.length < 2) {
+      positional.push(w);
+      continue;
+    }
+    const bare = w.slice(1).toLowerCase().replace(/:.*$/, '');
+    const attached = w.includes(':') ? w.slice(w.indexOf(':') + 1) : undefined;
+    const hits = START_PROCESS_VALUES.filter((p) => p.startsWith(bare));
+    const exact = START_PROCESS_VALUES.includes(bare) ? bare : hits.length === 1 ? hits[0] : undefined;
+    if (exact === undefined) {
+      if (!START_PROCESS_SWITCHES.some((p) => p.startsWith(bare))) positional.push(w);
+      continue;
+    }
+    const value = attached ?? words[i + 1];
+    if (attached === undefined) i++;
+    if (value === undefined) continue;
+    if (exact === 'filepath') file = value;
+    else if (exact === 'argumentlist' || exact === 'args') args.push(value);
+  }
+  if (file === undefined) file = positional.shift();
+  if (args.length === 0 && positional.length > 0) args.push(...positional);
+  if (file === undefined) return null;
+  return [file, ...args.flatMap((a) => a.split(/[\s,]+/)).filter((a) => a !== '')];
+}
+
+/**
+ * The script a shell reads from a process substitution, `bash <(...)` or `source <(...)` (0.67.0): read as the text the
+ * inner command prints when it is a printer. Any other inner command is left to the guards that judge it.
+ */
+function readSubstitutedScript(word: string, ctx: Ctx, bulk: boolean, via: string[]): void {
+  const inner = word.slice(2, word.endsWith(')') ? -1 : undefined);
+  const scratch: Ctx = { ...ctx, out: [], opaque: [] };
+  parseInto(inner, 'posix', scratch, bulk, []);
+  const sources = scratch.out.filter((c) => !c.via.some((v) => v === 'find'));
+  if (sources.length > 0 && sources.every((c) => PRINTERS.has(c.name))) inspectPipedScript(sources, 'posix', ctx, bulk, via);
+}
+
 const INTERPRETERS = new Set(['python', 'python3', 'py', 'node', 'nodejs', 'perl', 'ruby', 'php', 'bun', 'deno', 'lua', 'Rscript', 'osascript']);
 
 const PRINTERS = new Set(['echo', 'printf', 'write-output', 'write-host', 'print']);
@@ -1134,6 +1539,21 @@ function inspectPipedScript(earlier: SimpleCommand[], shell: ShellKind, ctx: Ctx
 
 export function parseCommand(text: string, shell: ShellKind = 'posix'): ParsedCommand {
   const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [] };
+  parseInto(text, shell, ctx, false, []);
+  return { text, shell, commands: ctx.out, opaque: ctx.opaque };
+}
+
+/**
+ * `parseCommand`, reading a variable as its value only where the line shows the shell uses that value (0.67.0): one
+ * plain assignment earlier in the same shell text, the only time the line names that variable, to a value passed on as
+ * one unchanged word, in a line with nothing that can set a variable without naming it (`eval`, `source`, `declare`,
+ * `export`, `read`, `printf -v`, `IFS` and the like). Every other variable stays as written (`$X`), so a guard can see
+ * the word is built at run time. PowerShell variables always stay as written. For the guards that must not read a
+ * value the shell may not use; `parseCommand` keeps its reading for the rest.
+ */
+export function parseSettled(text: string, shell: ShellKind = 'posix'): ParsedCommand {
+  const settled: Settled = { text, poisoned: SETS_VARIABLES.test(text), vars: new Map<string, string>() };
+  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], settled };
   parseInto(text, shell, ctx, false, []);
   return { text, shell, commands: ctx.out, opaque: ctx.opaque };
 }

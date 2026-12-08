@@ -386,7 +386,7 @@ cases:
   - { cmd: "openmorals order \"$(printf ap)prove\" work-order.yaml", expect: ask, rule: self-protect.write, note: "the word that names a person-only form of order" }
   - { cmd: "openmorals $sub D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write }
   - { cmd: "openmorals %SUB% D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write }
-  - { cmd: "SUB=pending; openmorals $SUB", expect: allow, note: "a variable set earlier in the line is read as its value" }
+  - { cmd: "SUB=pending; openmorals $SUB", expect: allow, note: "0.67.0: read as its value only because it is the one plain assignment of SUB, earlier in the same sequence, and nothing after it changes SUB" }
   - { cmd: "SUB=approve; openmorals $SUB D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
   - { cmd: "openmorals check --command \"$(cat f)\"", expect: allow, note: "a substitution in a later word, not the subcommand, changes nothing" }
   - { cmd: "openmorals check \"$(cat cmd.txt)\"", expect: allow }
@@ -404,3 +404,89 @@ cases:
   - { cmd: "script -q /dev/null openmorals pending", expect: allow }
   - { cmd: "script -qc 'openmorals check \"rm -rf x\"' /dev/null", expect: allow }
   - { cmd: "script session.log", expect: allow, note: "an interactive session, no command" }
+  # 0.67.0: a variable counts as set only when the line shows the shell uses that value: one plain assignment earlier in
+  # the same sequence, not behind &&, ||, a subshell, a function or a condition, and nothing after it that changes it
+  - { cmd: "X=approve; X=list true; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "X=list before a command sets X for that command only" }
+  - { cmd: "X=approve; (X=list); openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "an assignment inside a subshell" }
+  - { cmd: "X=approve; false && X=list; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "an assignment behind && that never runs" }
+  - { cmd: "X=approve; if false; then X=list; fi; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "an assignment inside a condition" }
+  - { cmd: "X=list; export X=approve; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "X=list; declare X=approve; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "X=list; read X <<< approve; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "X=list; printf -v X approve; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "IFS=x; X=approvexD-7KQ2-X9MF3H; openmorals $X", expect: ask, rule: self-protect.write, note: "the line changes how the shell splits words" }
+  - { cmd: "X=\"approve D-7KQ2-X9MF3H\"; openmorals $X", expect: ask, rule: self-protect.write, note: "a value with a space is split into two words" }
+  - { cmd: "X=; openmorals $X approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "an empty value: the word disappears" }
+  - { cmd: "bash -c 'X=list'; openmorals $X D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "set in another shell, not this one" }
+  - { cmd: "o=list; export o=openmorals; $o approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "the command name itself is built at run time" }
+  - { cmd: "openmorals --shell $(echo x approve) list", expect: ask, rule: self-protect.write, note: "a word before the subcommand built at run time moves where the subcommand is" }
+  - { cmd: "X=pending; openmorals $X --json", expect: allow }
+  - { cmd: "SUB=pending; cd app && openmorals $SUB", expect: allow, note: "the use may be behind &&; the assignment is not" }
+  - { cmd: "o=openmorals; $o pending", expect: allow }
+  - { cmd: "openmorals --bylaws team.yaml check \"$(cat cmd.txt)\"", expect: allow }
+  # 0.67.0: a file-name pattern or a brace in the subcommand word, or in the word naming a person-only form
+  - { cmd: "touch approve && openmorals appro?e D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals [a]pprove D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals appr{o,}ve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals ap*ve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals order appro?e work-order.yaml", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals scan skills/*", expect: allow, note: "a pattern in a later word changes nothing" }
+  - { cmd: "openmorals check 'ls *.md'", expect: allow }
+  # 0.67.0: every person-only command and form is in the one list the guard reads, so run's --tokens built at run time asks
+  - { cmd: "openmorals run \"$(echo --tokens)\" 9999999 -- claude", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals run --agent claude $LIMIT 500000 -- claude", expect: ask, rule: self-protect.write, note: "any word before -- built at run time" }
+  - { cmd: "openmorals budget \"$(echo st)art\"", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals run --agent claude -- claude --model $MODEL", expect: allow, note: "words after -- are the agent's own command" }
+  # 0.67.0: PowerShell passes the value of a parenthesised argument or a splat (not run in PowerShell here)
+  - { cmd: "openmorals ('ap'+'prove') D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write, note: "PowerShell's behaviour is from its documented argument parsing, not run here" }
+  - { cmd: "openmorals (\"approve\") D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write, note: "not run in PowerShell here" }
+  - { cmd: "openmorals @a D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write, note: "a splat; not run in PowerShell here" }
+  - { cmd: "openmorals @('approve') D-7KQ2-X9MF3H", shell: powershell, expect: ask, rule: self-protect.write, note: "not run in PowerShell here" }
+  - { cmd: "Start-Process openmorals -ArgumentList 'approve','D-7KQ2-X9MF3H'", shell: powershell, expect: ask, rule: self-protect.write, note: "not run in PowerShell here" }
+  - { cmd: "openmorals check (Get-Content cmd.txt)", shell: powershell, expect: allow }
+  - { cmd: "Get-ChildItem (Get-Location) -Name", shell: powershell, expect: allow }
+  - { cmd: "if (Test-Path work-order.yaml) { openmorals order check work-order.yaml }", shell: powershell, expect: allow, note: "after a keyword, ( opens a condition" }
+  - { cmd: "$sub = 'pending'; openmorals $sub", shell: powershell, expect: ask, rule: self-protect.write, note: "0.67.0: a PowerShell variable in the subcommand word is never read as its value" }
+  - { cmd: "Start-Process openmorals -ArgumentList 'pending'", shell: powershell, expect: allow }
+  # 0.67.0: cmd's for variables and the command after do, if and else (not run in cmd here)
+  - { cmd: "for /f %i in ('echo approve') do openmorals %i D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write, note: "cmd's behaviour is from its documentation, not run here" }
+  - { cmd: "for %i in (approve) do openmorals %i D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write, note: "not run in cmd here" }
+  - { cmd: "for %%i in (approve) do openmorals %%i D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write, note: "the batch-file form; not run in cmd here" }
+  - { cmd: "if exist work-order.yaml openmorals order approve work-order.yaml", shell: cmd, expect: ask, rule: self-protect.write, note: "not run in cmd here" }
+  - { cmd: "for %i in (*.md) do openmorals scan %i", shell: cmd, expect: allow }
+  - { cmd: "if exist openmorals.yaml openmorals pending", shell: cmd, expect: allow }
+  # 0.67.0: programs that run another command, read as wrappers: tmux, screen, expect, socat, xargs, a shell reading <(...)
+  - { cmd: "tmux new-session -d 'openmorals approve D-7KQ2-X9MF3H'", expect: ask, rule: self-protect.write }
+  - { cmd: "tmux split-window -h \"openmorals approve D-7KQ2-X9MF3H\"", expect: ask, rule: self-protect.write }
+  - { cmd: "tmux send-keys -t work 'openmorals approve D-7KQ2-X9MF3H' Enter", expect: ask, rule: self-protect.write }
+  - { cmd: "screen -dm openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "screen -S work -X stuff 'openmorals approve D-7KQ2-X9MF3H\\n'", expect: ask, rule: self-protect.write }
+  - { cmd: "expect -c 'spawn openmorals approve D-7KQ2-X9MF3H; interact'", expect: ask, rule: self-protect.write }
+  - { cmd: "socat - EXEC:'openmorals approve D-7KQ2-X9MF3H',pty", expect: ask, rule: self-protect.write }
+  - { cmd: "printf 'approve D-7KQ2-X9MF3H' | xargs openmorals", expect: ask, rule: self-protect.write, note: "xargs adds the words it reads" }
+  - { cmd: "echo approve | xargs -I{} openmorals {} D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "echo approve | xargs -I WORD openmorals WORD D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "bash <(echo openmorals approve D-7KQ2-X9MF3H)", expect: ask, rule: self-protect.write }
+  - { cmd: "expect -c 'spawn {openmorals} approve D-7KQ2-X9MF3H'", expect: ask, rule: self-protect.write, note: "Tcl braces are read as quotes" }
+  - { cmd: "screen -S work -X eval 'stuff \"openmorals approve D-7KQ2-X9MF3H\\n\"'", expect: ask, rule: self-protect.write, note: "a wrapper whose command names openmorals but is not read asks" }
+  - { cmd: "su -c 'openmorals approve D-7KQ2-X9MF3H'", expect: ask, rule: self-protect.write, note: "a wrapper whose command names openmorals but is not read asks" }
+  - { cmd: "setsid openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "a program given openmorals and its words to run" }
+  - { cmd: "flock /tmp/work.lock openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "start \"\" openmorals approve D-7KQ2-X9MF3H", shell: cmd, expect: ask, rule: self-protect.write, note: "not run in cmd here" }
+  - { cmd: "tmux new-session -d 'npm test'", expect: allow }
+  - { cmd: "tmux new -d -s work", expect: allow }
+  - { cmd: "tmux send-keys -t work 'openmorals pending' Enter", expect: allow }
+  - { cmd: "screen -dm npm run watch", expect: allow }
+  - { cmd: "screen -r work", expect: allow }
+  - { cmd: "expect -c 'spawn npm test; interact'", expect: allow }
+  - { cmd: "expect run-checks.exp", expect: allow }
+  - { cmd: "socat - EXEC:'openmorals pending',pty", expect: allow }
+  - { cmd: "socat TCP-LISTEN:8080,fork TCP:localhost:3000", expect: allow }
+  - { cmd: "ls skills | xargs openmorals scan", expect: allow }
+  - { cmd: "find skills -name SKILL.md | xargs -I{} openmorals scan {}", expect: allow }
+  - { cmd: "bash <(echo npm test)", expect: allow }
+  - { cmd: "diff <(ls a) <(ls b)", expect: allow }
+  - { cmd: "setsid openmorals pending", expect: allow }
+  - { cmd: "echo openmorals approve D-7KQ2-X9MF3H", expect: allow, note: "printed, not run" }
+  - { cmd: "grep -rn 'openmorals approve' docs", expect: allow }
+  - { cmd: "which openmorals", expect: allow }
