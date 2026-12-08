@@ -17,6 +17,7 @@ import { TOUCHED_USAGE, touchedCommand } from './audit-touched.js';
 import { formatOversight, type OversightWindow, parseOversightTime, summarizeOversight } from './oversight.js';
 import { effectiveBylaws, findBylaws, loadBylaws, resolveBylaws } from './bylaws.js';
 import { DIFF_CLASS_USAGE, diffClassCommand } from './diffclass/command.js';
+import { LOADS_USAGE, loadsCommand } from './loads-command.js';
 import { DOCTOR_USAGE, doctorCommand, hookStart, joinHookWords, ownCli, ownCommandWords } from './doctor/index.js';
 import { decide } from './engine.js';
 import { APPROVE_USAGE, PENDING_USAGE, REFUSE_USAGE, approveCommand, pendingCommand, refuseCommand } from './defer/command.js';
@@ -147,6 +148,7 @@ const COMMAND_USAGE: Readonly<Record<string, string>> = {
       with its exit code. Refuses with exit code 125, running nothing, when the
       sandbox tool is missing, on Windows, or when no valid plan can be made.`,
   doctor: DOCTOR_USAGE,
+  loads: LOADS_USAGE,
   run: RUN_USAGE,
   validate: `  openmorals validate [FILE]
       Check a bylaws file (default: the one that applies to the current directory).`,
@@ -210,7 +212,7 @@ ${REPLAY_USAGE}`,
       Print the usage of one command, or of all of them. Nothing is read or written.`,
 };
 
-const COMMAND_ORDER = ['check', 'guard', 'scan', 'trash', 'restore', 'purge', 'guidance', 'packs', 'hook', 'init', 'doctor', 'run', 'sandbox', 'validate', 'audit', 'pending', 'approve', 'refuse', 'sessions', 'stop', 'budget', 'eval', 'tests', 'diff-class', 'order', 'help'] as const;
+const COMMAND_ORDER = ['check', 'guard', 'scan', 'trash', 'restore', 'purge', 'guidance', 'packs', 'hook', 'init', 'doctor', 'loads', 'run', 'sandbox', 'validate', 'audit', 'pending', 'approve', 'refuse', 'sessions', 'stop', 'budget', 'eval', 'tests', 'diff-class', 'order', 'help'] as const;
 
 const HELP = `openmorals ${VERSION}: ask before an AI agent deletes, force-pushes, leaks a secret or overspends.
 
@@ -1162,6 +1164,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'tests') return cmdTests(argv.slice(1));
   if (argv[0] === 'diff-class') return cmdDiffClass(argv.slice(1));
   if (argv[0] === 'doctor') return printed(doctorCommand(argv.slice(1), { env: process.env, cwd: process.cwd() }));
+  if (argv[0] === 'loads') return printed(loadsCommand(argv.slice(1), { cwd: process.cwd(), home: homedir() }));
   if (argv[0] === 'audit' && argv[1] === 'sample') return cmdAuditSub(argv.slice(2));
   if (argv[0] === 'audit' && argv[1] === 'handoffs') return cmdAuditSub(argv.slice(2), handoffsCommand);
   if (argv[0] === 'audit' && argv[1] === 'touched') return cmdAuditSub(argv.slice(2), touchedCommand);

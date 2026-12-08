@@ -1,0 +1,534 @@
+/**
+ * What each coding agent reads from disk, as its own documentation says: the instruction files it loads, the folders it
+ * loads skills, sub-agents and commands from, and the folders it keeps its own memory in. One table, read by two
+ * things: the learn guard (which files teach later sessions; `src/guards/learn.ts` keeps no folder list of its own)
+ * and `openmorals loads` (what would load here; Preview, 0.66.0).
+ *
+ * Each row is a claim about someone else's software that can go out of date: `sources` names the pages it was taken
+ * from, `read` the day they were read, and `live` whether a live run of that agent has checked it. No row has been
+ * checked in a live run.
+ *
+ * Paths are relative: to the project folder for level `project`, to the home folder for level `user`. In an
+ * instruction path a last part of `*` or `*.ext` means the files directly in that folder, and a `**` part means any
+ * depth below. In a memory path a `*` part is any one folder.
+ */
+
+export type FolderLevel = 'project' | 'user';
+
+export interface InstructionGroup {
+  level: FolderLevel;
+  /** `all`: every file found is read. `first`: only the first one found, in this order. */
+  mode: 'all' | 'first';
+  paths: readonly string[];
+  /** The group is not read when one of these files is at the same level. */
+  unless?: readonly string[];
+  /** An `unless` file that names a skipped file in an `@path` import reads it after all. */
+  importReads?: boolean;
+}
+
+export interface MemoryPlace {
+  level: FolderLevel;
+  path: string;
+  /** The place is one file, not a folder. */
+  file?: boolean;
+  /**
+   * The learn guard counts a file under any folder named like the last part, anywhere below a folder named like the
+   * first part (so `.claude/projects/*\/memory` also covers `.claude/x/memory`). Without it the path must appear whole.
+   */
+  below?: boolean;
+}
+
+export interface AgentFolders {
+  /** The same id as in the hook capability table where the agent is in both. */
+  id: string;
+  name: string;
+  /** The instruction files `loads` looks for. */
+  instructions: readonly InstructionGroup[];
+  /** Skill folders, each a folder of `<name>/SKILL.md`. `loads` lists them; the learn guard treats a file in one as a skill. */
+  projectSkills: readonly string[];
+  userSkills: readonly string[];
+  /** Sub-agent, command and other skill folders. The learn guard treats a file in one as a skill; `loads` does not list them. */
+  agentFolders: readonly string[];
+  /** System-wide skill folders, as full paths. The learn guard matches them from the root only; `loads` does not list them. */
+  systemSkills?: readonly string[];
+  /** Memory the agent writes for itself. `loads` lists the files by name and size and never opens them. */
+  memory: readonly MemoryPlace[];
+  /** File names the learn guard treats as this agent's instructions wherever they sit, in any letter case. */
+  learnNames: readonly string[];
+  /** Folders whose files the learn guard treats as this agent's instructions (rules; prompts and output styles it loads when chosen). */
+  learnRuleFolders: readonly string[];
+  /**
+   * The agent keeps its own files below this folder, or below `<folder>-<profile>`. The learn guard matches the last
+   * part of each of this row's skill, sub-agent and memory paths that start with it anywhere below it, since those
+   * folders have bare names (`skills`, `memory`) that would match too much elsewhere.
+   */
+  ownFolder?: string;
+  /** The pages the row was taken from. */
+  sources: readonly string[];
+  /** The day those pages were read, YYYY-MM-DD. */
+  read: string;
+  /** Whether a live run of the agent has checked the row. */
+  live: boolean;
+  /** What the row leaves out or cannot say. */
+  note?: string;
+}
+
+const READ = '2026-12-08';
+
+export const AGENT_FOLDERS: readonly AgentFolders[] = [
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md', '.claude/rules/**/*.md'] },
+      { level: 'project', mode: 'all', paths: ['AGENTS.md'], unless: ['CLAUDE.md', 'CLAUDE.local.md'], importReads: true },
+      { level: 'user', mode: 'all', paths: ['.claude/CLAUDE.md', '.claude/rules/**/*.md'] },
+    ],
+    projectSkills: ['.claude/skills'],
+    userSkills: ['.claude/skills'],
+    agentFolders: ['.claude/agents', '.claude/commands'],
+    memory: [
+      { level: 'user', path: '.claude/projects/*/memory', below: true },
+      { level: 'user', path: '.claude/agent-memory', below: true },
+      { level: 'project', path: '.claude/agent-memory', below: true },
+    ],
+    learnNames: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'MEMORY.md'],
+    learnRuleFolders: ['.claude/rules', '.claude/output-styles'],
+    sources: ['https://code.claude.com/docs/en/memory.md', 'https://code.claude.com/docs/en/skills.md', 'https://code.claude.com/docs/en/sub-agents.md', 'https://code.claude.com/docs/en/output-styles.md'],
+    read: READ,
+    live: false,
+    note: 'AGENTS.md is read only when no CLAUDE.md or CLAUDE.local.md is there, unless one of them imports it. The MEMORY.md in its memory folder is loaded at the start of a session.',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    instructions: [
+      { level: 'project', mode: 'first', paths: ['AGENTS.override.md', 'AGENTS.md'] },
+      { level: 'user', mode: 'first', paths: ['.codex/AGENTS.override.md', '.codex/AGENTS.md'] },
+    ],
+    projectSkills: ['.agents/skills'],
+    userSkills: ['.agents/skills'],
+    agentFolders: ['.codex/agents'],
+    systemSkills: ['/etc/codex/skills'],
+    memory: [
+      { level: 'user', path: '.codex/memories' },
+      { level: 'user', path: '.codex/memories_v2' },
+    ],
+    learnNames: ['AGENTS.md', 'AGENTS.override.md'],
+    learnRuleFolders: [],
+    sources: ['https://learn.chatgpt.com/docs/agent-configuration/agents-md.md', 'https://learn.chatgpt.com/docs/build-skills.md', 'https://learn.chatgpt.com/docs/customization/memories.md', 'https://learn.chatgpt.com/docs/agent-configuration/subagents.md'],
+    read: READ,
+    live: false,
+    note: 'User files are shown under ~/.codex, the default when CODEX_HOME is not set. The system skills folder /etc/codex/skills is not listed.',
+  },
+  {
+    id: 'gemini-cli',
+    name: 'Gemini CLI',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['GEMINI.md'] },
+      { level: 'user', mode: 'all', paths: ['.gemini/GEMINI.md'] },
+    ],
+    projectSkills: ['.gemini/skills', '.agents/skills'],
+    userSkills: ['.gemini/skills', '.agents/skills'],
+    agentFolders: ['.gemini/agents', '.gemini/commands'],
+    memory: [],
+    learnNames: ['GEMINI.md'],
+    learnRuleFolders: [],
+    sources: ['https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/gemini-md.md', 'https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/skills.md', 'https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/memory.md', 'https://geminicli.com/docs/extensions/reference.md'],
+    read: READ,
+    live: false,
+    note: 'AGENTS.md is read only when its context.fileName setting names it. Where it keeps its private memory was not found.',
+  },
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    instructions: [{ level: 'project', mode: 'all', paths: ['AGENTS.md', '.cursor/rules/**/*.mdc'] }],
+    projectSkills: ['.agents/skills', '.cursor/skills', '.claude/skills', '.codex/skills'],
+    userSkills: ['.agents/skills', '.cursor/skills', '.claude/skills', '.codex/skills'],
+    agentFolders: ['.cursor/agents'],
+    memory: [],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: ['.cursor/rules'],
+    sources: ['https://docs.grok.com/build/agents-window/rules.md', 'https://docs.grok.com/build/agents-window/skills.md', 'https://docs.grok.com/build/agents-window/subagents.md'],
+    read: READ,
+    live: false,
+    note: 'User rules are kept in its settings, not in a file.',
+  },
+  {
+    id: 'grok-build',
+    name: 'Grok Build',
+    instructions: [{ level: 'project', mode: 'all', paths: ['AGENTS.md', 'Agents.md', 'AGENT.md', 'CLAUDE.md', 'Claude.md', 'CLAUDE.local.md', '.grok/rules/*.md', '.claude/rules/*.md', '.cursor/rules/*.md'] }],
+    projectSkills: ['.grok/skills'],
+    userSkills: ['.grok/skills', '.agents/skills'],
+    agentFolders: ['.grok/agents'],
+    memory: [],
+    learnNames: ['AGENTS.md', 'AGENT.md', 'CLAUDE.md', 'CLAUDE.local.md'],
+    learnRuleFolders: ['.claude/rules', '.cursor/rules'],
+    sources: ['https://docs.grok.com/build/features/project-rules.md', 'https://docs.grok.com/build/features/skills-plugins-marketplaces.md', 'https://docs.grok.com/build/features/subagents.md'],
+    read: READ,
+    live: false,
+    note: "Its page says it also reads Claude Code's skills without naming the folders, so they are not listed. Its files under ~/.grok are not named either.",
+  },
+  {
+    id: 'devin',
+    name: 'Devin (formerly Windsurf)',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['AGENTS.md', 'AGENTS.local.md', 'AGENT.md', '.devin/rules/*.md', '.devin/global_rules.md', '.windsurf/rules/*.md', '.windsurf/global_rules.md', '.windsurfrules'] },
+      { level: 'user', mode: 'all', paths: ['.devin/rules/*.md', '.devin/global_rules.md'] },
+    ],
+    projectSkills: ['.devin/skills', '.agents/skills', '.windsurf/skills', '.claude/skills', '.github/skills', '.codex/skills', '.kiro/skills'],
+    userSkills: ['.config/devin/skills', '.agents/skills', '.copilot/skills', '.codex/skills', '.kiro/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md', 'AGENT.md', '.windsurfrules'],
+    learnRuleFolders: ['.windsurf/rules'],
+    sources: ['https://docs.devin.ai/desktop/devin-local/customizations', 'https://docs.devin.ai/cli/reference/configuration/read-config-from.md'],
+    read: READ,
+    live: false,
+    note: 'Each folder it imports from another agent can be switched off with read_config_from.',
+  },
+  {
+    id: 'copilot-cli',
+    name: 'GitHub Copilot',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['.github/copilot-instructions.md', '.github/instructions/**/*.instructions.md', 'AGENTS.md', 'CLAUDE.md', '.claude/CLAUDE.md', 'GEMINI.md'] },
+      { level: 'user', mode: 'all', paths: ['.copilot/copilot-instructions.md', '.copilot/instructions/**/*.instructions.md'] },
+    ],
+    projectSkills: ['.github/skills', '.claude/skills', '.agents/skills'],
+    userSkills: ['.copilot/skills', '.agents/skills'],
+    agentFolders: ['.github/agents', '.copilot/agents'],
+    memory: [],
+    learnNames: ['copilot-instructions.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md'],
+    learnRuleFolders: ['.github/instructions', '.github/prompts'],
+    sources: ['https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions', 'https://docs.github.com/en/copilot/concepts/agents/about-agent-skills', 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli', 'https://code.visualstudio.com/docs/copilot/customization/prompt-files'],
+    read: READ,
+    live: false,
+    note: "Copilot Memory is kept on GitHub's side, not on disk. Prompt files in .github/prompts are read in the editor when chosen, and are not listed.",
+  },
+  {
+    id: 'cline',
+    name: 'Cline',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['.clinerules/*', '.cline/rules/*', '.cursorrules', '.windsurfrules', 'AGENTS.md'] },
+      { level: 'user', mode: 'all', paths: ['.agents/AGENTS.md', 'Documents/Cline/Rules/*', '.cline/rules/*', 'Cline/Rules/*'] },
+    ],
+    projectSkills: ['.cline/skills', '.clinerules/skills', '.claude/skills'],
+    userSkills: ['.cline/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['.cursorrules', '.windsurfrules', 'AGENTS.md'],
+    learnRuleFolders: ['.clinerules'],
+    sources: ['https://docs.cline.bot/customization/cline-rules.md', 'https://docs.cline.bot/customization/skills.md'],
+    read: READ,
+    live: false,
+  },
+  {
+    id: 'roo-code',
+    name: 'Roo Code',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['.roo/rules/*'] },
+      { level: 'project', mode: 'first', paths: ['AGENTS.md', 'AGENT.md'] },
+      { level: 'user', mode: 'all', paths: ['.roo/rules/*'] },
+    ],
+    projectSkills: ['.roo/skills', '.agents/skills'],
+    userSkills: ['.roo/skills', '.agents/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md', 'AGENT.md'],
+    learnRuleFolders: [],
+    sources: ['https://roocodeinc.github.io/Roo-Code/features/custom-instructions', 'https://roocodeinc.github.io/Roo-Code/features/skills'],
+    read: READ,
+    live: false,
+    note: 'Roo Code is archived. Its fallback .roorules file and its per-mode rule and skill folders are not listed.',
+  },
+  {
+    id: 'opencode',
+    name: 'opencode',
+    instructions: [
+      { level: 'project', mode: 'first', paths: ['AGENTS.md', 'CLAUDE.md'] },
+      { level: 'user', mode: 'first', paths: ['.config/opencode/AGENTS.md', '.claude/CLAUDE.md'] },
+    ],
+    projectSkills: ['.opencode/skills', '.claude/skills', '.agents/skills'],
+    userSkills: ['.config/opencode/skills', '.claude/skills', '.agents/skills'],
+    agentFolders: ['.opencode/agents', '.config/opencode/agents'],
+    memory: [],
+    learnNames: ['AGENTS.md', 'CLAUDE.md'],
+    learnRuleFolders: [],
+    sources: ['https://opencode.ai/docs/rules', 'https://opencode.ai/docs/skills', 'https://opencode.ai/docs/agents'],
+    read: READ,
+    live: false,
+    note: "OPENCODE_DISABLE_CLAUDE_CODE=1 stops it reading Claude Code's files.",
+  },
+  {
+    id: 'amp',
+    name: 'Amp',
+    instructions: [
+      { level: 'project', mode: 'first', paths: ['AGENTS.md', 'AGENT.md', 'CLAUDE.md'] },
+      { level: 'project', mode: 'all', paths: ['.claude/rules/*.md'] },
+      { level: 'user', mode: 'all', paths: ['.config/amp/AGENTS.md', '.config/AGENTS.md'] },
+    ],
+    projectSkills: ['.agents/skills', '.claude/skills'],
+    userSkills: ['.config/agents/skills', '.agents/skills', '.config/amp/skills', '.claude/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md', 'AGENT.md', 'CLAUDE.md'],
+    learnRuleFolders: ['.claude/rules'],
+    sources: ['https://ampcode.com/docs/markdown/customize/agents-md', 'https://ampcode.com/docs/markdown/customize/skills'],
+    read: READ,
+    live: false,
+  },
+  {
+    id: 'zed',
+    name: 'Zed',
+    instructions: [
+      { level: 'project', mode: 'first', paths: ['.rules', '.cursorrules', '.windsurfrules', '.clinerules', '.github/copilot-instructions.md', 'AGENT.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] },
+      { level: 'user', mode: 'all', paths: ['.config/zed/AGENTS.md'] },
+    ],
+    projectSkills: ['.agents/skills'],
+    userSkills: ['.agents/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['.cursorrules', '.windsurfrules', 'copilot-instructions.md', 'AGENT.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md'],
+    learnRuleFolders: [],
+    sources: ['https://zed.dev/docs/ai/instructions', 'https://zed.dev/docs/ai/skills'],
+    read: READ,
+    live: false,
+    note: 'Other agents run inside Zed read their own files.',
+  },
+  {
+    id: 'kiro',
+    name: 'Kiro',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['.kiro/steering/*.md', 'AGENTS.md'] },
+      { level: 'user', mode: 'all', paths: ['.kiro/steering/*.md'] },
+    ],
+    projectSkills: ['.kiro/skills'],
+    userSkills: ['.kiro/skills'],
+    agentFolders: ['.kiro/agents'],
+    memory: [{ level: 'user', path: '.kiro/crew/workspace/memory' }],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://kiro.dev/docs/steering.md', 'https://kiro.dev/docs/skills.md', 'https://kiro.dev/docs/crew/features/memory.md', 'https://kiro.dev/docs/custom-agents.md'],
+    read: READ,
+    live: false,
+    note: 'Kiro Crew also keeps memory in a database, not listed.',
+  },
+  {
+    id: 'openhands',
+    name: 'OpenHands',
+    instructions: [{ level: 'project', mode: 'all', paths: ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] }],
+    projectSkills: ['.agents/skills', '.openhands/skills', '.openhands/microagents'],
+    userSkills: ['.agents/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'],
+    learnRuleFolders: [],
+    sources: ['https://docs.openhands.dev/overview/skills.md'],
+    read: READ,
+    live: false,
+  },
+  {
+    id: 'goose',
+    name: 'goose',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['AGENTS.md', '.goosehints'] },
+      { level: 'user', mode: 'all', paths: ['.config/goose/.goosehints'] },
+    ],
+    projectSkills: ['.agents/skills', '.goose/skills', '.claude/skills'],
+    userSkills: ['.agents/skills', '.claude/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://goose-docs.ai/docs/guides/context-engineering/using-goosehints.md', 'https://goose-docs.ai/docs/guides/context-engineering/using-skills.md'],
+    read: READ,
+    live: false,
+    note: 'CONTEXT_FILE_NAMES can name other instruction files.',
+  },
+  {
+    id: 'mistral-vibe',
+    name: 'Mistral Vibe',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['AGENTS.md'] },
+      { level: 'user', mode: 'all', paths: ['.vibe/AGENTS.md'] },
+    ],
+    projectSkills: ['.vibe/skills', '.agents/skills'],
+    userSkills: ['.vibe/skills', '.agents/skills'],
+    agentFolders: ['.vibe/agents'],
+    memory: [],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://docs.mistral.ai/vibe/code/cli/agents.md', 'https://docs.mistral.ai/vibe/code/cli/skills.md'],
+    read: READ,
+    live: false,
+    note: 'Project files are read only in a folder it trusts.',
+  },
+  {
+    id: 'qwen-code',
+    name: 'Qwen Code',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['QWEN.md', 'AGENTS.md'] },
+      { level: 'user', mode: 'all', paths: ['.qwen/QWEN.md'] },
+    ],
+    projectSkills: ['.qwen/skills'],
+    userSkills: ['.qwen/skills', '.agents/skills'],
+    agentFolders: ['.qwen/agents'],
+    memory: [{ level: 'user', path: '.qwen/projects/*/memory', below: true }],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/memory.md', 'https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/skills.md', 'https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/sub-agents.md'],
+    read: READ,
+    live: false,
+    note: 'Its /learn command writes skills into .qwen/skills by itself.',
+  },
+  {
+    id: 'factory-droid',
+    name: 'Factory Droid',
+    instructions: [{ level: 'project', mode: 'first', paths: ['AGENTS.md', 'agents.md', 'Agents.md', 'CLAUDE.md', 'Claude.md'] }],
+    projectSkills: ['.factory/skills', '.agents/skills', '.agent/skills'],
+    userSkills: ['.factory/skills', '.agents/skills', '.agent/skills'],
+    agentFolders: ['.factory/droids'],
+    memory: [],
+    learnNames: ['AGENTS.md', 'CLAUDE.md'],
+    learnRuleFolders: [],
+    sources: ['https://docs.factory.ai/cli/configuration/agents-md.md', 'https://docs.factory.ai/cli/configuration/skills.md', 'https://docs.factory.ai/cli/configuration/custom-droids.md'],
+    read: READ,
+    live: false,
+    note: 'Its page names five file names without saying whether more than one is read; the first one found is shown.',
+  },
+  {
+    id: 'openclaw',
+    name: 'OpenClaw',
+    instructions: [{ level: 'user', mode: 'all', paths: ['.openclaw/workspace/AGENTS.md', '.openclaw/workspace/SOUL.md', '.openclaw/workspace/USER.md', '.openclaw/workspace/BOOT.md', '.openclaw/workspace/BOOTSTRAP.md', '.openclaw/workspace/MEMORY.md'] }],
+    projectSkills: [],
+    userSkills: ['.openclaw/workspace/skills', '.openclaw/workspace/.agents/skills', '.agents/skills'],
+    agentFolders: ['.openclaw/agents/*/agent/workshop-skills'],
+    memory: [
+      { level: 'user', path: '.openclaw/workspace/memory' },
+      { level: 'user', path: '.openclaw/workspace/DREAMS.md', file: true },
+    ],
+    learnNames: ['AGENTS.md', 'MEMORY.md'],
+    learnRuleFolders: [],
+    ownFolder: '.openclaw',
+    sources: ['https://docs.openclaw.ai/concepts/agent-workspace.md', 'https://docs.openclaw.ai/tools/skills.md', 'https://docs.openclaw.ai/concepts/memory.md'],
+    read: READ,
+    live: false,
+    note: 'Shown at the default workspace, ~/.openclaw/workspace. A workspace or profile set elsewhere is not looked at.',
+  },
+  {
+    id: 'antigravity',
+    name: 'Google Antigravity',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['AGENTS.md', 'GEMINI.md', '.agents/AGENTS.md', '.agents/GEMINI.md', '.agents/rules/*.md'] },
+      { level: 'user', mode: 'all', paths: ['.gemini/AGENTS.md', '.gemini/GEMINI.md', '.gemini/config/AGENTS.md', '.gemini/config/GEMINI.md', '.gemini/config/rules/*.md'] },
+    ],
+    projectSkills: ['.agents/skills'],
+    userSkills: ['.gemini/config/skills'],
+    agentFolders: ['.agents/agents', '.gemini/config/agents'],
+    memory: [],
+    learnNames: ['AGENTS.md', 'GEMINI.md'],
+    learnRuleFolders: [],
+    sources: ['https://antigravity.google/docs/rules-workflows', 'https://antigravity.google/docs/skills', 'https://antigravity.google/docs/subagents'],
+    read: READ,
+    live: false,
+  },
+  {
+    id: 'junie',
+    name: 'JetBrains Junie',
+    instructions: [
+      { level: 'project', mode: 'all', paths: ['.junie/AGENTS.md'] },
+      { level: 'project', mode: 'all', paths: ['AGENTS.md', '.junie/playbook.md', '.junie/rules/*.md'], unless: ['.junie/AGENTS.md'] },
+      { level: 'user', mode: 'all', paths: ['.junie/AGENTS.md'] },
+    ],
+    projectSkills: ['.junie/skills', '.agents/skills'],
+    userSkills: ['.junie/skills', '.agents/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://junie.jetbrains.com/docs/guidelines-and-memory.html', 'https://junie.jetbrains.com/docs/agent-skills.html'],
+    read: READ,
+    live: false,
+  },
+  {
+    id: 'pi',
+    name: 'Pi',
+    instructions: [{ level: 'project', mode: 'all', paths: ['AGENTS.md'] }],
+    projectSkills: ['.agents/skills'],
+    userSkills: ['.agents/skills'],
+    agentFolders: [],
+    memory: [],
+    learnNames: ['AGENTS.md'],
+    learnRuleFolders: [],
+    sources: ['https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/skills.md', 'https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md'],
+    read: READ,
+    live: false,
+    note: 'How it finds AGENTS.md beyond the project folder was not found; only the project one is shown.',
+  },
+  {
+    id: 'continue',
+    name: 'Continue',
+    instructions: [{ level: 'project', mode: 'all', paths: ['.continue/rules/*.md'] }],
+    projectSkills: [],
+    userSkills: [],
+    agentFolders: [],
+    memory: [],
+    learnNames: [],
+    learnRuleFolders: [],
+    sources: ['https://docs.continue.dev/customize/deep-dives/rules'],
+    read: READ,
+    live: false,
+    note: 'Its pages name no skills folder.',
+  },
+  {
+    id: 'muse-code',
+    name: 'Muse Code',
+    instructions: [{ level: 'project', mode: 'first', paths: ['AGENTS.md', 'CLAUDE.md', '.agents/AGENTS.md', '.claude/CLAUDE.md'] }],
+    projectSkills: ['.agents/skills', '.codex/skills', '.claude/skills'],
+    userSkills: ['.agents/skills', '.claude/skills', '.codex/skills'],
+    agentFolders: [],
+    memory: [{ level: 'project', path: '.agents/memory' }],
+    learnNames: ['AGENTS.md', 'CLAUDE.md'],
+    learnRuleFolders: [],
+    sources: ['https://dev.meta.ai/docs/muse-code/configuration', 'https://dev.meta.ai/docs/muse-code/extending'],
+    read: READ,
+    live: false,
+    note: 'It reads a project\'s .agents/memory even before the folder is trusted; instructions and skills wait for trust. Its own user skills folder under XDG_CONFIG_HOME is not listed, and its user instruction files are not shown.',
+  },
+];
+
+export const AGENT_FOLDER_IDS: readonly string[] = AGENT_FOLDERS.map((a) => a.id);
+
+/** Every problem with a folder table: a row with no address or date, a repeated id, a path the readers cannot use. */
+export function folderTableProblems(table: readonly AgentFolders[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const relative = (id: string, what: string, p: string): void => {
+    const parts = p.split('/');
+    if (p === '' || p.startsWith('/') || p.includes('\\') || parts.some((x) => x === '' || x === '.' || x === '..')) out.push(`${id}: ${what} ${JSON.stringify(p)} is not a relative path`);
+  };
+  for (const a of table) {
+    if (seen.has(a.id)) out.push(`${a.id}: two rows have this id`);
+    seen.add(a.id);
+    if (a.sources.length === 0) out.push(`${a.id}: no address of the page the row was read from`);
+    for (const s of a.sources) if (!/^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/.test(s)) out.push(`${a.id}: source ${JSON.stringify(s)} is not a web address`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.read) || Number.isNaN(Date.parse(`${a.read}T00:00:00Z`))) out.push(`${a.id}: no date the pages were read (YYYY-MM-DD)`);
+    for (const g of a.instructions) for (const p of [...g.paths, ...(g.unless ?? [])]) relative(a.id, 'instruction path', p);
+    const own = a.ownFolder;
+    const under = (p: string): boolean => own !== undefined && (p === own || p.startsWith(`${own}/`));
+    for (const f of [...a.projectSkills, ...a.userSkills, ...a.agentFolders]) {
+      relative(a.id, 'folder', f);
+      if (f.includes('*') && !under(f)) out.push(`${a.id}: folder ${JSON.stringify(f)} has a * outside the agent's own folder`);
+    }
+    for (const s of a.systemSkills ?? []) if (!s.startsWith('/')) out.push(`${a.id}: system folder ${JSON.stringify(s)} is not a full path`);
+    for (const m of a.memory) {
+      relative(a.id, 'memory path', m.path);
+      if (m.file === true && !under(m.path)) out.push(`${a.id}: memory file ${JSON.stringify(m.path)} is outside the agent's own folder`);
+      if (m.path.includes('*') && m.below !== true && !under(m.path)) out.push(`${a.id}: memory path ${JSON.stringify(m.path)} has a * and is not matched below`);
+    }
+    for (const r of a.learnRuleFolders) relative(a.id, 'rule folder', r);
+    for (const n of a.learnNames) if (n === '' || n.includes('/')) out.push(`${a.id}: instruction name ${JSON.stringify(n)} is not a file name`);
+    if (own !== undefined && (own.includes('/') || !own.startsWith('.'))) out.push(`${a.id}: own folder ${JSON.stringify(own)} is not one dot folder`);
+  }
+  return out;
+}

@@ -1,6 +1,6 @@
 {
   "pack": "test-lock",
-  "version": "0.65.0",
+  "version": "0.66.0",
   "date": "2026-12-08",
   "caseFile": "cases/test-lock.cases.yaml",
   "packFile": "packs/test-lock.yaml",
