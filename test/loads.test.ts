@@ -476,3 +476,49 @@ describe('openmorals loads: --help, --project and --home (0.69.0)', () => {
     assert.equal(loadsCommand(['--project'], { cwd: d.project, home: d.home }).exitCode, 64);
   });
 });
+
+// 0.70.0: a name, a path or a link target is printed with its control characters made visible, never sent to the
+// terminal: a memory file an agent names could otherwise clear the screen or retitle the window.
+describe('openmorals loads: control characters in names and link targets (0.70.0)', () => {
+  const BAD = '\u001b]0;t\u0007\u001b[2J\r\nz\u009b';
+  const SHOWN = '\\u{1b}]0;t\\u{7}\\u{1b}[2J\\u{d}\\u{a}z\\u{9b}';
+  const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+
+  function planted(): { project: string; home: string } {
+    const d = dirs();
+    put(d.home, `.claude/projects/app/memory/note${BAD}.md`, 'm\n');
+    put(d.project, `.claude/skills/s${BAD}/SKILL.md`, '---\nname: s\ndescription: test skill\n---\nbody\n');
+    put(d.project, '.mcp.json', JSON.stringify({ mcpServers: { [`srv${BAD}`]: { command: 'x' } } }));
+    symlinkSync(`/nowhere/t${BAD}`, join(d.project, 'CLAUDE.md'));
+    return d;
+  }
+
+  it('the text output holds no control character but its line ends, and shows each one escaped', () => {
+    const d = planted();
+    const r = run(['--agent', 'claude-code'], d);
+    for (const line of r.stdout.split('\n')) assert.doesNotMatch(line, RAW, JSON.stringify(line));
+    assert.ok(r.stdout.includes(`memory/note${SHOWN}.md`), 'the memory file name');
+    assert.ok(r.stdout.includes(`s${SHOWN}`), 'the skill folder name');
+    assert.ok(r.stdout.includes(`srv${SHOWN}`), 'the server name');
+    assert.ok(r.stdout.includes(`/nowhere/t${SHOWN}`), 'the link target');
+  });
+
+  it('the JSON output holds no raw control character and still reads back to the names', () => {
+    const d = planted();
+    const r = run(['--json', '--agent', 'claude-code'], d);
+    assert.doesNotMatch(r.stdout.replace(/\n/g, ''), RAW);
+    const j = JSON.parse(r.stdout) as { agents: { memory: { name: string }[]; skills: { name: string }[]; instructions: { link: string | null }[] }[] };
+    const a = j.agents[0];
+    assert.ok(a?.memory.some((m) => m.name === `note${BAD}.md`), 'the memory name reads back');
+    assert.ok(a?.skills.some((k) => k.name === `s${BAD}`), 'the skill name reads back');
+    assert.ok(a?.instructions.some((f) => f.link === `/nowhere/t${BAD}`), 'the link target reads back');
+  });
+
+  it('a folder named on the command line that cannot be read is named with its control characters escaped', () => {
+    const d = dirs();
+    const r = loadsCommand(['--project', join(d.project, `gone${BAD}`)], { cwd: d.project, home: d.home });
+    assert.equal(r.exitCode, 2);
+    assert.doesNotMatch(r.stderr.replace(/\n$/, ''), RAW);
+    assert.ok(r.stderr.includes(`gone${SHOWN}`), r.stderr);
+  });
+});

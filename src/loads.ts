@@ -805,6 +805,26 @@ function printable(name: string): string {
   return cut.replace(/[^\x20-\x7e]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
 }
 
+/**
+ * Control and format characters (C0, DEL, C1, the Unicode format class and the line and paragraph separators), which a
+ * terminal can act on (ESC clears the screen or sets the title, a CR overwrites the line) or which hide or reorder text
+ * (0.70.0). A name, path or link target in the report is printed with each one escaped.
+ */
+const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+
+/** A line of the text report with its control characters made visible as `\u{1b}`; other text unchanged. */
+export function visibleText(s: string): string {
+  return s.replace(CONTROL, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+}
+
+/**
+ * JSON text with the control characters JSON.stringify leaves raw (DEL, C1, format, separators) escaped as `\uXXXX`;
+ * the line ends of its layout stay (inside a string JSON.stringify has already escaped every C0 character).
+ */
+export function visibleJson(json: string): string {
+  return json.replace(CONTROL, (c) => c === '\n' ? c : Array.from({ length: c.length }, (_x, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
+}
+
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -889,5 +909,5 @@ export function formatLoadsText(r: LoadsReport): string {
     out.push('', `Stopped at the cap (${r.limits.entriesPerFolder} entries per folder, ${r.limits.memoryFiles} memory files per folder, ${r.limits.memoryDepth} folders deep for memory); more is there than is listed:`);
     for (const c of r.cut) out.push(`  ${c}`);
   }
-  return `${out.join('\n')}\n`;
+  return `${out.map(visibleText).join('\n')}\n`;
 }

@@ -24,13 +24,15 @@ For each agent in the table, one line that names it and says "not checked in a l
 - **MCP servers** (0.69.0), where the table says where the agent reads them: each file that is here, with the names of the servers it configures. A server's command, arguments, environment and address are never shown.
 - **Links on the way:** a file or folder that is a link is shown with where it points and is not looked into.
 
+Every line of the text report is printed with its control and format characters made visible (0.70.0): a file name, folder name, server name, path or link target holding an escape, a bell, a carriage return, a line break, a C1 control or a direction mark shows it as `\u{1b}`, `\u{7}`, `\u{d}`, `\u{a}` and so on, so a name an agent chose cannot clear the screen, set the window title or overwrite a line. Other text, including names in other scripts, is printed as it is.
+
 Then three lists across all agents:
 
 - **Loads in every project:** your user-level instruction files and skills, with the agents that read each one. They reach every session of that agent, whatever the project.
 - **Read twice:** one skill name in two folders that one agent reads (for example `.agents/skills/review` and `.claude/skills/review`, both read by Cursor). The two copies can differ.
 - **Not read:** files that are there and that an agent does not read, with why: `AGENTS.md` beside a `CLAUDE.md` that does not import it (Claude Code), or a second file where an agent reads only the first one it finds.
 
-`--json` prints the same as one JSON object (`LoadsReport` in [API.md](../API.md#openmorals-loads-and-loadsreport-preview-0660)).
+`--json` prints the same as one JSON object (`LoadsReport` in [API.md](../API.md#openmorals-loads-and-loadsreport-preview-0660)). JSON escapes the C0 controls itself; since 0.70.0 DEL, the C1 controls, format characters and the line and paragraph separators are escaped too (`\u009b`), so the output holds none of them raw and reads back to the same names.
 
 ## Where the facts come from
 
