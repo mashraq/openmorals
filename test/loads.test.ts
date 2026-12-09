@@ -522,3 +522,33 @@ describe('openmorals loads: control characters in names and link targets (0.70.0
     assert.ok(r.stderr.includes(`gone${SHOWN}`), r.stderr);
   });
 });
+
+// 0.70.0: "OpenMorals hook: yes" means a hook whose command starts with `openmorals hook <host>` (by any path or
+// runner), read from its command field; a comment, a description or a word inside another command is not one.
+describe('openmorals loads: what counts as the OpenMorals hook (0.70.0)', () => {
+  const settings = (hook: Record<string, unknown>, matcher = 'Bash'): string => json({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: 'command', ...hook }] }] } });
+  const says = (d: { project: string; home: string }): string => block(run(['--agent', 'claude-code'], d).stdout, 'claude-code');
+
+  it('a commented-out command, a description or a word inside another command is not the OpenMorals hook', () => {
+    for (const hook of [
+      { command: `true # ${OM}` },
+      { command: 'true', description: OM },
+      { command: `echo "${OM}"` },
+      { command: `grep -n '${OM}' notes.md` },
+      { command: `# ${OM}` },
+    ]) {
+      const d = dirs();
+      put(d.project, '.claude/settings.json', settings(hook));
+      assert.match(says(d), /OpenMorals hook: not among them/, JSON.stringify(hook));
+      assert.deepEqual(agentJson(d, 'claude-code').hooks?.files[0]?.openmorals, [], JSON.stringify(hook));
+    }
+  });
+
+  it('a command that starts with openmorals hook, by a path, a runner or after variables, is the OpenMorals hook, and the line says what was checked', () => {
+    for (const command of [OM, `/usr/local/bin/${OM} # the guard`, `npx -y ${OM}`, `node "$CLAUDE_PROJECT_DIR/node_modules/openmorals/dist/src/cli.js" hook claude-code`, `OPENMORALS_HOME=/tmp/x ${OM}`, `${OM} || true`]) {
+      const d = dirs();
+      put(d.project, '.claude/settings.json', settings({ command }));
+      assert.match(says(d), /OpenMorals hook: yes, on PreToolUse in \.claude\/settings\.json \(a hook whose command starts with openmorals hook; its matcher and what is done with its answer are not checked\)/, command);
+    }
+  });
+});

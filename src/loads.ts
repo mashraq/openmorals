@@ -479,12 +479,30 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Every string in a JSON value, joined with spaces: only tested against the OpenMorals hook command, never kept. */
-function strings(v: unknown): string {
-  if (typeof v === 'string') return v;
-  if (Array.isArray(v)) return v.map(strings).join(' ');
-  if (isObj(v)) return Object.values(v).map(strings).join(' ');
-  return '';
+/**
+ * A command that starts by running `openmorals hook <host>` (0.70.0): after variable assignments and `exec`, through
+ * `npx`, `bunx`, `pnpm dlx` or `node`, by name or by any path to `openmorals` or the package's `cli.js`. Anything may
+ * follow (`|| true`); what is done with the hook's answer is not checked.
+ */
+const STARTS_OURS = new RegExp(
+  String.raw`^\s*(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)*(?:exec\s+)?(?:(?:npx|bunx)(?:\s+(?:-y|--yes))?\s+|pnpm\s+dlx\s+|node\s+)?["']?(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"']*[\\/])?` +
+    OURS.source.replace(/^\\b/, ''),
+);
+
+/** The commands of one hook entry: its `command`, `bash` and `powershell` fields (a string, or a list of words). */
+function hookEntryCommands(h: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const key of ['command', 'bash', 'powershell']) {
+    const v = h[key];
+    if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v) && v.every((w) => typeof w === 'string')) out.push(v.join(' '));
+  }
+  return out;
+}
+
+/** Whether a hook command runs the OpenMorals hook: it starts with `openmorals hook <host>` (so a comment never counts). */
+function runsOurs(command: string): boolean {
+  return STARTS_OURS.test(command);
 }
 
 interface HookCount {
@@ -507,7 +525,7 @@ function jsonHooks(value: unknown, shape: HookShape): Parsed<HookCount> {
       if (!isObj(item)) continue;
       const hooks = Array.isArray(item['hooks']) ? item['hooks'].filter(isObj) : [item];
       n += hooks.length;
-      if (hooks.some((h) => OURS.test(strings(h)))) ours.add(event);
+      if (hooks.some((h) => hookEntryCommands(h).some(runsOurs))) ours.add(event);
     }
     if (n > 0) counts.set(event, (counts.get(event) ?? 0) + n);
   }
@@ -525,7 +543,7 @@ function tomlHooks(text: string): Parsed<HookCount> {
     const event = typeof type === 'string' ? type : '(no type)';
     counts.set(event, (counts.get(event) ?? 0) + 1);
     const command = t.keys['command']?.value;
-    if (typeof command === 'string' && OURS.test(command)) ours.add(event);
+    if (typeof command === 'string' && runsOurs(command)) ours.add(event);
   }
   return { ok: true, value: { events: Object.fromEntries(counts), openmorals: [...ours] } };
 }
@@ -839,7 +857,7 @@ function hookLines(h: LoadsHooks, out: string[]): void {
   for (const n of h.notCounted) out.push(`    ${n.path}  ${n.level}  not counted: ${n.why}`);
   const ours = h.files.filter((f) => f.openmorals.length > 0);
   const unknown = h.files.filter((f) => f.events === null).length + h.notCounted.length;
-  if (ours.length > 0) out.push(`  OpenMorals hook: yes, on ${ours.map((f) => `${f.openmorals.map(printable).join(', ')} in ${f.path}`).join('; ')}`);
+  if (ours.length > 0) out.push(`  OpenMorals hook: yes, on ${ours.map((f) => `${f.openmorals.map(printable).join(', ')} in ${f.path}`).join('; ')} (a hook whose command starts with openmorals hook; its matcher and what is done with its answer are not checked)`);
   else if (unknown > 0) out.push(`  OpenMorals hook: unknown; ${plural(unknown, 'file')} not read or not counted`);
   else out.push('  OpenMorals hook: not among them');
   const fail = h.onFailure;
