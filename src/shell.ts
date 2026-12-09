@@ -34,6 +34,9 @@ interface Lexed {
   items: Item[];
   nested: string[];
   opaque: string[];
+  /** POSIX (0.70.0): words the shell passes as one word whatever their variables hold, and words it may split or expand. */
+  whole?: string[];
+  loose?: string[];
 }
 
 const MAX_DEPTH = 8;
@@ -104,12 +107,21 @@ function lexPosix(s: string): Lexed {
   const items: Item[] = [];
   const nested: string[] = [];
   const opaque: string[] = [];
+  const whole: string[] = [];
+  const loose: string[] = [];
   let word = '';
   let started = false;
+  // Whether the word holds something the shell splits into words or expands to file names: a variable, a substitution
+  // or a pattern outside quotes, or "$@" (and an array's [@]) inside them (0.70.0).
+  let splits = false;
   const flush = (): void => {
-    if (started) items.push({ t: 'w', v: word });
+    if (started) {
+      items.push({ t: 'w', v: word });
+      (splits ? loose : whole).push(word);
+    }
     word = '';
     started = false;
+    splits = false;
   };
   let i = 0;
   while (i < s.length) {
@@ -179,11 +191,13 @@ function lexPosix(s: string): Lexed {
         word += d;
         j++;
       }
+      if (/\$@|\$\{[^}]*@/.test(s.slice(i + 1, j))) splits = true;
       started = true;
       i = j + 1;
       continue;
     }
     if (c === '$' && n === '(') {
+      splits = true;
       if (s.charAt(i + 2) === '(') {
         const cap = captureBalanced(s, i + 3, '(', ')');
         word += s.slice(i, cap.end + 1);
@@ -204,10 +218,12 @@ function lexPosix(s: string): Lexed {
       nested.push(s.slice(i + 1, stop));
       word += s.slice(i, stop + 1);
       started = true;
+      splits = true;
       i = stop + 1;
       continue;
     }
     if ((c === '<' || c === '>') && n === '(') {
+      splits = true;
       const cap = captureBalanced(s, i + 2, '(', ')');
       nested.push(cap.inner);
       word += s.slice(i, cap.end);
@@ -245,12 +261,13 @@ function lexPosix(s: string): Lexed {
       }
       continue;
     }
+    if (c === '$' || c === '*' || c === '?' || c === '[' || c === '{') splits = true;
     word += c;
     started = true;
     i++;
   }
   flush();
-  return { items, nested, opaque };
+  return { items, nested, opaque, whole, loose };
 }
 
 /** PowerShell keywords after which "(" opens a condition or an expression, not a command's argument (0.67.0). */
@@ -644,6 +661,9 @@ interface Ctx {
   aliases: Map<string, string>;
   out: SimpleCommand[];
   opaque: string[];
+  /** Words the shell passes as one word, and words it may split or expand (0.70.0), from every POSIX text read. */
+  whole: Set<string>;
+  loose: Set<string>;
   /** Set for `parseSettled` (0.67.0): the variables read as their value are only the settled ones, per shell text. */
   settled?: Settled;
 }
@@ -732,6 +752,10 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
   ctx.depth++;
   const lexed = lex(text, shell);
   for (const o of lexed.opaque) ctx.opaque.push(o);
+  // Only the line's own words count as passed whole: a text the line hands to eval, `sh -c` or the like may have had a
+  // variable put into it before it is read, so its quotes may not be the line's.
+  if (ctx.depth === 1) for (const w of lexed.whole ?? []) ctx.whole.add(w);
+  for (const w of lexed.loose ?? []) ctx.loose.add(w);
   for (const inner of lexed.nested) parseInto(inner, shell, ctx, false, via);
   // Settled variables belong to one shell text: another shell, a subshell or a substitution starts with none (0.67.0).
   const outer = ctx.settled?.vars;
@@ -762,7 +786,24 @@ function stageMain(out: readonly SimpleCommand[], start: number): number {
 }
 
 function emit(ctx: Ctx, name: string, args: string[], redirects: Redirect[], shell: ShellKind, pipeIn: boolean, bulk: boolean, via: string[]): void {
-  ctx.out.push({ name, args, redirects, shell, pipeIn, bulk, via });
+  const c: SimpleCommand = { name, args, redirects, shell, pipeIn, bulk, via };
+  if (ctx.depth === 1) LINE_ITSELF.add(c);
+  ctx.out.push(c);
+}
+
+/** Commands read from the line's own words, not from a text the line hands to a program to read again (0.70.0). */
+const LINE_ITSELF = new WeakSet<SimpleCommand>();
+
+/** Wrappers that start the command from its words as they are, with no shell reading them again (0.70.0). */
+const ARGV_WRAPPERS = new Set(['sudo', 'doas', 'run0', 'env', 'nohup', 'time', 'command', 'exec', 'nice', 'ionice', 'stdbuf', 'caffeinate', 'chrt', 'taskset', 'timeout', 'chroot', 'setsid', 'xargs', 'find', 'openmorals run']);
+
+/**
+ * Whether a command's words are the line's own words, as the shell passes them (0.70.0): read from the line itself, not
+ * from a text given to `sh -c`, `eval`, `ssh` or the like (where a variable is put into the text before it is read
+ * again, so it can add words or commands), and started directly or by wrappers that pass its words on unchanged.
+ */
+export function readFromLine(c: SimpleCommand): boolean {
+  return LINE_ITSELF.has(c) && c.via.every((v) => ARGV_WRAPPERS.has(v) || v.startsWith('xargs -I '));
 }
 
 function decodePowerShellBase64(b64: string): string | null {
@@ -1667,9 +1708,29 @@ function inspectPipedScript(earlier: SimpleCommand[], shell: ShellKind, ctx: Ctx
 }
 
 export function parseCommand(text: string, shell: ShellKind = 'posix'): ParsedCommand {
-  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [] };
+  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>() };
   parseInto(text, shell, ctx, false, []);
-  return { text, shell, commands: ctx.out, opaque: ctx.opaque };
+  return remember({ text, shell, commands: ctx.out, opaque: ctx.opaque }, ctx);
+}
+
+/** For each parse, the words the shell passes as one word whatever their variables hold (0.70.0). */
+const ONE_WORD = new WeakMap<ParsedCommand, ReadonlySet<string>>();
+
+function remember(parsed: ParsedCommand, ctx: Ctx): ParsedCommand {
+  const one = new Set<string>();
+  for (const w of ctx.whole) if (!ctx.loose.has(w)) one.add(w);
+  ONE_WORD.set(parsed, one);
+  return parsed;
+}
+
+/**
+ * Whether the shell passes `word` (an argument of a command of `parsed`) on as exactly one word, whatever its variables
+ * and substitutions hold (0.70.0): POSIX text where each of them is inside double quotes and none is "$@" or an
+ * array's [@], and no other place in the line has the same word unquoted. False when not known, so a caller asks.
+ */
+export function oneWordAtRunTime(parsed: ParsedCommand | null | undefined, word: string): boolean {
+  if (parsed === null || parsed === undefined || parsed.shell !== 'posix') return false;
+  return ONE_WORD.get(parsed)?.has(word) === true;
 }
 
 /**
@@ -1682,7 +1743,7 @@ export function parseCommand(text: string, shell: ShellKind = 'posix'): ParsedCo
  */
 export function parseSettled(text: string, shell: ShellKind = 'posix'): ParsedCommand {
   const settled: Settled = { text, poisoned: SETS_VARIABLES.test(text), vars: new Map<string, string>() };
-  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], settled };
+  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>(), settled };
   parseInto(text, shell, ctx, false, []);
-  return { text, shell, commands: ctx.out, opaque: ctx.opaque };
+  return remember({ text, shell, commands: ctx.out, opaque: ctx.opaque }, ctx);
 }
