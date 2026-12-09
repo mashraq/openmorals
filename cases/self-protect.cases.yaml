@@ -539,7 +539,7 @@ cases:
   - { cmd: "xargs openmorals packs < names", expect: ask, rule: self-protect.write }
   - { cmd: "openmorals budget \"$SUB\" --tokens 5", expect: ask, rule: self-protect.write }
   - { cmd: "openmorals budget start --id \"$RUN\" --tokens 5", expect: ask, rule: self-protect.write }
-  - { cmd: "$OM run --agent \"$AGENT\" -- claude", expect: ask, rule_any: true, note: "the program name in a variable" }
+  - { cmd: "$OM run --agent \"$AGENT\" -- claude", expect: ask, rule: parser.opaque, note: "the program name in a variable" }
   - { cmd: "openmorals run --agent=$AGENT -- claude", expect: ask, rule: self-protect.write }
   - { cmd: "openmorals packs -- \"$P\" show", expect: ask, rule: self-protect.write, note: "after -- the next word is the form" }
   - { cmd: "bash -c \"openmorals run --id \\\"$X\\\" -- claude\"", expect: ask, rule: self-protect.write, note: "the outer shell puts X into the text before bash reads it, so its quotes are not the line's" }

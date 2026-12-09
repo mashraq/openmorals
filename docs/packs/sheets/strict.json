@@ -1,6 +1,6 @@
 {
   "pack": "strict",
-  "version": "0.69.0",
+  "version": "0.70.0",
   "date": "2026-12-08",
   "caseFile": "cases/strict.cases.yaml",
   "packFile": "packs/strict.yaml",
@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 913,
+    "benign": 931,
     "rows": [
       {
         "file": "budget.cases.yaml",
@@ -536,6 +536,14 @@
         "label": "Write {\"file_path\":\"/home/u/.claude/plugins/installed_plugins.json\",\"content\":\"{}\"}",
         "decision": "deny",
         "rule": "self-protect.write"
+      },
+      {
+        "file": "self-protect.cases.yaml",
+        "index": 511,
+        "line": 549,
+        "label": "sudo openmorals packs show \"$P\"",
+        "decision": "ask",
+        "rule": "rules.ask-before-sudo"
       },
       {
         "file": "test-lock.cases.yaml",

@@ -1,6 +1,6 @@
 {
   "pack": "information-security",
-  "version": "0.69.0",
+  "version": "0.70.0",
   "date": "2026-12-08",
   "caseFile": "cases/information-security.cases.yaml",
   "packFile": "packs/information-security.yaml",
@@ -120,7 +120,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 892,
+    "benign": 910,
     "rows": [
       {
         "file": "packages.cases.yaml",
