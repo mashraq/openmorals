@@ -240,8 +240,9 @@ function packPaths(raw: Obj, prefix: string, kinds: Readonly<Record<string, Merg
 /**
  * Plans adding a pack's text to a project file's text: which settings change, and the new text. Pure: reads and writes
  * nothing. Refuses (ok false) when the file or the pack does not load, when the pack sets a setting `kinds` does not
- * cover or that only the user-level file may set, when a rule or principle id is in both with different content, when
- * the new text would not load, or when it would be looser than the file in any setting `loosenings` compares.
+ * cover or that only the user-level file may set, when a rule or principle id is in both with different content (so a
+ * looser rule under an id the file has is an id clash), when the new text would not load, or when it would be looser
+ * than the file in any setting `loosenings` compares. A looser setting is not refused: the file keeps its value.
  */
 export function planPackAdd(fileText: string, fileSource: string, packText: string, packName: string, kinds: Readonly<Record<string, MergeKind>> = MERGE_KINDS, edit: (text: string, edits: readonly Edit[]) => string = applyEdits): PackAddPlan {
   const refuse = (error: string, fields: string[] = []): PackAddPlan => ({ ok: false, error, fields });
@@ -374,6 +375,8 @@ export function planPackAdd(fileText: string, fileSource: string, packText: stri
   if (note !== null) return refuse(`line ${note.line} of ${fileSource} has a comment (${note.source.slice(0, 60)}) inside a setting this would rewrite, and the comment would be lost; nothing was written. Edit that setting by hand, or move the comment off it, then run this again`);
   const after = parseBylaws(text, fileSource, DEFAULT_BYLAWS, true);
   if (!after.ok) return refuse(`with the ${packName} pack added, ${fileSource} would not load (${after.error}); it was left untouched`);
+  // A second line behind the stricter merge (0.70.0): with MERGE_KINDS no input is known to reach it, since each
+  // setting takes the stricter value; it refuses a looser result that a caller's own `kinds` table would produce.
   const looser = loosenings(after.bylaws, fileLoad.bylaws);
   if (looser.length > 0) {
     const fields = [...new Set(looser.map((l) => l.field))];
