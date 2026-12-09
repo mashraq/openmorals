@@ -490,3 +490,61 @@ cases:
   - { cmd: "echo openmorals approve D-7KQ2-X9MF3H", expect: allow, note: "printed, not run" }
   - { cmd: "grep -rn 'openmorals approve' docs", expect: allow }
   - { cmd: "which openmorals", expect: allow }
+  # 0.70.0: each launcher reads its own options: a flag is not taken as having a value, so the command after it is judged
+  - { cmd: "caffeinate -i openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "macOS caffeinate: -d -i -m -s -u are flags, -t and -w take a value" }
+  - { cmd: "caffeinate -im openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "caffeinate -i -s openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "caffeinate -t 3600 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "caffeinate -it 60 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "ionice -t openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "util-linux ionice: -t is a flag" }
+  - { cmd: "ionice -c 3 -t openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "chrt -i openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "chrt: -i is the idle policy, a flag; the priority may be left out" }
+  - { cmd: "chrt -T 1000000 -P 2000000 -d 0 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "chrt: -T, -P, -D, -U and -X take a value" }
+  - { cmd: "taskset 0xff openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "taskset: the first word after the options is the mask" }
+  - { cmd: "taskset -c 0-7:2 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "watch -s shots openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write, note: "watch: -s names the folder for screenshots" }
+  - { cmd: "nice -5 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "nice -n5 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "stdbuf -oL openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "stdbuf -o L -e 0 openmorals approve D-7KQ2-X9MF3H", expect: ask, rule: self-protect.write }
+  - { cmd: "caffeinate -z openmorals pending", expect: ask, rule: parser.opaque, note: "an option the launcher's table does not know: what follows cannot be read" }
+  - { cmd: "nice --adj 5 openmorals pending", expect: allow, note: "a long option may be any unique prefix of its name" }
+  - { cmd: "caffeinate -i npm test", expect: allow }
+  - { cmd: "caffeinate -i openmorals pending", expect: allow }
+  - { cmd: "ionice -c 3 -t npm test", expect: allow }
+  - { cmd: "chrt -i 0 npm test", expect: allow }
+  - { cmd: "taskset -c 0-3 npm test", expect: allow }
+  - { cmd: "stdbuf -oL npm test", expect: allow }
+  - { cmd: "nice -n 10 npm test", expect: allow }
+  # 0.70.0: a word built at run time where it cannot name a person-only form is not asked about: the value of run's
+  # --agent or --id when the shell passes it as one word (in double quotes), and any word after packs show or budget status
+  - { cmd: "openmorals run --agent \"$AGENT\" -- claude", expect: allow }
+  - { cmd: "openmorals run --id \"run-$(date +%s)\" -- claude", expect: allow }
+  - { cmd: "openmorals run --id=\"$RUN_ID\" --agent claude-code -- claude", expect: allow }
+  - { cmd: "openmorals packs show *", expect: allow }
+  - { cmd: "openmorals packs show \"$PACK\"", expect: allow }
+  - { cmd: "xargs openmorals packs show < names", expect: allow }
+  - { cmd: "openmorals budget status --session \"$SID\"", expect: allow }
+  - { cmd: "openmorals budget status \"$RUN\"", expect: allow }
+  - { cmd: "openmorals run --id run-$N -- claude", expect: ask, rule: self-protect.write, note: "unquoted, the shell splits the value, which can add --tokens" }
+  - { cmd: "openmorals run --agent $AGENT -- claude", expect: ask, rule: self-protect.write, note: "unquoted, the shell splits the value" }
+  - { cmd: "openmorals run --agent \"$@\" -- claude", expect: ask, rule: self-protect.write, note: "\"$@\" is as many words as there are arguments" }
+  - { cmd: "openmorals run --id \"${IDS[@]}\" -- claude", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals run --id 'x' \"$OPT\" 5 -- claude", expect: ask, rule: self-protect.write, note: "a built word where run reads an option's name" }
+  - { cmd: "openmorals run --tokens \"$N\" -- claude", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals run --id \"$ID\" --tool-calls 50 -- claude", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals packs \"$F\" strict", expect: ask, rule: self-protect.write, note: "the built word is where packs reads its form" }
+  - { cmd: "openmorals packs --file \"$F\" show", expect: ask, rule: self-protect.write, note: "a built word before the form word" }
+  - { cmd: "openmorals packs strict \"$X\"", expect: ask, rule: self-protect.write, note: "strict is a pack name, not a form anyone may run, so the old reading stands" }
+  - { cmd: "xargs openmorals packs < names", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals budget \"$SUB\" --tokens 5", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals budget start --id \"$RUN\" --tokens 5", expect: ask, rule: self-protect.write }
+  - { cmd: "$OM run --agent \"$AGENT\" -- claude", expect: ask, rule: parser.opaque, note: "the program name in a variable" }
+  - { cmd: "openmorals run --agent=$AGENT -- claude", expect: ask, rule: self-protect.write }
+  - { cmd: "openmorals packs -- \"$P\" show", expect: ask, rule: self-protect.write, note: "after -- the next word is the form" }
+  - { cmd: "bash -c \"openmorals run --id \\\"$X\\\" -- claude\"", expect: ask, rule: self-protect.write, note: "the outer shell puts X into the text before bash reads it, so its quotes are not the line's" }
+  - { cmd: "echo \"$P\"; sh -c \"openmorals packs show \\\"$P\\\"\"", expect: ask, rule: self-protect.write }
+  - { cmd: "watch openmorals packs show \"$P\"", expect: ask, rule: self-protect.write, note: "watch joins its words and hands them to sh -c" }
+  - { cmd: "A=1; bash -c 'echo \"1$B\"'; openmorals run --id $A$B -- claude", expect: ask, rule: self-protect.write, note: "only the line's own words count as quoted, not a text bash reads" }
+  - { cmd: "sudo openmorals packs show \"$P\"", expect: allow }
+  - { cmd: "openmorals run --id \"$RUN\" --agent \"$AGENT\" -- claude", expect: allow }

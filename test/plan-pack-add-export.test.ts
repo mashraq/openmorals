@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import * as om from '../src/index.js';
-import { planPackAdd as plannerOfPacksAdd } from '../src/packs/add.js';
+import { MERGE_KINDS, planPackAdd as plannerOfPacksAdd } from '../src/packs/add.js';
 import { tempDir } from './helpers.js';
 
 // 0.68.0: the planner behind `openmorals packs add` is a Preview export of the package entry point, so a program can
@@ -45,7 +45,7 @@ function projectFile(text: string = FILE): { path: string; text: string } {
 }
 
 describe('planPackAdd from the package entry point (Preview, 0.68.0)', () => {
-  it('refuses a pack text that would loosen a rule of the file, and leaves the file text as it was', () => {
+  it('refuses a pack text whose rule of the same id is looser, as an id clash, and leaves the file text as it was', () => {
     const f = projectFile();
     const looser = [
       'version: 1\nrules:\n  - id: no-force-push\n    match: { command: "\\\\bgit push\\\\b.*--force" }\n    decision: ask\n    reason: "force-push rewrites shared history"\n    hard: true\n',
@@ -58,6 +58,18 @@ describe('planPackAdd from the package entry point (Preview, 0.68.0)', () => {
       assert.equal('text' in plan, false, 'a refused plan carries no text');
       assert.equal(readFileSync(f.path, 'utf8'), f.text);
     }
+  });
+
+  // 0.70.0: with the default merge table each setting is merged the stricter way, so no input is known to reach the
+  // final looser-than-the-file check; it guards a caller's own table. This row reaches it through one.
+  it("refuses a result looser than the file when a caller's own merge table would take the looser value", () => {
+    const file = 'version: 1\nguards:\n  budget:\n    fanout: 5\n';
+    const pack = 'version: 1\nguards:\n  budget:\n    fanout: 50\n';
+    const usual = exported()(file, 'openmorals.yaml', pack, 'mine');
+    assert.ok(usual.ok && usual.text === file && usual.changes.length === 0, 'with the default table the looser value is not taken');
+    const plan = exported()(file, 'openmorals.yaml', pack, 'mine', { ...MERGE_KINDS, 'guards.budget.fanout': 'max' });
+    assert.ok(!plan.ok && plan.fields.includes('guards.budget.fanout'), plan.ok ? 'planned' : plan.error);
+    assert.ok(!plan.ok && /would loosen guards\.budget\.fanout/.test(plan.error), plan.ok ? '' : plan.error);
   });
 
   it('refuses an id clash: a rule or a principle in both with other content, even when the pack is stricter', () => {

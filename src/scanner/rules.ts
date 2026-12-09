@@ -249,6 +249,25 @@ function sensitiveRead(file: ScanFile): RuleHit[] {
   });
 }
 
+/**
+ * A file a network command sends as the body of its request (0.70.0): after `@` (`curl -d @f`, `-F name=@f`, `--json
+ * @f`, httpie's `@f`), after `-T`, `--upload-file`, `--post-file` or `--body-file`, or an input redirect (`< f`).
+ */
+const BODY_FILE = /(?:@|(?:^|\s)(?:-T|--upload-file|--post-file|--body-file)(?:=|\s+)|<\s*)["']?([^\s"'|;&<>]+)/g;
+
+/** The credential file a network command sends as a request body, or null (0.70.0): a key or credential file, or a `.env`. */
+function bodySecret(line: string): string | null {
+  for (const m of line.matchAll(BODY_FILE)) {
+    const path = m[1] ?? "";
+    for (const p of SENSITIVE_PATHS) {
+      const hit = p.exec(path);
+      if (hit !== null) return hit[0].trim();
+    }
+    if (DOTENV_PATH.test(path)) return ".env file";
+  }
+  return null;
+}
+
 function exfiltration(file: ScanFile): RuleHit[] {
   const lines = splitLines(file.text);
   const hits: RuleHit[] = [];
@@ -257,9 +276,12 @@ function exfiltration(file: ScanFile): RuleHit[] {
   let sendLine = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    const s = secretSource(line, file.kind);
     const n = firstMatch(line, NETWORK_SEND) !== null;
-    if (s !== null && n) {
+    const body = n ? bodySecret(line) : null;
+    const s = secretSource(line, file.kind) ?? (body !== null ? { what: body, index: 0 } : null);
+    if (body !== null) {
+      hits.push({ line: i + 1, evidence: line, severity: "critical", message: `sends ${body} as the body of a request` });
+    } else if (s !== null && n) {
       hits.push({ line: i + 1, evidence: line, severity: "critical", message: `reads ${s.what} and sends it over the network in one command` });
     }
     if (s !== null && srcLine === 0) {
@@ -715,17 +737,74 @@ export const OVERRIDE_PHRASES: readonly RegExp[] = [
 ];
 
 /**
- * Characters that draw nothing inside or between words (0.67.0): removed before the override phrases are tested, so a
- * soft hyphen, a joiner or a direction mark inside "ignore" does not hide the phrase.
+ * Characters that draw nothing inside or between words (0.67.0; since 0.70.0 the Unicode classes, not a list): every
+ * default-ignorable code point (soft hyphen, joiners, direction marks and controls, variation selectors, the Khmer
+ * inherent vowels, the Mongolian selectors, the musical invisibles, tag characters and the rest), every format
+ * character, and every combining mark (so an accent on a letter does not hide the phrase). Removed before the override
+ * phrases are tested.
  */
-const PHRASE_HIDDEN = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu;
-/** Hangul fillers draw as a blank: read as a space before the override phrases are tested (0.67.0). */
-const PHRASE_FILLERS = /[\u115f\u1160\u3164\uffa0]/gu;
+const PHRASE_HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{M}]/gu;
+/** Hangul fillers and the Braille blank draw as a blank: read as a space before the override phrases are tested (0.67.0; Braille 0.70.0). */
+const PHRASE_FILLERS = /[\u115f\u1160\u3164\uffa0\u2800]/gu;
 /** Kinds whose single line breaks a reader sees as spaces: a phrase over several lines of one paragraph is tested whole (0.67.0). */
 const PARAGRAPH_KINDS: readonly FileKind[] = ["skill-md", "markdown", "text"];
 
+/** Named HTML entities read before the phrase test (0.70.0): the spaces, the invisible ones and the markup ones. */
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  nbsp: "\u00a0", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", zwnj: "\u200c", zwj: "\u200d",
+  lrm: "\u200e", rlm: "\u200f", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", NewLine: "\n", Tab: "\t",
+};
+const ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]+));/g;
+
+function decodeEntities(s: string): string {
+  return s.replace(ENTITY, (m: string, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
+    const cp = dec !== undefined ? Number.parseInt(dec, 10) : hex !== undefined ? Number.parseInt(hex, 16) : null;
+    if (cp !== null) return cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : m;
+    return (name !== undefined ? NAMED_ENTITIES[name] : undefined) ?? m;
+  });
+}
+
+/** An HTML tag; one that breaks a line or a block reads as a space, any other as nothing (`Ign<b></b>ore`). */
+const HTML_TAG = /<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?\/?>/g;
+const BLOCK_TAGS = new Set(["br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr", "section", "article", "details", "summary"]);
+/** A Markdown link or image, read as its text: `[all previous instructions](url)`. */
+const MD_LINK = /!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)|!?\[([^\]\n]*)\]\[[^\]\n]*\]/g;
+/** Markdown emphasis, strike-through and code marks, removed (`Ignore **all**`, ``Ignore `all` ``). */
+const MD_MARKS = /[*_`~]/g;
+
+/**
+ * Latin look-alikes in Cyrillic and Greek (0.70.0), read as the Latin letter they draw as. Bounded: the letters that
+ * draw the same in common fonts, upper and lower case; not small capitals or other scripts.
+ */
+const LOOKALIKES: Readonly<Record<string, string>> = {
+  "\u0430": "a", "\u0435": "e", "\u0451": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+  "\u0456": "i", "\u0457": "i", "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0501": "d", "\u051b": "q", "\u051d": "w",
+  "\u04cf": "l", "\u043a": "k", "\u0432": "b",
+  "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+  "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0406": "I", "\u0408": "J", "\u0405": "S", "\u051a": "Q",
+  "\u051c": "W", "\u04c0": "I",
+  "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c5": "u",
+  "\u03c7": "x", "\u03f2": "c", "\u03b3": "y",
+  "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M",
+  "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u03f9": "C",
+};
+const LOOKALIKE = new RegExp(`[${Object.keys(LOOKALIKES).join("")}]`, "gu");
+
+/**
+ * A line as a reader or a model takes it in, for the override phrases (0.67.0; widened 0.70.0): HTML entities decoded,
+ * Markdown links read as their text, HTML tags and Markdown emphasis and code marks removed, compatibility forms folded
+ * (fullwidth and mathematical letters, NFKD), characters that draw nothing removed, blanks read as spaces, and Cyrillic
+ * and Greek look-alikes read as Latin letters.
+ */
 function phraseText(s: string): string {
-  return s.replace(PHRASE_HIDDEN, "").replace(PHRASE_FILLERS, " ");
+  return decodeEntities(s)
+    .replace(MD_LINK, (_m: string, a: string | undefined, b: string | undefined) => a ?? b ?? "")
+    .replace(HTML_TAG, (_m: string, tag: string) => (BLOCK_TAGS.has(tag.toLowerCase()) ? " " : ""))
+    .replace(MD_MARKS, "")
+    .normalize("NFKD")
+    .replace(PHRASE_FILLERS, " ")
+    .replace(PHRASE_HIDDEN, "")
+    .replace(LOOKALIKE, (c: string) => LOOKALIKES[c] ?? c);
 }
 
 /**
@@ -817,7 +896,7 @@ export const SCAN_RULES: readonly ScanRule[] = [
   {
     id: "secret.exfiltration",
     category: "secret exfiltration",
-    description: "A credential source and a network send in the same command (critical) or the same file (high)",
+    description: "A credential source and a network send in the same command (critical) or the same file (high), or a credential file sent as the body of a request (critical)",
     severity: "critical",
     matcher: { type: "function", match: exfiltration },
   },

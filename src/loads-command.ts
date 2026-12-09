@@ -2,7 +2,7 @@ import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, st
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_FOLDER_IDS } from './hosts/folders.js';
-import { buildLoadsReport, formatLoadsText, LOADS_ESTIMATE, LOADS_LIMITS, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
+import { buildLoadsReport, formatLoadsText, LOADS_ESTIMATE, LOADS_LIMITS, visibleJson, visibleText, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
 
 /**
  * The shell of `openmorals loads` (Preview, 0.66.0): the real disk, the arguments and the exit code. It writes nothing.
@@ -113,10 +113,10 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
     } catch (e) {
       why = e instanceof Error ? e.message : String(e);
     }
-    if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${dir}: ${why}\n`, exitCode: LOADS_EXIT.couldNotRead };
+    if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
   }
   const report = loadsReport({ project, home, agents });
-  const stdout = parsed.values.json === true ? `${JSON.stringify(report, null, 2)}\n` : formatLoadsText(report);
+  const stdout = parsed.values.json === true ? `${visibleJson(JSON.stringify(report, null, 2))}\n` : formatLoadsText(report);
   if (report.unreadable.length > 0) return { stdout, stderr: `openmorals loads: ${report.unreadable.length} path${report.unreadable.length === 1 ? '' : 's'} could not be read; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
   return { stdout, stderr: '', exitCode: LOADS_EXIT.report };
 }
