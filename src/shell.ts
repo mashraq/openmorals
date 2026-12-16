@@ -3,6 +3,8 @@ import type { ShellKind } from './types.js';
 export interface Redirect {
   op: string;
   target: string;
+  /** A here-document (`<<`, `<<-`): its body, the lines up to the closing word, each ending in a new line. */
+  body?: string;
 }
 
 export interface SimpleCommand {
@@ -28,7 +30,7 @@ export interface ParsedCommand {
   opaque: string[];
 }
 
-type Item = { t: 'w'; v: string } | { t: 'op'; v: string } | { t: 'redir'; v: string };
+type Item = { t: 'w'; v: string } | { t: 'op'; v: string } | { t: 'redir'; v: string; body?: string };
 
 interface Lexed {
   items: Item[];
@@ -103,8 +105,38 @@ function decodeAnsiC(body: string): string {
   });
 }
 
-function lexPosix(s: string): Lexed {
+/**
+ * Programs that only read a here-document as text, never as commands (second round of the mcp-add review): `cat > f
+ * <<E` writes a file and `git commit -F - <<E` takes a message. A here-document they take on the line itself, with no
+ * pipe on that line, is kept as the redirect's body and not read as commands. Every other program (a shell, `python`,
+ * `node`, `ssh`, a wrapper, a name not listed) keeps its body read as commands, as before.
+ */
+const HEREDOC_READERS: ReadonlySet<string> = new Set(['cat', 'tee', 'git', 'wc', 'head', 'tail', 'sort', 'uniq', 'grep', 'cut', 'tr', 'diff', 'cmp', 'md5sum', 'sha256sum', 'shasum']);
+
+/** The here-document bodies that start after the new line at `nl`: each one's body and where the text goes on. */
+function readHeredocs(s: string, nl: number, pending: readonly { delim: string; strip: boolean }[]): { bodies: string[]; next: number } {
+  const bodies: string[] = [];
+  let at = nl + 1;
+  for (const h of pending) {
+    let body = '';
+    for (;;) {
+      if (at >= s.length) break;
+      const end = s.indexOf('\n', at);
+      const line = s.slice(at, end === -1 ? s.length : end);
+      at = end === -1 ? s.length : end + 1;
+      if ((h.strip ? line.replace(/^\t+/, '') : line) === h.delim) break;
+      body += `${h.strip ? line.replace(/^\t+/, '') : line}\n`;
+    }
+    bodies.push(body);
+  }
+  return { bodies, next: at };
+}
+
+function lexPosix(s: string, top = true): Lexed {
   const items: Item[] = [];
+  // Here-documents opened on the line being read: the redirect's item, and where its line's items start.
+  let heredocs: number[] = [];
+  let lineStart = 0;
   const nested: string[] = [];
   const opaque: string[] = [];
   const whole: string[] = [];
@@ -134,7 +166,28 @@ function lexPosix(s: string): Lexed {
     }
     if (c === '\n') {
       flush();
+      const opened = heredocs.filter((k) => items[k + 1]?.t === 'w');
+      heredocs = [];
+      if (opened.length > 0) {
+        const pending = opened.map((k) => ({ delim: (items[k + 1] as { v: string }).v, strip: items[k]?.v === '<<-' }));
+        const read = readHeredocs(s, i, pending);
+        opened.forEach((k, j) => {
+          (items[k] as { body?: string }).body = read.bodies[j] as string;
+        });
+        const line = items.slice(lineStart);
+        const readers = top && !line.some((it) => it.t === 'op' && it.v === '|') && opened.every((k) => HEREDOC_READERS.has(cmdName(stageWord(items, k, lineStart))));
+        items.push({ t: 'op', v: ';' });
+        lineStart = items.length;
+        if (readers) {
+          // The bodies are text for a program that only reads them: go on after the last closing word's line.
+          i = read.next;
+          continue;
+        }
+        i++;
+        continue;
+      }
       items.push({ t: 'op', v: ';' });
+      lineStart = items.length;
       i++;
       continue;
     }
@@ -245,6 +298,7 @@ function lexPosix(s: string): Lexed {
       }
       const m = /^(&>>|&>|<<<|<<-|<<|<>|<&|>>|>&|>\||<|>)/.exec(s.slice(i));
       const op = m ? m[1] ?? c : c;
+      if (op === '<<' || op === '<<-') heredocs.push(items.length);
       items.push({ t: 'redir', v: op });
       i += op.length;
       continue;
@@ -268,6 +322,18 @@ function lexPosix(s: string): Lexed {
   }
   flush();
   return { items, nested, opaque, whole, loose };
+}
+
+/** The command word of the stage that holds the item at `k`: its first word that is not a redirect's target or `NAME=value`. */
+function stageWord(items: readonly Item[], k: number, lineStart: number): string {
+  let from = k;
+  while (from > lineStart && items[from - 1]?.t !== 'op') from--;
+  for (let j = from; j < k; j++) {
+    const it = items[j] as Item;
+    if (it.t !== 'w' || items[j - 1]?.t === 'redir' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(it.v)) continue;
+    return it.v;
+  }
+  return '';
 }
 
 /** PowerShell keywords after which "(" opens a condition or an expression, not a command's argument (0.67.0). */
@@ -488,10 +554,10 @@ function lexCmd(s: string): Lexed {
   return { items, nested: [], opaque: [] };
 }
 
-function lex(s: string, shell: ShellKind): Lexed {
+function lex(s: string, shell: ShellKind, top: boolean): Lexed {
   if (shell === 'powershell') return lexPowerShell(s);
   if (shell === 'cmd') return lexCmd(s);
-  return lexPosix(s);
+  return lexPosix(s, top);
 }
 
 interface Stage {
@@ -520,6 +586,7 @@ function group(items: Item[]): Pipeline[] {
   let pipeline: Stage[] = [];
   let stage: Stage = { words: [], redirects: [], pipeIn: false };
   let pendingRedir: string | null = null;
+  let pendingBody: string | undefined;
   let parens = 0;
   let blocks = 0;
   let before = ';';
@@ -538,7 +605,7 @@ function group(items: Item[]): Pipeline[] {
   for (const it of items) {
     if (it.t === 'w') {
       if (pendingRedir !== null) {
-        stage.redirects.push({ op: pendingRedir, target: it.v });
+        stage.redirects.push(pendingBody !== undefined ? { op: pendingRedir, target: it.v, body: pendingBody } : { op: pendingRedir, target: it.v });
         pendingRedir = null;
       } else {
         if (stage.words.every((w) => RESERVED.has(w) || BLOCK_OPENS.has(w))) {
@@ -549,6 +616,7 @@ function group(items: Item[]): Pipeline[] {
       }
     } else if (it.t === 'redir') {
       pendingRedir = it.v;
+      pendingBody = it.body;
     } else if (it.v === '|') {
       endStage();
       stage = { words: [], redirects: [], pipeIn: true };
@@ -750,7 +818,7 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
     return;
   }
   ctx.depth++;
-  const lexed = lex(text, shell);
+  const lexed = lex(text, shell, ctx.depth === 1);
   for (const o of lexed.opaque) ctx.opaque.push(o);
   // Only the line's own words count as passed whole: a text the line hands to eval, `sh -c` or the like may have had a
   // variable put into it before it is read, so its quotes may not be the line's.
