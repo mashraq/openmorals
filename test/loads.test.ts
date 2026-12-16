@@ -552,3 +552,125 @@ describe('openmorals loads: what counts as the OpenMorals hook (0.70.0)', () => 
     }
   });
 });
+
+describe('openmorals loads: claude.ai skills that Claude Code copies into every session', () => {
+  const HELP = 'https://support.claude.com/en/articles/12512180-use-skills-in-claude.md';
+  const CHANGELOG = 'https://claude.com/changelog/claude-code-syncs-skills-and-plugins';
+  type Account = { agent: string; state: string; why: string | null; setting: string; key: string; sources: string[]; read: string; since: string };
+  const account = (d: { project: string; home: string }, args: string[] = []): Account[] => (JSON.parse(run([...args, '--json'], d).stdout) as { accountSkills: Account[] }).accountSkills;
+  const every = (text: string): string => text.split('\nLoads in every project')[1]?.split('\nRead twice')[0] ?? '';
+  const SHOWN = /Your claude\.ai skills load in every Claude Code terminal session/;
+  const UNSURE = /Could not tell whether your claude\.ai skills load in every Claude Code terminal session/;
+
+  it('Claude Code used here and no user settings file: the line is shown under loads in every project, with the setting that stops it', () => {
+    const d = dirs();
+    mkdirSync(join(d.home, '.claude'), { recursive: true });
+    const r = run([], d);
+    assert.equal(r.code, 0, r.stderr);
+    const e = every(r.stdout);
+    assert.match(e, SHOWN);
+    assert.match(e, /syncClaudeAiSkills is not set in ~\/\.claude\/settings\.json/);
+    assert.match(e, /To stop it, set "syncClaudeAiSkills": false in ~\/\.claude\/settings\.json/);
+    assert.match(e, /Claude Code v2\.1\.273 and later/);
+    assert.match(e, /API key or on Amazon Bedrock/);
+    assert.match(e, /cannot tell [^\n]*whether you have any claude\.ai skills/);
+    assert.ok(e.includes(HELP) && e.includes(CHANGELOG), e);
+    assert.match(e, /2026-12-08/);
+    assert.doesNotMatch(e, /none found/);
+    const j = account(d);
+    assert.equal(j.length, 1);
+    assert.equal(j[0]?.agent, 'claude-code');
+    assert.equal(j[0]?.state, 'loads');
+    assert.equal(j[0]?.setting, '~/.claude/settings.json');
+    assert.equal(j[0]?.key, 'syncClaudeAiSkills');
+    assert.deepEqual(j[0]?.sources, [HELP, CHANGELOG]);
+  });
+
+  it('"syncClaudeAiSkills": false in the user settings: the line is not shown, and JSON says off', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const r = run([], d);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, SHOWN);
+    assert.doesNotMatch(r.stdout, UNSURE);
+    assert.match(every(r.stdout), /none found/);
+    assert.equal(account(d)[0]?.state, 'off');
+  });
+
+  it('a settings file without the key, or with it set to true, shows the line', () => {
+    for (const [text, why] of [['{ "hooks": {} }\n', /not set/], ['{ "syncClaudeAiSkills": true }\n', /set to true/]] as const) {
+      const d = dirs();
+      put(d.home, '.claude/settings.json', text);
+      const r = run([], d);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(every(r.stdout), SHOWN, text);
+      assert.match(every(r.stdout), why, text);
+      assert.equal(account(d)[0]?.state, 'loads', text);
+    }
+  });
+
+  it('an unreadable settings file says it could not tell, never that the skills do not load', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false, }\n');
+    const r = run([], d);
+    assert.equal(r.code, 2);
+    assert.match(every(r.stdout), UNSURE);
+    assert.match(every(r.stdout), /~\/\.claude\/settings\.json could not be read \(not valid JSON/);
+    assert.doesNotMatch(r.stdout, SHOWN);
+    assert.equal(account(d)[0]?.state, 'unknown');
+  });
+
+  it('a value that is not true or false says it could not tell', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": "false" }\n');
+    const r = run([], d);
+    assert.match(every(r.stdout), UNSURE);
+    assert.match(every(r.stdout), /set to a value that is not true or false/);
+    assert.equal(account(d)[0]?.state, 'unknown');
+  });
+
+  it('a linked settings file is not followed, so it could not tell', () => {
+    const d = dirs();
+    const outside = tempDir('loads-outside');
+    put(outside, 'settings.json', '{ "syncClaudeAiSkills": false }\n');
+    mkdirSync(join(d.home, '.claude'), { recursive: true });
+    symlinkSync(join(outside, 'settings.json'), join(d.home, '.claude', 'settings.json'));
+    assert.match(every(run([], d).stdout), /Could not tell[^\n]*~\/\.claude\/settings\.json is a link, not followed/);
+    assert.equal(account(d)[0]?.state, 'unknown');
+  });
+
+  it('no sign of Claude Code in the home folder: nothing is said; ~/.claude.json alone is a sign', () => {
+    const d = dirs();
+    skill(d.home, '.agents/skills', 'deploy');
+    assert.doesNotMatch(run([], d).stdout, /claude\.ai skills/);
+    assert.deepEqual(account(d), []);
+    put(d.home, '.claude.json', '{}\n');
+    assert.match(every(run([], d).stdout), SHOWN);
+  });
+
+  it('--agent without claude-code says nothing about it; with claude-code it does', () => {
+    const d = dirs();
+    mkdirSync(join(d.home, '.claude'), { recursive: true });
+    assert.doesNotMatch(run(['--agent', 'codex'], d).stdout, /claude\.ai skills/);
+    assert.deepEqual(account(d, ['--agent', 'codex']), []);
+    assert.match(run(['--agent', 'claude-code'], d).stdout, SHOWN);
+  });
+
+  it('only the user settings file is read for it: the project setting does not turn the line off, and the line says so', () => {
+    const d = dirs();
+    mkdirSync(join(d.home, '.claude'), { recursive: true });
+    put(d.project, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const e = every(run([], d).stdout);
+    assert.match(e, SHOWN);
+    assert.match(e, /reads only ~\/\.claude\/settings\.json/);
+  });
+
+  it('never writes the setting', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "hooks": {} }\n');
+    const before = snapshot(d.home);
+    run([], d);
+    run(['--json'], d);
+    assert.deepEqual(snapshot(d.home), before);
+  });
+});

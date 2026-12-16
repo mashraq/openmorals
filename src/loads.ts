@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import { OURS, tomlHookTables, withoutTomlComments } from './doctor/hosts.js';
-import { AGENT_FOLDERS, type AgentFolders, type FolderLevel, type HookFailure, type HookPlace, type HookShape, type InstructionGroup, type McpPlace, type MemoryPlace } from './hosts/folders.js';
+import { AGENT_FOLDERS, type AccountSkills, type AgentFolders, type FolderLevel, type HookFailure, type HookPlace, type HookShape, type InstructionGroup, type McpPlace, type MemoryPlace } from './hosts/folders.js';
 
 /**
  * `openmorals loads` (Preview, 0.66.0): what each agent in the folder table (`src/hosts/folders.ts`) would load in this
@@ -168,6 +168,28 @@ export interface LoadsEveryProject {
   kind: 'instructions' | 'skill';
   agents: string[];
 }
+/**
+ * Skills an agent copies in from the person's account at the start of every session (Claude Code's claude.ai skills),
+ * read from the one user setting that stops it. Never written. `loads`: the setting is not set to stop it, so they load
+ * if there are any; `off`: it is; `unknown`: the settings file could not be read, is a link, or holds another value.
+ */
+export interface LoadsAccountSkills {
+  agent: string;
+  what: string;
+  where: string;
+  state: 'loads' | 'off' | 'unknown';
+  /** Why, in words: "not set", "set to true", or what could not be read. */
+  why: string;
+  /** The settings file read, as shown (`~/.claude/settings.json`). */
+  setting: string;
+  key: string;
+  /** The value that stops it. */
+  off: boolean;
+  since: string;
+  except: string;
+  sources: readonly string[];
+  read: string;
+}
 export interface LoadsReadTwice {
   skill: string;
   folders: string[];
@@ -185,6 +207,8 @@ export interface LoadsReport {
   agents: AgentLoads[];
   /** User-level instruction files and skills: they load in every project. */
   everyProject: LoadsEveryProject[];
+  /** Skills copied in from the person's account in every session, per agent that does so and is used here. */
+  accountSkills: LoadsAccountSkills[];
   /** One skill name in two folders that one agent reads. */
   readTwice: LoadsReadTwice[];
   /** Instruction files that are there and that an agent does not read. */
@@ -735,6 +759,44 @@ function mcpOf(s: Scan, a: AgentFolders, links: LoadsLink[]): LoadsMcp | null {
   return { files, sources: t.sources, read: t.read };
 }
 
+/** Whether a user-level path is there (a link or a path that cannot be looked at counts: something is there). */
+function present(s: Scan, rel: string): boolean {
+  const st = s.disk.stat(abs(s, 'user', rel));
+  return st.ok || !st.missing;
+}
+
+/**
+ * What the agent's user setting says about skills copied in from the person's account. Only that one file is read; null
+ * when nothing in the home folder shows the agent is used here.
+ */
+function accountSkillsOf(s: Scan, a: AgentFolders): LoadsAccountSkills | null {
+  const t: AccountSkills | undefined = a.accountSkills;
+  if (t === undefined || !t.usedWhen.some((u) => present(s, u))) return null;
+  const path = shown('user', t.setting.path);
+  const key = t.setting.key;
+  const row = (state: LoadsAccountSkills['state'], why: string): LoadsAccountSkills => ({ agent: a.id, what: t.what, where: t.where, state, why, setting: path, key, off: t.setting.off, since: t.since, except: t.except, sources: t.sources, read: t.read });
+  const before = s.unreadable.size;
+  const r = reach(s, 'user', t.setting.path);
+  if (r.kind === 'link') return row('unknown', `${shown('user', r.at)} is a link, not followed`);
+  if (r.kind === 'none') return s.unreadable.size > before ? row('unknown', `${path} could not be read`) : row('loads', `${key} is not set in ${path}, which is not there`);
+  if (r.kind !== 'file') return row('unknown', `${path} is not a file`);
+  const text = readSettings(s, 'user', t.setting.path);
+  if (text.kind === 'link') return row('unknown', `${path} is a link, not followed`);
+  if (text.kind === 'error') return row('unknown', `${path} could not be read (${text.error})`);
+  const parsed = parseJson(text.text);
+  const bad = (error: string): LoadsAccountSkills => {
+    s.unreadable.add(`${path}: ${error}`);
+    return row('unknown', `${path} could not be read (${error})`);
+  };
+  if (!parsed.ok) return bad(parsed.error);
+  if (!isObj(parsed.value)) return bad('not a JSON object');
+  if (!Object.prototype.hasOwnProperty.call(parsed.value, key)) return row('loads', `${key} is not set in ${path}`);
+  const v = parsed.value[key];
+  if (v === t.setting.off) return row('off', `${key} is set to ${String(v)} in ${path}`);
+  if (typeof v === 'boolean') return row('loads', `${key} is set to ${String(v)} in ${path}`);
+  return row('unknown', `${key} is set to a value that is not true or false in ${path}`);
+}
+
 function sizeOf(instructions: readonly LoadsInstruction[], skills: readonly LoadsSkill[]): LoadsSize {
   let bytes = 0;
   let files = 0;
@@ -768,6 +830,7 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
   const table = (input.table ?? AGENT_FOLDERS).filter((a) => wanted.length === 0 || wanted.includes(a.id));
   const notRead: LoadsNotRead[] = [];
   const agents = table.map((a) => agentLoads(s, a, notRead));
+  const accountSkills = table.map((a) => accountSkillsOf(s, a)).filter((x): x is LoadsAccountSkills => x !== null);
 
   const every = new Map<string, LoadsEveryProject>();
   const note = (path: string, kind: LoadsEveryProject['kind'], agent: string): void => {
@@ -799,6 +862,7 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
     home: input.home,
     agents,
     everyProject: [...every.values()].sort(byText((e) => e.path)),
+    accountSkills,
     readTwice: [...twice.values()].sort(byText((e) => `${e.skill}\u0000${e.folders.join('\u0000')}`)),
     notRead,
     unreadable: [...s.unreadable].sort(),
@@ -873,6 +937,17 @@ function mcpLines(m: LoadsMcp, out: string[]): void {
   }
 }
 
+/** The lines for skills copied in from the person's account: what loads where, why, the setting that stops it, and what is not known. */
+function accountLines(x: LoadsAccountSkills, out: string[]): void {
+  const what = x.what.charAt(0).toUpperCase() + x.what.slice(1);
+  const stop = `"${x.key}": ${String(x.off)}`;
+  out.push(`  ${x.what} (copied in from your account): ${x.agent}`);
+  if (x.state === 'loads') out.push(`    ${what} load in ${x.where} (${x.since} and later): ${x.why}.`, `    To stop it, set ${stop} in ${x.setting}; loads only reads it and never writes it.`);
+  else out.push(`    Could not tell whether ${x.what} load in ${x.where} (${x.since} and later): ${x.why}.`, `    They do unless ${x.setting} sets ${stop}; loads only reads it and never writes it.`);
+  out.push(`    This does not happen ${x.except}; loads reads only ${x.setting} and cannot tell whether that applies here, whether managed or project settings change it, or whether you have any ${x.what.replace(/^your /, '')}.`);
+  out.push(`    Documentation read ${x.read}: ${x.sources.join(' ')}`);
+}
+
 export function formatLoadsText(r: LoadsReport): string {
   const out: string[] = [];
   out.push("openmorals loads (Preview): what each coding agent would load here, from each agent's documentation.", `Project: ${r.project}`, `Home: ${r.home}`);
@@ -911,8 +986,10 @@ export function formatLoadsText(r: LoadsReport): string {
   }
   if (out[out.length - 1] === '') out.pop();
   out.push('', 'Loads in every project (user level):');
-  if (r.everyProject.length === 0) out.push('  none found');
+  const account = r.accountSkills.filter((x) => x.state !== 'off');
+  if (r.everyProject.length + account.length === 0) out.push('  none found');
   for (const e of r.everyProject) out.push(`  ${e.path} (${e.kind}): ${e.agents.join(', ')}`);
+  for (const x of account) accountLines(x, out);
   out.push('', 'Read twice (one skill name in two folders one agent reads):');
   if (r.readTwice.length === 0) out.push('  none found');
   for (const e of r.readTwice) out.push(`  ${e.skill} in ${e.folders.join(' and ')}: ${e.agents.join(', ')}`);

@@ -28,11 +28,27 @@ Every line of the text report is printed with its control and format characters 
 
 Then three lists across all agents:
 
-- **Loads in every project:** your user-level instruction files and skills, with the agents that read each one. They reach every session of that agent, whatever the project.
+- **Loads in every project:** your user-level instruction files and skills, with the agents that read each one. They reach every session of that agent, whatever the project. Also, where Claude Code is used here, your claude.ai skills: see [Your claude.ai skills in every Claude Code session](#your-claudeai-skills-in-every-claude-code-session).
 - **Read twice:** one skill name in two folders that one agent reads (for example `.agents/skills/review` and `.claude/skills/review`, both read by Cursor). The two copies can differ.
 - **Not read:** files that are there and that an agent does not read, with why: `AGENTS.md` beside a `CLAUDE.md` that does not import it (Claude Code), or a second file where an agent reads only the first one it finds.
 
 `--json` prints the same as one JSON object (`LoadsReport` in [API.md](../API.md#openmorals-loads-and-loadsreport-preview-0660)). JSON escapes the C0 controls itself; since 0.70.0 DEL, the C1 controls, format characters and the line and paragraph separators are escaped too (`\u009b`), so the output holds none of them raw and reads back to the same names.
+
+## Your claude.ai skills in every Claude Code session
+
+Claude Code v2.1.273 and later copies the skills in your claude.ai account into every Claude Code session in the terminal, one way, at the start of the session, unless your user settings say `"syncClaudeAiSkills": false`. They then load in every project, like a skill in `~/.claude/skills`, though no file of them is in any folder `loads` reads. Claude's help page says this does not happen when Claude Code runs with an API key or on Amazon Bedrock. Source: [Use skills in Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude.md) and the changelog entry of 17 Sep 2026, [Claude Code syncs skills and plugins](https://claude.com/changelog/claude-code-syncs-skills-and-plugins), both read 8 Dec 2026.
+
+`loads` reads `~/.claude/settings.json` for that key, and only when Claude Code shows signs of being used for you (a `~/.claude` folder or a `~/.claude.json` file); otherwise it says nothing about it.
+
+| `~/.claude/settings.json` | Under "Loads in every project" | `accountSkills[].state` in `--json` |
+|---|---|---|
+| not there, or there without the key | the line that your claude.ai skills load in every Claude Code terminal session, with the setting that stops it | `loads` |
+| `"syncClaudeAiSkills": true` | the same line, saying it is set to true | `loads` |
+| `"syncClaudeAiSkills": false` | nothing | `off` |
+| not valid JSON, too large or cannot be read (also under "Could not read"; exit 2) | "Could not tell whether...", with why and the setting that stops it | `unknown` |
+| a link (not followed), or the key set to anything but `true` or `false` | "Could not tell whether...", with why | `unknown` |
+
+It never writes the setting. To stop the copying, add `"syncClaudeAiSkills": false` to `~/.claude/settings.json` yourself. The line says what `loads` cannot tell: whether Claude Code signs in with an API key or Bedrock here, whether you have any claude.ai skills at all, and whether a project's `.claude/settings.json` or managed settings change it. The pages read name the setting but not which settings files it is honoured in, so only the user file is read; a project file that sets it does not remove the line.
 
 ## Where the facts come from
 
@@ -61,3 +77,4 @@ Where an agent is also in the hook table of [host-settings.md](host-settings.md)
 - MCP servers of the agents with no MCP row, Claude Code's servers kept elsewhere than `.mcp.json` and `~/.claude.json`, and Copilot's `.mcp.json` files in folders above the project.
 - Whether a hook or a server would actually run: trust prompts, approvals and switches that turn hooks off (`disableAllHooks`, `hooksDisabled`) are not read. A hook is "the OpenMorals hook" (0.70.0) when its command (the `command`, `bash` or `powershell` field) starts with `openmorals hook <host>`: by name or by a path, through `npx`, `bunx`, `pnpm dlx` or `node` and the package's `cli.js`, after variable assignments. A comment (`true # openmorals hook claude-code`), a description or a word inside another command (`echo "openmorals hook claude-code"`) does not count. Its matcher (which tools it fires on) and what is done with its answer (`openmorals hook claude-code || true`) are not checked; the "yes" line says so. A command that starts another way and runs the hook later in the line reads as "not among them". `openmorals doctor` keeps its own test, which looks for the words anywhere in the command.
 - A real token count: the token figures are estimates.
+- Your claude.ai skills themselves: their names, number and size are in your account, not on this disk. The line says only that they would be copied in.

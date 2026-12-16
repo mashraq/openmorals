@@ -122,3 +122,25 @@ describe('hooks and MCP places in the agent folder table (0.69.0)', () => {
     assert.deepEqual(AGENT_FOLDERS.filter((a) => a.mcp !== undefined).map((a) => a.id), ['claude-code', 'codex', 'gemini-cli', 'grok-build', 'copilot-cli', 'mistral-vibe']);
   });
 });
+
+describe('account skills in the agent folder table', () => {
+  const account = { what: 'your x skills', where: 'every X session', setting: { path: '.x/settings.json', key: 'sync', off: false }, usedWhen: ['.x'], since: 'X v1', except: 'not with an API key', sources: ['https://example.com/sync'], read: '2026-12-08' };
+
+  it('a row with account skills and no address, no date or a path that is not relative fails the table check', () => {
+    assert.deepEqual(folderTableProblems([row({ accountSkills: account })]), []);
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, sources: [] } })]).some((p) => /x: no address .*account skills/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, read: '8 Dec' } })]).some((p) => /x: no date .*account skills/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, setting: { ...account.setting, path: '/etc/x.json' } } })]).some((p) => /x: account skills setting .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, usedWhen: ['../x'] } })]).some((p) => /x: account skills sign .*not a relative path/.test(p)));
+  });
+
+  it('Claude Code is the one row, with the setting, the version and the pages it came from', () => {
+    assert.deepEqual(AGENT_FOLDERS.filter((a) => a.accountSkills !== undefined).map((a) => a.id), ['claude-code']);
+    const a = AGENT_FOLDERS.find((x) => x.id === 'claude-code')?.accountSkills;
+    assert.ok(a !== undefined);
+    assert.deepEqual(a.setting, { path: '.claude/settings.json', key: 'syncClaudeAiSkills', off: false });
+    assert.match(a.since, /v2\.1\.273/);
+    assert.deepEqual(a.sources, ['https://support.claude.com/en/articles/12512180-use-skills-in-claude.md', 'https://claude.com/changelog/claude-code-syncs-skills-and-plugins']);
+    assert.equal(a.read, '2026-12-08');
+  });
+});

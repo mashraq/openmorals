@@ -22,8 +22,10 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       OpenMorals hook is among them and what its documentation says a failed hook
       does; and its MCP servers by name. A hook's command and a server's command,
       arguments, environment and address are never shown. Then what loads in every
-      project, a skill read twice (one name in two folders one agent reads), and
-      files that are there and not read. Each agent says whether a live run has
+      project (with your claude.ai skills, which Claude Code copies into every
+      terminal session unless ~/.claude/settings.json sets
+      "syncClaudeAiSkills": false; read, never written), a skill read twice (one
+      name in two folders one agent reads), and files that are there and not read. Each agent says whether a live run has
       checked it. Only the project folder itself is read, not its parents. A link
       is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
       files per folder are listed, and a folder with more is named. Writes nothing.

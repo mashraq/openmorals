@@ -93,6 +93,27 @@ export interface McpTable {
   read: string;
 }
 
+/**
+ * Skills the agent copies in from the person's account at the start of a session, so they load in every project, and
+ * the user setting that stops it. `loads` reads the setting and never writes it.
+ */
+export interface AccountSkills {
+  /** What loads, as the report names it ("your claude.ai skills"). */
+  what: string;
+  /** Where it loads ("every Claude Code terminal session"). */
+  where: string;
+  /** The user-level JSON settings file (relative to the home folder), the key, and the value that turns it off. */
+  setting: { path: string; key: string; off: boolean };
+  /** Files or folders at user level that show the agent is used here; when none is there, the report says nothing. */
+  usedWhen: readonly string[];
+  /** The version it arrived in, as the source gives it. */
+  since: string;
+  /** When the source says it does not happen ("when ... "). */
+  except: string;
+  sources: readonly string[];
+  read: string;
+}
+
 export interface AgentFolders {
   /** The same id as in the hook capability table where the agent is in both. */
   id: string;
@@ -130,6 +151,8 @@ export interface AgentFolders {
   hooks?: HookTable;
   /** Where the agent reads MCP servers; absent when the pages read do not say where or in what shape. `loads` shows the names only. */
   mcp?: McpTable;
+  /** Skills copied in from the person's account in every session, and the setting that stops it; absent when the pages read do not say. */
+  accountSkills?: AccountSkills;
 }
 
 const READ = '2026-12-08';
@@ -177,6 +200,16 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
         { level: 'user', path: '.claude.json', shape: { json: ['projects', '$project', 'mcpServers'] }, part: "this project's entry" },
       ],
       sources: ['https://code.claude.com/docs/en/mcp.md'],
+      read: READ,
+    },
+    accountSkills: {
+      what: 'your claude.ai skills',
+      where: 'every Claude Code terminal session',
+      setting: { path: '.claude/settings.json', key: 'syncClaudeAiSkills', off: false },
+      usedWhen: ['.claude', '.claude.json'],
+      since: 'Claude Code v2.1.273',
+      except: 'when Claude Code runs with an API key or on Amazon Bedrock',
+      sources: ['https://support.claude.com/en/articles/12512180-use-skills-in-claude.md', 'https://claude.com/changelog/claude-code-syncs-skills-and-plugins'],
       read: READ,
     },
   },
@@ -773,6 +806,11 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
     if (a.mcp !== undefined) {
       dated(a.id, 'MCP', a.mcp.sources, a.mcp.read);
       for (const f of a.mcp.files) settings('MCP file', f.path);
+    }
+    if (a.accountSkills !== undefined) {
+      dated(a.id, 'account skills', a.accountSkills.sources, a.accountSkills.read);
+      relative(a.id, 'account skills setting', a.accountSkills.setting.path);
+      for (const u of a.accountSkills.usedWhen) relative(a.id, 'account skills sign', u);
     }
     for (const n of a.learnNames) if (n === '' || n.includes('/')) out.push(`${a.id}: instruction name ${JSON.stringify(n)} is not a file name`);
     if (own !== undefined && (own.includes('/') || !own.startsWith('.'))) out.push(`${a.id}: own folder ${JSON.stringify(own)} is not one dot folder`);

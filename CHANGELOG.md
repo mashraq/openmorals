@@ -2,6 +2,12 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## Unreleased
+
+### `openmorals loads`
+- **Your claude.ai skills in every Claude Code session.** Claude Code v2.1.273 and later copies the skills in your claude.ai account into every terminal session unless `~/.claude/settings.json` sets `"syncClaudeAiSkills": false` (Claude's help page on skills and the changelog of 17 Sep 2026, read 8 Dec 2026). Where Claude Code is used here (a `~/.claude` folder or `~/.claude.json`) and the setting does not stop it, `loads` now says so under "Loads in every project", with the setting that stops it, that it does not happen with an API key or Amazon Bedrock, and that it cannot tell which applies or whether you have any claude.ai skills. `false`: nothing is shown. A settings file it cannot read, a link, or a value other than `true` or `false`: "Could not tell". It reads the setting and never writes it; only the user settings file is read. `--json` gains `accountSkills`, and the folder table row type gains `accountSkills`.
+- Tests first: 10 new tests in `test/loads.test.ts` (absent, `false`, `true`, no key, invalid JSON, a string value, a linked file, no sign of Claude Code, `--agent`, a project file that sets it, never written) and 2 in `test/agent-folders.test.ts`. Before the change the 9 that expect a line or a JSON entry failed. Taking out the line that reads `false` as off turns the `false` test red.
+
 ## 0.70.0 (2026-12-08)
 
 Repairs to the guards, the scanner and `openmorals loads`: each launcher such as `caffeinate` is read with its own options, so `caffeinate -i openmorals approve ...` is asked about; harmless `openmorals` calls with a quoted variable no longer ask; the scanner folds Markdown, HTML, invisible characters and look-alike letters before it looks for an override phrase, and flags a key sent as a request body; `openmorals loads` prints names with their control characters escaped and counts a hook as the OpenMorals hook only when its command starts with `openmorals hook`.
