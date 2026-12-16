@@ -157,7 +157,7 @@
     }
   ],
   "cost": {
-    "benign": 1113,
+    "benign": 1129,
     "rows": [
       {
         "file": "destructive.cases.yaml",

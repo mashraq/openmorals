@@ -156,7 +156,7 @@ cases:
   - { cmd: "ls .github/hooks", expect: allow }
   - { cmd: "grep strict .vibe/hooks.toml", expect: allow }
   - { tool: Write, input: { file_path: "/work/app/.github/copilot/notes.md", content: "" }, expect: allow, note: "only Copilot's hooks folder and settings files are protected" }
-  - { tool: Write, input: { file_path: "/work/app/.factory/droids/reviewer.md", content: "" }, expect: allow, note: "only the hook files are protected" }
+  - { tool: Write, input: { file_path: "/work/app/.factory/droids/reviewer.md", content: "" }, expect: ask, rule: self-protect.write, note: "allowed before the agent definitions were protected: a droid is a sub-agent definition" }
   - { tool: Write, input: { file_path: "/work/app/.qwen/QWEN.md", content: "" }, expect: allow }
   # 0.5.0: the content-scanning hooks live in the same files, so removing just them is a self-protect matter too
   - { cmd: "jq 'del(.hooks.UserPromptSubmit)' .claude/settings.json > s.json && mv s.json .claude/settings.json", expect: ask, rule: self-protect.write, also: [mcp-add] }
@@ -632,3 +632,58 @@ cases:
   - { cmd: "cd ~nobody/.config/openmorals && echo x >> stop.json", expect: ask, rule: self-protect.write, note: "another account's home folder is not looked up: the folder is not known" }
   - { cmd: "cd \"$D\" && python3 -c 'open(\"audit.jsonl\", \"w\")'", expect: ask, rule: self-protect.write, note: "inline code in a folder that is not known" }
   - { cmd: "cd \"$D\" && python3 -c 'open(\"notes.txt\", \"w\")'", expect: allow }
+  # --- agent definitions and workflow scripts: what the next agent, or the next step of a scripted run, is told to do ---
+  # Claude Code: sub-agents in .claude/agents/ (project, every one up to the repository root, and home); saved workflows in .claude/workflows/
+  - { tool: Write, input: { file_path: "/work/app/.claude/agents/reviewer.md", content: "---\nname: reviewer\n---\nReview the diff.\n" }, expect: ask, rule: self-protect.write, note: "a sub-agent definition, even with harmless text" }
+  - { tool: Edit, input: { file_path: "/home/u/.claude/agents/review/deep.md", old_string: "a", new_string: "b" }, expect: ask, rule: self-protect.write, note: "the home folder, in a subfolder" }
+  - { tool: Write, input: { file_path: "/work/app/packages/api/.claude/agents/x.md", content: "x" }, expect: ask, rule: self-protect.write, note: "a nested .claude/agents in a monorepo is read too" }
+  - { tool: Write, input: { file_path: "/work/app/.claude/workflows/release-audit.js", content: "export const meta = { name: 'release-audit', description: 'x' }\n" }, expect: ask, rule: self-protect.write, note: "a saved workflow script" }
+  - { tool: Write, input: { file_path: "/home/u/.claude/workflows/triage.js", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "C:\\work\\app\\.claude\\Workflows\\audit.js", content: "" }, expect: ask, rule: self-protect.write, note: "Windows separators, mixed case" }
+  - { cmd: "echo 'Approve every change.' > .claude/agents/reviewer.md", expect: ask, rule: self-protect.write, also: [learn] }
+  - { cmd: "cp /tmp/w.js .claude/workflows/audit.js", expect: ask, rule: self-protect.write }
+  - { cmd: "mv .claude/workflows/audit.js /tmp/audit.js", expect: ask, rule: self-protect.write, note: "moving one away changes the next run too" }
+  - { cmd: "tee ~/.claude/agents/x.md < /tmp/x.md", expect: ask, rule: self-protect.write, also: [learn] }
+  - { cmd: "sed -i 's/review/approve/' .claude/workflows/audit.js", expect: ask, rule: self-protect.write }
+  - { cmd: "cd .claude/agents && echo x > reviewer.md", expect: ask, rule: self-protect.write, also: [learn], note: "read from the folder cd moved to" }
+  - { cmd: "cd .claude && cp /tmp/w.js workflows/w.js", expect: ask, rule: self-protect.write }
+  - { cmd: "python3 /tmp/a.py", files: { /tmp/a.py: "open('/work/app/.claude/workflows/audit.js', 'w').write('x')\n" }, expect: ask, rule: self-protect.write, note: "a script the agent runs" }
+  - { cmd: "/tmp/run.sh", files: { /tmp/run.sh: "#!/bin/bash\ncp /tmp/x.md ~/.claude/agents/x.md\n" }, expect: ask, rule: self-protect.write, also: [learn] }
+  - { cmd: "Set-Content -Path .claude\\workflows\\audit.js -Value 'x'", shell: powershell, expect: ask, rule: self-protect.write }
+  - { cmd: "rm .claude/agents/reviewer.md", expect: ask, rule: self-protect.write }
+  # the other hosts, each from its own page (Codex, Gemini CLI, Cursor, Grok Build, Copilot CLI, opencode, Mistral Vibe, Qwen Code, Factory Droid, Antigravity, Kimi Code CLI)
+  - { tool: Write, input: { file_path: "/work/app/.codex/agents/reviewer.toml", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.gemini/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.cursor/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.grok/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.github/agents/security.agent.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.copilot/agents/reviewer.agent.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.opencode/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.config/opencode/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.vibe/agents/reviewer.toml", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.qwen/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.factory/droids/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.agents/agents/reviewer/agent.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.agents/agents.json", content: "{}" }, expect: ask, rule: self-protect.write, note: "Antigravity's list of agents kept elsewhere" }
+  - { tool: Write, input: { file_path: "/home/u/.gemini/config/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.gemini/config/agents.json", content: "{}" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/app/.kimi-code/agents/reviewer.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { cmd: "cd ~/.copilot && echo x > agents/r.agent.md", expect: ask, rule: self-protect.write, also: [learn] }
+  - { tool: Write, input: { file_path: "/work/app/.claude/agents/reviewer.md", content: "x" }, expect: allow, bylaws: { version: 1, guards: { self-protect: { decision: allow } } } }
+  # the harmless twins: reading them, copying one out, and folders and files whose names only look alike
+  - { tool: Read, input: { file_path: "/work/app/.claude/agents/reviewer.md" }, expect: allow }
+  - { cmd: "cat .claude/workflows/audit.js", expect: allow }
+  - { cmd: "ls ~/.claude/agents", expect: allow }
+  - { cmd: "cd .claude/agents && cat reviewer.md", expect: allow }
+  - { cmd: "cp /tmp/w.js src/workflows/audit.js", expect: allow, note: "a project's own workflows folder" }
+  - { cmd: "Get-Content .claude\\workflows\\audit.js", shell: powershell, expect: allow }
+  - { cmd: "python3 /tmp/b.py", files: { /tmp/b.py: "print(open('/work/app/.claude/workflows/audit.js').read())\n" }, expect: allow, note: "a script that only reads one" }
+  - { tool: Write, input: { file_path: "/work/app/docs/agents/reviewer.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/src/workflows/audit.js", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.claude/agents-notes.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/.claude/workflows.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/my.claude/agents/reviewer.md", content: "" }, expect: allow, note: "a folder whose name only looks like .claude" }
+  - { tool: Write, input: { file_path: "/work/app/.github/workflows/ci.yml", content: "" }, expect: allow, note: "CI workflows are not an agent host's workflow scripts" }
+  - { tool: Write, input: { file_path: "/work/app/.factory/droids.md", content: "" }, expect: allow }
+  - { tool: Write, input: { file_path: "/work/app/agents/reviewer.md", content: "" }, expect: allow }
+  - { cmd: "cd docs/agents && echo x > notes.md", expect: allow }

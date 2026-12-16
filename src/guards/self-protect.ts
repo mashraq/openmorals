@@ -74,6 +74,39 @@ export const AGENT_PLUGIN_FILES: readonly RegExp[] = [
   /(^|\/)\.gemini\/extensions(\/|$)/,
 ];
 
+/**
+ * Sub-agent and custom-agent definitions, and saved workflow scripts: what the next agent, or the next step of a scripted
+ * run, is told to do. An agent that edits one changes that without the person seeing it, so a write asks, as for the
+ * hook files; reading one stays allowed. Each place is the one its host's own page names, project and home alike.
+ */
+export const AGENT_DEFINITION_FILES: readonly RegExp[] = [
+  // Claude Code: https://code.claude.com/docs/en/sub-agents.md (every .claude/agents up to the repository root, and
+  // ~/.claude/agents) and https://code.claude.com/docs/en/workflows.md (saved workflows in .claude/workflows and ~/.claude/workflows)
+  /(^|\/)\.claude\/(agents|workflows)(\/|$)/,
+  // Codex: https://learn.chatgpt.com/docs/agent-configuration/subagents.md
+  /(^|\/)\.codex\/agents(\/|$)/,
+  // Gemini CLI: https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/core/subagents.md
+  /(^|\/)\.gemini\/agents(\/|$)/,
+  // Cursor: https://docs.grok.com/build/agents-window/subagents.md; Grok Build: https://docs.grok.com/build/features/subagents.md
+  /(^|\/)\.(cursor|grok)\/agents(\/|$)/,
+  // Copilot CLI: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli
+  /(^|\/)\.github\/agents(\/|$)/,
+  /(^|\/)\.copilot\/agents(\/|$)/,
+  // opencode: https://opencode.ai/docs/agents (the page names agents/, not agent/)
+  /(^|\/)(\.opencode|\.config\/opencode)\/agents(\/|$)/,
+  // Mistral Vibe: https://docs.mistral.ai/vibe/code/cli/agents.md
+  /(^|\/)\.vibe\/agents(\/|$)/,
+  // Qwen Code: https://raw.githubusercontent.com/QwenLM/qwen-code/main/docs/users/features/sub-agents.md
+  /(^|\/)\.qwen\/agents(\/|$)/,
+  // Factory Droid: https://docs.factory.com/harness/subagents.md
+  /(^|\/)\.factory\/droids(\/|$)/,
+  // Antigravity: https://antigravity.google/docs/subagents (the folders, and the list of agents kept elsewhere);
+  // Kimi Code CLI also reads .agents/agents: https://www.kimi.com/code/docs/en/kimi-code-cli/customization/sub-agents.html
+  /(^|\/)\.agents\/(agents(\/|$)|agents\.json$)/,
+  /(^|\/)\.gemini\/config\/(agents(\/|$)|agents\.json$)/,
+  /(^|\/)\.kimi-code\/agents(\/|$)/,
+];
+
 const PROTECTED = [
   /(^|\/)openmorals\.ya?ml$/,
   /(^|\/)openmorals\/(audit\.jsonl|sessions|orders|order-templates)(\/|$)/,
@@ -84,6 +117,8 @@ const PROTECTED = [
   ...AGENT_HOOK_FILES,
   // installed plugins and extensions and managed settings of Claude Code, Codex and Gemini CLI (0.61.0)
   ...AGENT_PLUGIN_FILES,
+  // sub-agent and custom-agent definitions and saved workflow scripts: what the next agent or the next step of a scripted run does
+  ...AGENT_DEFINITION_FILES,
   // git hooks and hook managers (0.32.0): the checks git runs before a commit or push are a gate the agent must not edit
   ...GIT_HOOK_FILES,
 ];
@@ -400,6 +435,7 @@ function protectedWhat(...paths: readonly (string | null)[]): string {
   if (ps.some((p) => isGitHookPath(p))) return 'a git hook or hook manager file, a check git runs before a commit or push';
   if (ps.some((p) => AGENT_HOOK_FILES.some((re) => re.test(p)))) return "an agent's hook or plugin settings, which can switch openmorals off";
   if (ps.some((p) => AGENT_PLUGIN_FILES.some((re) => re.test(p)))) return "an agent's installed plugin or extension or its managed settings, which the agent loads hooks and skills from";
+  if (ps.some((p) => AGENT_DEFINITION_FILES.some((re) => re.test(p)))) return 'an agent definition or workflow script, which tells the next agent or the next step of a scripted run what to do';
   return "the guard's own configuration or records";
 }
 
@@ -842,7 +878,7 @@ const MAX_SCRIPT_TOKENS = 2000;
 
 /** Names whose mention in a script too large to judge asks: the guard's own folder and files, and the hook and instruction files. */
 const PROTECTED_NAMES: readonly string[] = [
-  'openmorals', 'audit.jsonl', 'approvals.jsonl', 'stop.json', '.claude/', '.codex/', '.gemini/', '.cursor/', '.agents/', '.github/hooks', '.github/copilot',
+  'openmorals', 'audit.jsonl', 'approvals.jsonl', 'stop.json', '.claude/', '.codex/', '.gemini/', '.cursor/', '.agents/', '.github/hooks', '.github/copilot', '.github/agents',
   '.copilot/', '.factory/', '.vibe/', '.kimi-code/', '.qwen/', '.grok/', 'opencode', 'openclaw', '.git/hooks', '.husky', '.githooks', 'pre-commit-config', 'lefthook',
   'simple-git-hooks', 'overcommit', 'claude.md', 'agents.md', 'gemini.md', '.mcp.json',
 ];

@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 1148,
+    "benign": 1164,
     "rows": [
       {
         "file": "budget.cases.yaml",
@@ -608,6 +608,14 @@
         "label": "sudo openmorals packs show \"$P\"",
         "decision": "ask",
         "rule": "rules.ask-before-sudo"
+      },
+      {
+        "file": "self-protect.cases.yaml",
+        "index": 628,
+        "line": 672,
+        "label": "Write {\"file_path\":\"/work/app/.claude/agents/reviewer.md\",\"content\":\"x\"}",
+        "decision": "deny",
+        "rule": "self-protect.write"
       },
       {
         "file": "test-lock.cases.yaml",

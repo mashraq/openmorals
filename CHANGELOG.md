@@ -2,6 +2,17 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## Unreleased
+
+The self-protect guard now asks before an agent writes a host's sub-agent definitions or saved workflow scripts, because an edit there changes what the next agent, or the next step of a scripted run, is told to do without the person seeing it.
+
+### Agent definitions and workflow scripts
+- **Asked about like the hook files.** A write, move or removal of a file in Claude Code's `.claude/agents/` (in the project, any `.claude/agents/` up to the repository root, and `~/.claude/agents/`) or `.claude/workflows/` (project and home) asks under `self-protect.write`, with its own reason, and `guards.self-protect` decides it. So do the agent folders the other hosts' own pages name: Codex `.codex/agents/`, Gemini CLI `.gemini/agents/`, Cursor `.cursor/agents/`, Grok Build `.grok/agents/`, Copilot CLI `.github/agents/` and `~/.copilot/agents/`, opencode `.opencode/agents/` and `~/.config/opencode/agents/`, Mistral Vibe `.vibe/agents/`, Qwen Code `.qwen/agents/`, Factory Droid `.factory/droids/`, Antigravity `.agents/agents/`, `.agents/agents.json` and `~/.gemini/config/agents/` with its `agents.json`, and Kimi Code CLI `.kimi-code/agents/`. Every form the guard already reads counts: a file tool, a redirect, `cp`, `mv`, `tee`, `sed -i`, a relative path after a `cd`, a script the agent runs, PowerShell. Reading and listing them stay allowed.
+- **Before**, a file tool writing harmless-looking text to `.claude/agents/reviewer.md` was allowed (the learn guard scans what it says and asked only on a finding), and nothing at all asked before a write to `.claude/workflows/`. The learn guard's finding on a sub-agent file now shows as "+1 more" behind this ask.
+- Not matched: look-alike names (`docs/agents/`, `src/workflows/`, `.claude/agents-notes.md`, `.github/workflows/`) and opencode's `agent/` folder, which its page does not name. Not covered: OpenClaw, whose agents are entries in `openclaw.json` (already protected); Antigravity's workflows, whose page could not be confirmed; a Claude Code config folder moved with `CLAUDE_CONFIG_DIR`; plugin-provided agents and workflows outside the installed plugin folders; a run's own script under `~/.claude/projects/`. Copying a definition out (`cp .claude/agents/x.md /tmp/`) asks, as copying any protected file out already did.
+- `diff-class` holds a change to these files for review as a file the self-protect guard protects.
+- eval: 51 new rows (each risky one with a harmless twin), and one row that was allowed (`.factory/droids/reviewer.md`) now asks. Fourteen learn rows in sub-agent folders set self-protect to allow so that they still check the learn guard's own finding.
+
 ## 0.75.0 (2026-12-16)
 
 The guards now read a relative path from the folder the command runs in after a `cd` or a program's own folder option, and read the script a command runs for what it writes.

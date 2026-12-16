@@ -129,7 +129,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 1130,
+    "benign": 1146,
     "rows": [
       {
         "file": "detectors.cases.yaml",
