@@ -72,14 +72,23 @@ function pinnedName(env: Env): string | null {
   return /^[A-Za-z0-9_-]{1,64}$/.test(name) && !DEVICE.test(name) ? name : null;
 }
 
+/**
+ * Where an agent's config folder is: `<home>/<folder>`, or the full path in the variable `variable` when it is set.
+ * Unset or empty means the home folder's; a value that is not a full path is not used (`absolute: false`): the pages do
+ * not say what it is resolved against. The one rule for every part of openmorals that reads Claude Code's folder
+ * (`CLAUDE_CONFIG_DIR`); the folder table names the variable and folder (`AgentFolders.accountSkills.configDir`).
+ */
+export function configFolder(home: string, env: Env, variable = 'CLAUDE_CONFIG_DIR', folder = '.claude'): { config: string; moved: boolean; absolute: boolean } {
+  const set = env[variable];
+  if (set === undefined || set === '') return { config: join(home, folder), moved: false, absolute: true };
+  return { config: set, moved: true, absolute: isAbsolute(set) };
+}
+
 function configPlace(home: string, env: Env): ConfigPlace | { why: string; config: string; projects: string } {
-  const set = env['CLAUDE_CONFIG_DIR'];
-  if (set === undefined || set === '') {
-    const config = join(home, '.claude');
-    return { config, projects: join(config, 'projects') };
-  }
-  if (!isAbsolute(set)) return { why: `CLAUDE_CONFIG_DIR is not a full path (${set}), so where Claude Code keeps projects is not known`, config: set, projects: join(set, 'projects') };
-  return { config: set, projects: join(set, 'projects') };
+  const c = configFolder(home, env);
+  const place = { config: c.config, projects: join(c.config, 'projects') };
+  if (!c.absolute) return { why: `CLAUDE_CONFIG_DIR is not a full path (${c.config}), so where Claude Code keeps projects is not known`, ...place };
+  return place;
 }
 
 function safeName(name: string): boolean {

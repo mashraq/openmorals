@@ -28,11 +28,48 @@ Every line of the text report is printed with its control and format characters 
 
 Then three lists across all agents:
 
-- **Loads in every project:** your user-level instruction files and skills, with the agents that read each one. They reach every session of that agent, whatever the project.
+- **Loads in every project:** your user-level instruction files and skills, with the agents that read each one. They reach every session of that agent, whatever the project. Also, where Claude Code is used here, your claude.ai skills: see [Your claude.ai skills in every Claude Code session](#your-claudeai-skills-in-every-claude-code-session).
 - **Read twice:** one skill name in two folders that one agent reads (for example `.agents/skills/review` and `.claude/skills/review`, both read by Cursor). The two copies can differ.
 - **Not read:** files that are there and that an agent does not read, with why: `AGENTS.md` beside a `CLAUDE.md` that does not import it (Claude Code), or a second file where an agent reads only the first one it finds.
 
 `--json` prints the same as one JSON object (`LoadsReport` in [API.md](../API.md#openmorals-loads-and-loadsreport-preview-0660)). JSON escapes the C0 controls itself; since 0.70.0 DEL, the C1 controls, format characters and the line and paragraph separators are escaped too (`\u009b`), so the output holds none of them raw and reads back to the same names.
+
+## Your claude.ai skills in every Claude Code session
+
+Claude Code v2.1.273 and later downloads the skills enabled on your claude.ai account at the start of each terminal session signed in with that account, one way, into `~/.claude/skills/synced/`, so they load in every project. They include skills your organisation provides there and Anthropic's own (such as `pdf`). Among others, it does not do this with only an API key; with `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or `apiKeyHelper` set; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set; with telemetry off and `ANTHROPIC_BASE_URL` at a host other than Anthropic's; through a Claude apps gateway; on Amazon Bedrock or another provider; in bare mode or with `--safe-mode`; or with a `--setting-sources` list that leaves out `user`. An organisation can turn it off for everyone with the "Plugins and skills" setting on claude.ai. `"syncClaudeAiSkills": false` stops it. Sources: Claude Code's [settings](https://code.claude.com/docs/en/settings.md) page (its table of exceptions to settings precedence), the [settings reference](https://code.claude.com/docs/en/settings-reference.md), the [skills](https://code.claude.com/docs/en/skills.md) page and Claude's help page [Use skills in Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude.md), all read 16 Dec 2026.
+
+Where Claude Code shows signs of being used for you (its config folder, `~/.claude.json`, or `CLAUDE_CONFIG_DIR` set), `loads` reads the key from three files:
+
+| File | Does Claude Code take `false` from it? |
+|---|---|
+| `settings.json` in Claude Code's config folder: `~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names (a full path, by the same rule as the memory folder below; not read with `--home`) | yes: every project |
+| `.claude/settings.local.json` in the project | yes: this project only |
+| `.claude/settings.json` in the project | no: the settings page says a `false` there is ignored; read only to say so |
+
+The settings page says a `false` from the user file, the project-local file, managed settings or `--settings` is honoured even over a managed `true`, and the reference says `true` is the same as not set. So nothing read can turn the copying back on over a `false`, and `loads` decides:
+
+| What it finds | Under "Loads in every project" | `accountSkills[].state` |
+|---|---|---|
+| `false` in a file Claude Code takes it from | nothing | `off` |
+| no such `false`, and each of those files is missing, has no key, or says `true` | "They may load in every Claude Code terminal session", with the setting that stops it | `may` |
+| no such `false`, and one of those files is a link (not followed), cannot be read, is not valid JSON (also under "Could not read"; exit 2), or holds a value that is not `true` or `false` (the string `"false"` included), or `CLAUDE_CONFIG_DIR` is set but not a full path | "Could not tell whether they load...", with why | `unknown` |
+
+A missing key is "may", never "loads": the copying is on by default for sessions signed in with a claude.ai account, but `loads` cannot see how Claude Code signs in. It is never "off" either.
+
+The text report gives two lines: whether they may load (or why it could not tell) with any copies already downloaded, and where the `false` goes. For example:
+
+```
+  claude-code: your claude.ai skills may load in every Claude Code terminal session (Claude Code v2.1.273 and later copies them in at the start of a session signed in with a claude.ai account; no settings file read here sets syncClaudeAiSkills to false); downloaded copies found in ~/.claude/skills/synced: pdf (5120 bytes), xlsx (4210 bytes) (names and sizes only, never opened; ...).
+    To stop it, set "syncClaudeAiSkills": false in ~/.claude/settings.json (every project; it also moves the downloaded copies to ~/.claude/skills/.trash) or .claude/settings.local.json (this project only; it stops them loading and leaves the downloaded copies); what was read and what was not checked: --json and docs/loads.md.
+```
+
+- **Downloaded copies.** `loads` lists each `<name>/SKILL.md` in the downloaded folder by name and size, by `lstat` only: it never opens them, and a link is shown and not followed. They are what the last sync left, not what the next session gets (the account, the organisation or a toggle on claude.ai can change that), so with none there the line says `loads` cannot name them and points to `/skills` in Claude Code, which lists them under "claude.ai sync". The folder is looked for below Claude Code's config folder, so `CLAUDE_CONFIG_DIR` moves it. Claude Code's pages, as read 16 Dec 2026, name `~/.claude/skills/synced/` and do not say whether `CLAUDE_CONFIG_DIR` moves it; they say the variable moves your settings, history and plugins, and synced plugins go to `plugins/synced/` beside it, so `loads` follows the variable. With a `CLAUDE_CONFIG_DIR` that is not a full path, nothing is listed. In `--json`: `downloadedFolder`, `downloaded` (`[]` when none; null when it could not be listed) and `downloadedWhy`.
+- **What a `false` does to them** (settings reference, `syncClaudeAiSkills`, read 16 Dec 2026): from any honoured file, Claude Code stops downloading and stops loading the copies. In user or managed settings it also moves them to `~/.claude/skills/.trash/`; in `.claude/settings.local.json` the files stay where they are. The same page says `true` is the same as not set.
+- **A `false` in the shared `.claude/settings.json`**: the stop line adds that it is ignored for this key.
+- **`CLAUDE_CONFIG_DIR` not a full path**: the user file cannot be found, so the stop line says "or your user settings.json".
+- **In `--json` only**: what cannot be checked (`cannotCheck`: the sign-in and the cases above, the organisation's switch on claude.ai, the version), what is not read (`notRead`: managed settings and `--settings` files), each settings file read with what it found (`files`), whose skills come with them (`includes`), and the pages and the day read.
+
+It never writes a settings file and never opens a downloaded skill.
 
 ## Claude Code's memory: which folder is this project's
 
@@ -42,7 +79,7 @@ Claude Code keeps each project's auto memory in `~/.claude/projects/<key>/memory
 - **Memory follows the git repository:** every subfolder and worktree of one repository shares one memory folder. The report never runs git. It looks for a `.git` entry in the project folder and in each folder above it: a `.git` folder marks the repository's top folder, and that folder's key is used, so a report run in `packages/web` lists the memory of the repository it is in. With no `.git` anywhere above, the project folder's own key is used.
 - **A git worktree or submodule** (its `.git` is a file) uses the memory of the repository it belongs to, which cannot be found without git. The report lists nothing there and says "could not tell". Run it from the repository's main folder to see that memory.
 - **A key over 200 characters**: Claude Code cuts it and adds a hash its pages do not name, so nothing is listed and the line says why.
-- **`CLAUDE_CONFIG_DIR`** moves the folder looked in; one outside your home folder is named and not looked in. **`CLAUDE_CODE_PROJECT_DIR_NAME`**, set beside it, names the folder, as Claude Code does.
+- **`CLAUDE_CONFIG_DIR`** moves the folder looked in; one outside your home folder is named and not looked in. **`CLAUDE_CODE_PROJECT_DIR_NAME`**, set beside it, names the folder, as Claude Code does. With `--home`, neither is read: they describe this machine's home, not the one named.
 - **Qwen Code** also keeps a memory folder per project (`~/.qwen/projects/<name>/memory/`), but its page does not say how the name is made, so none is listed and a line says so.
 
 The same rule is exported for other programs as `claudeProjectKey` and `claudeMemoryKey` ([API.md](../API.md#this-projects-claude-code-key-preview-0701)).
@@ -67,12 +104,14 @@ Where an agent is also in the hook table of [host-settings.md](host-settings.md)
 ## What it does not show
 
 - Anything a live run would show: every row is from documentation, and an agent's version may read other files.
-- Settings that move an agent's folders or add file names: `CODEX_HOME`, an OpenClaw workspace or profile elsewhere, Gemini CLI's `context.fileName`, goose's `CONTEXT_FILE_NAMES`, the folders an agent is told to read in its settings.
+- Settings that move an agent's folders or add file names: `CLAUDE_CONFIG_DIR` (read only for the claude.ai skills line and Claude Code's per-project memory folder; Claude Code's other user files, such as `~/.claude/CLAUDE.md`, `~/.claude/skills` and the hooks in `~/.claude/settings.json`, are looked for under `~/.claude`), `CODEX_HOME`, an OpenClaw workspace or profile elsewhere, Gemini CLI's `context.fileName`, goose's `CONTEXT_FILE_NAMES`, the folders an agent is told to read in its settings.
 - Skills inside plugins and extensions, system-wide folders (`/etc/codex/skills`), and what an agent keeps on a server (GitHub Copilot Memory).
 - Sub-agent and command folders, prompt files and output styles: the learn guard watches them; this report lists skills only.
 - Hooks of the agents with no hook row (several write hooks as code in a plugin: opencode, OpenClaw, Cline, Amp), hooks written inline in Codex's `config.toml` (named as "not counted" when the file has a hooks table), hooks in plugins and extensions, and managed or system-wide settings.
 - MCP servers of the agents with no MCP row, Claude Code's servers kept elsewhere than `.mcp.json` and `~/.claude.json`, and Copilot's `.mcp.json` files in folders above the project.
 - Whether a hook or a server would actually run: trust prompts, approvals and switches that turn hooks off (`disableAllHooks`, `hooksDisabled`) are not read. A hook is "the OpenMorals hook" (0.70.0) when its command (the `command`, `bash` or `powershell` field) starts with `openmorals hook <host>`: by name or by a path, through `npx`, `bunx`, `pnpm dlx` or `node` and the package's `cli.js`, after variable assignments. A comment (`true # openmorals hook claude-code`), a description or a word inside another command (`echo "openmorals hook claude-code"`) does not count. Its matcher (which tools it fires on) and what is done with its answer (`openmorals hook claude-code || true`) are not checked; the "yes" line says so. A command that starts another way and runs the hook later in the line reads as "not among them". `openmorals doctor` keeps its own test, which looks for the words anywhere in the command.
 - A real token count: the token figures are estimates.
+- Your claude.ai skills themselves: which ones the account sends is decided on claude.ai at the start of a session. The line says only that they may be copied in, and names the copies an earlier session left, by name and size. Claude Code's plugins from claude.ai, which sync under their own key (`syncClaudeAiPlugins`), are not reported.
+- Where Claude Code is started in a subfolder or a worktree, it reads `.claude/settings.local.json` at the repository root or the main checkout; `loads` reads the one in the project folder it is given.
 - Which Claude Code memory a session really loads where git would decide it: a worktree or submodule ("could not tell"), `GIT_DIR` and other git settings, a project path through a link (keyed as given; Claude Code may use the resolved path), and the settings that move or switch off auto memory (`autoMemoryDirectory`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`), which are not read.
 - Codex's memory folders (`~/.codex/memories`, `memories_v2`) are listed but not under "Loads in every project": its memories page, read 16 Dec 2026, says where they are kept but not that every project uses them.

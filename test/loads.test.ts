@@ -558,3 +558,285 @@ describe('openmorals loads: what counts as the OpenMorals hook (0.70.0)', () => 
     }
   });
 });
+
+describe('openmorals loads: claude.ai skills that Claude Code copies into every session', () => {
+  const SETTINGS = 'https://code.claude.com/docs/en/settings.md';
+  const REFERENCE = 'https://code.claude.com/docs/en/settings-reference.md';
+  const SKILLS = 'https://code.claude.com/docs/en/skills.md';
+  type Account = { agent: string; state: string; why: string; key: string; configDir: string; files: { level: string; path: string; honoured: boolean; found: string }[]; sources: string[]; read: string; since: string; cannotCheck: string; notRead: string; includes: string; downloadedFolder: string | null; downloaded: { name: string; bytes: number | null; link: string | null }[] | null };
+  type Env = Record<string, string | undefined>;
+  const go = (args: string[], d: { project: string; home: string }, env?: Env) => loadsCommand(args, { cwd: d.project, home: d.home, ...(env === undefined ? {} : { env }) });
+  const account = (d: { project: string; home: string }, args: string[] = [], env?: Env): Account[] => (JSON.parse(go([...args, '--json'], d, env).stdout) as { accountSkills: Account[] }).accountSkills;
+  const every = (text: string): string => text.split('\nLoads in every project')[1]?.split('\nRead twice')[0] ?? '';
+  const MAY = /claude-code: your claude\.ai skills may load in every Claude Code terminal session/;
+  const UNSURE = /claude-code: could not tell whether your claude\.ai skills load in every Claude Code terminal session/;
+  const used = (d: { home: string }): void => {
+    mkdirSync(join(d.home, '.claude'), { recursive: true });
+  };
+
+  it('Claude Code used here and no settings file sets the key: two lines say the skills may load and how to stop it; the rest is in --json', () => {
+    const d = dirs();
+    used(d);
+    const r = go([], d);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const e = every(r.stdout);
+    const lines = e.split('\n').filter((l) => l.startsWith('  '));
+    assert.equal(lines.length, 2, e);
+    assert.match(lines[0] ?? '', /^ {2}claude-code: your claude\.ai skills may load in every Claude Code terminal session/);
+    assert.match(e, /Claude Code v2\.1\.273 and later copies them in at the start of a session signed in with a claude\.ai account/);
+    assert.doesNotMatch(e, /skills load in every/);
+    assert.match(e, /loads cannot name them \(in Claude Code, \/skills lists them under "claude\.ai sync"\)/);
+    assert.match(lines[1] ?? '', /^ {4}To stop it, set "syncClaudeAiSkills": false in ~\/\.claude\/settings\.json \(every project[^)]*\) or \.claude\/settings\.local\.json \(this project only[^)]*\); what was read and what was not checked: --json and docs\/loads\.md\.$/);
+    assert.doesNotMatch(e, /Not checked|Settings read|Documentation read/);
+    assert.doesNotMatch(e, /none found/);
+    const j = account(d);
+    assert.equal(j.length, 1);
+    assert.equal(j[0]?.agent, 'claude-code');
+    assert.equal(j[0]?.state, 'may');
+    assert.equal(j[0]?.key, 'syncClaudeAiSkills');
+    assert.equal(j[0]?.configDir, '~/.claude');
+    assert.deepEqual(j[0]?.files, [
+      { level: 'config', path: '~/.claude/settings.json', honoured: true, found: 'no file' },
+      { level: 'project', path: '.claude/settings.local.json', honoured: true, found: 'no file' },
+      { level: 'project', path: '.claude/settings.json', honoured: false, found: 'no file' },
+    ]);
+    assert.ok(j[0]?.sources.includes(SETTINGS) && j[0]?.sources.includes(REFERENCE) && j[0]?.sources.includes(SKILLS));
+    assert.equal(j[0]?.read, '2026-12-16');
+    assert.match(j[0]?.cannotCheck ?? '', /among others/);
+    assert.match(j[0]?.notRead ?? '', /managed settings/);
+    assert.match(j[0]?.includes ?? '', /skills your organisation provides there/);
+    assert.equal(j[0]?.downloadedFolder, '~/.claude/skills/synced');
+    assert.deepEqual(j[0]?.downloaded, []);
+  });
+
+  it('copies already downloaded to <config>/skills/synced/<name>/SKILL.md are listed by name and size, never opened', () => {
+    const d = dirs();
+    put(d.home, '.claude/skills/synced/pdf/SKILL.md', 'twelve bytes');
+    put(d.home, '.claude/skills/synced/deploy/SKILL.md', 'abc');
+    put(d.home, '.claude/skills/synced/notes.txt', 'not a skill');
+    mkdirSync(join(d.home, '.claude/skills/synced/empty'), { recursive: true });
+    const outside = tempDir('loads-outside');
+    put(outside, 'SKILL.md', 'elsewhere');
+    symlinkSync(outside, join(d.home, '.claude/skills/synced/linked'));
+    const r = go([], d);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const e = every(r.stdout);
+    assert.equal(e.split('\n').filter((l) => l.startsWith('  ')).length, 2, e);
+    assert.match(e, /downloaded copies found in ~\/\.claude\/skills\/synced: deploy \(3 bytes\), linked \(link, not followed\), pdf \(12 bytes\)/);
+    assert.doesNotMatch(e, /cannot name them/);
+    assert.doesNotMatch(e, /empty|notes\.txt/);
+    const j = account(d)[0];
+    assert.deepEqual(j?.downloaded, [
+      { name: 'deploy', bytes: 3, link: null },
+      { name: 'linked', bytes: null, link: outside },
+      { name: 'pdf', bytes: 12, link: null },
+    ]);
+    const cc = (JSON.parse(go(['--json'], d).stdout) as { agents: { id: string; skills: { name: string }[] }[] }).agents.find((a) => a.id === 'claude-code');
+    assert.ok(!(cc?.skills ?? []).some((k) => ['synced', 'pdf', 'deploy'].includes(k.name)), 'not listed again as user skills');
+    const opened: string[] = [];
+    const real = nodeLoadsDisk();
+    const disk: LoadsDisk = { ...real, head: (at, max) => (opened.push(at), real.head(at, max)) };
+    buildLoadsReport({ project: d.project, home: d.home }, disk);
+    assert.deepEqual(opened.filter((p) => p.includes('synced')), []);
+  });
+
+  it('a project-local false: off, the downloaded copies are still listed in --json, and the stop line says the local file leaves them', () => {
+    const d = dirs();
+    put(d.home, '.claude/skills/synced/pdf/SKILL.md', 'x');
+    const e = every(go([], d).stdout);
+    assert.match(e, /\.claude\/settings\.local\.json \(this project only; it stops them loading and leaves the downloaded copies\)/);
+    assert.match(e, /~\/\.claude\/settings\.json \(every project; it also moves the downloaded copies to ~\/\.claude\/skills\/\.trash\)/);
+    put(d.project, '.claude/settings.local.json', '{ "syncClaudeAiSkills": false }\n');
+    const j = account(d)[0];
+    assert.equal(j?.state, 'off');
+    assert.deepEqual(j?.downloaded, [{ name: 'pdf', bytes: 1, link: null }]);
+  });
+
+  it('CLAUDE_CONFIG_DIR moves the synced folder looked in; a relative one lists none and the stop line names your user settings.json', () => {
+    const cfg = tempDir('loads-cfg');
+    put(cfg, 'skills/synced/xlsx/SKILL.md', 'abcd');
+    const d = dirs();
+    put(d.home, '.claude/skills/synced/pdf/SKILL.md', 'x');
+    const j = account(d, [], { CLAUDE_CONFIG_DIR: cfg })[0];
+    assert.equal(j?.downloadedFolder, `${cfg}/skills/synced`);
+    assert.deepEqual(j?.downloaded, [{ name: 'xlsx', bytes: 4, link: null }]);
+    const rel = account(d, [], { CLAUDE_CONFIG_DIR: 'relative/cfg' })[0];
+    assert.equal(rel?.downloadedFolder, null);
+    assert.equal(rel?.downloaded, null);
+    const e = every(go([], d, { CLAUDE_CONFIG_DIR: 'relative/cfg' }).stdout);
+    assert.match(e, /To stop it, set "syncClaudeAiSkills": false in \.claude\/settings\.local\.json \(this project only[^)]*\) or your user settings\.json \(every project/);
+  });
+
+  it('a linked synced folder is not followed: could not list, named as a link', () => {
+    const outside = tempDir('loads-outside');
+    put(outside, 'pdf/SKILL.md', 'x');
+    const d = dirs();
+    mkdirSync(join(d.home, '.claude/skills'), { recursive: true });
+    symlinkSync(outside, join(d.home, '.claude/skills/synced'));
+    const j = account(d)[0];
+    assert.equal(j?.downloaded, null);
+    assert.match(every(go([], d).stdout), /~\/\.claude\/skills\/synced is a link, not followed/);
+  });
+
+  it('a settings file without the key, or with it set to true, still says may load (true is the same as not set)', () => {
+    for (const [text, found] of [['{ "hooks": {} }\n', 'not set'], ['{ "syncClaudeAiSkills": true }\n', 'true']] as const) {
+      const d = dirs();
+      put(d.home, '.claude/settings.json', text);
+      const r = go([], d);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.match(every(r.stdout), MAY, text);
+      assert.equal(account(d)[0]?.files[0]?.found, found, text);
+      assert.equal(account(d)[0]?.state, 'may', text);
+    }
+  });
+
+  it('false in the user settings: off, and the line is not shown', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const r = go([], d);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, MAY);
+    assert.doesNotMatch(r.stdout, UNSURE);
+    assert.match(every(r.stdout), /none found/);
+    const j = account(d)[0];
+    assert.equal(j?.state, 'off');
+    assert.match(j?.why ?? '', /syncClaudeAiSkills is false in ~\/\.claude\/settings\.json/);
+  });
+
+  it('false in the project-local settings: off for this project', () => {
+    const d = dirs();
+    used(d);
+    put(d.project, '.claude/settings.local.json', '{ "syncClaudeAiSkills": false }\n');
+    assert.doesNotMatch(go([], d).stdout, MAY);
+    const j = account(d)[0];
+    assert.equal(j?.state, 'off');
+    assert.match(j?.why ?? '', /\.claude\/settings\.local\.json/);
+  });
+
+  it('false only in the shared project settings: Claude Code ignores it there, so the line stays and says so', () => {
+    const d = dirs();
+    used(d);
+    put(d.project, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const e = every(go([], d).stdout);
+    assert.match(e, MAY);
+    assert.match(e, /a false in \.claude\/settings\.json is ignored for this key/);
+    assert.equal(account(d)[0]?.state, 'may');
+  });
+
+  it('the string "false", in the user or the project-local file, is not off: could not tell', () => {
+    for (const [where, rel] of [['home', '.claude/settings.json'], ['project', '.claude/settings.local.json']] as const) {
+      const d = dirs();
+      used(d);
+      put(d[where], rel, '{ "syncClaudeAiSkills": "false" }\n');
+      const r = go([], d);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.match(every(r.stdout), UNSURE, rel);
+      assert.match(every(r.stdout), /set to a value that is not true or false/, rel);
+      assert.equal(account(d)[0]?.state, 'unknown', rel);
+    }
+  });
+
+  it('an unreadable user settings file: could not tell, exit 2, never off', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false, }\n');
+    const r = go([], d);
+    assert.equal(r.exitCode, 2);
+    assert.match(every(r.stdout), UNSURE);
+    assert.match(every(r.stdout), /~\/\.claude\/settings\.json could not be read \(not valid JSON/);
+    assert.doesNotMatch(r.stdout, MAY);
+    assert.equal(account(d)[0]?.state, 'unknown');
+  });
+
+  it('a linked settings file or a linked ~/.claude is not followed: could not tell', () => {
+    const outside = tempDir('loads-outside');
+    put(outside, 'settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const d = dirs();
+    used(d);
+    symlinkSync(join(outside, 'settings.json'), join(d.home, '.claude', 'settings.json'));
+    assert.match(every(go([], d).stdout), /could not tell[^\n]*~\/\.claude\/settings\.json is a link, not followed/);
+    assert.equal(account(d)[0]?.state, 'unknown');
+    const e = dirs();
+    symlinkSync(outside, join(e.home, '.claude'));
+    assert.match(every(go([], e).stdout), /could not tell[^\n]*~\/\.claude is a link, not followed/);
+    assert.equal(account(e)[0]?.state, 'unknown');
+  });
+
+  it('false in one file Claude Code takes it from wins over a file it could not read; without it, could not tell', () => {
+    const outside = tempDir('loads-outside');
+    put(outside, 'local.json', '{}\n');
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    mkdirSync(join(d.project, '.claude'), { recursive: true });
+    symlinkSync(join(outside, 'local.json'), join(d.project, '.claude', 'settings.local.json'));
+    assert.equal(account(d)[0]?.state, 'off');
+    const e = dirs();
+    used(e);
+    mkdirSync(join(e.project, '.claude'), { recursive: true });
+    symlinkSync(join(outside, 'local.json'), join(e.project, '.claude', 'settings.local.json'));
+    assert.equal(account(e)[0]?.state, 'unknown');
+    assert.match(every(go([], e).stdout), /could not tell[^\n]*\.claude\/settings\.local\.json is a link, not followed/);
+  });
+
+  it('CLAUDE_CONFIG_DIR moves the user settings: its file is read and ~/.claude/settings.json is not', () => {
+    const cfg = tempDir('loads-cfg');
+    put(cfg, 'settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const d = dirs();
+    assert.equal(account(d, [], { CLAUDE_CONFIG_DIR: cfg })[0]?.state, 'off');
+    const e = dirs();
+    put(e.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const empty = tempDir('loads-cfg');
+    const j = account(e, [], { CLAUDE_CONFIG_DIR: empty })[0];
+    assert.equal(j?.state, 'may');
+    assert.equal(j?.files[0]?.path, `${empty}/settings.json`);
+    assert.ok(every(go([], e, { CLAUDE_CONFIG_DIR: empty }).stdout).includes(`To stop it, set "syncClaudeAiSkills": false in ${empty}/settings.json (every project`));
+  });
+
+  it('CLAUDE_CONFIG_DIR that is not an absolute path, or is a link: could not tell', () => {
+    const d = dirs();
+    const j = account(d, [], { CLAUDE_CONFIG_DIR: 'relative/cfg' })[0];
+    assert.equal(j?.state, 'unknown');
+    assert.match(j?.why ?? '', /CLAUDE_CONFIG_DIR is not a full path/);
+    const cfg = tempDir('loads-cfg');
+    put(cfg, 'real/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    symlinkSync(join(cfg, 'real'), join(cfg, 'linked'));
+    assert.equal(account(d, [], { CLAUDE_CONFIG_DIR: join(cfg, 'linked') })[0]?.state, 'unknown');
+  });
+
+  it('--home names another home: CLAUDE_CONFIG_DIR from the environment is not read', () => {
+    const cfg = tempDir('loads-cfg');
+    put(cfg, 'settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const d = dirs();
+    used(d);
+    const j = account(d, ['--home', d.home], { CLAUDE_CONFIG_DIR: cfg })[0];
+    assert.equal(j?.state, 'may');
+    assert.equal(j?.files[0]?.path, '~/.claude/settings.json');
+  });
+
+  it('no sign of Claude Code in the home folder: nothing is said; ~/.claude.json alone, or CLAUDE_CONFIG_DIR, is a sign', () => {
+    const d = dirs();
+    skill(d.home, '.agents/skills', 'deploy');
+    assert.doesNotMatch(go([], d).stdout, /claude\.ai skills/);
+    assert.deepEqual(account(d), []);
+    assert.equal(account(d, [], { CLAUDE_CONFIG_DIR: tempDir('loads-cfg') }).length, 1);
+    put(d.home, '.claude.json', '{}\n');
+    assert.match(every(go([], d).stdout), MAY);
+  });
+
+  it('--agent without claude-code says nothing about it; with claude-code it does', () => {
+    const d = dirs();
+    used(d);
+    assert.doesNotMatch(go(['--agent', 'codex'], d).stdout, /claude\.ai skills/);
+    assert.deepEqual(account(d, ['--agent', 'codex']), []);
+    assert.match(go(['--agent', 'claude-code'], d).stdout, MAY);
+  });
+
+  it('never writes the settings', () => {
+    const d = dirs();
+    put(d.home, '.claude/settings.json', '{ "hooks": {} }\n');
+    put(d.project, '.claude/settings.local.json', '{}\n');
+    const before = [snapshot(d.home), snapshot(d.project)];
+    go([], d);
+    go(['--json'], d);
+    assert.deepEqual([snapshot(d.home), snapshot(d.project)], before);
+  });
+});
