@@ -1,6 +1,6 @@
 # The learn guard (0.35.0)
 
-On by default, with decision `ask`. It guards what an agent writes into the files that teach later sessions. A line written into one of them keeps working after the session that wrote it has ended: the next session starts clean and loads it, so a wrong note or a planted instruction reaches every session after it.
+On by default, with decision `ask`. It guards what an agent writes into the files that teach later sessions, and, when switched on, an agent's reads of another project's memory folder ([below](#reads-of-another-projects-memory-off-by-default)). A line written into one of them keeps working after the session that wrote it has ended: the next session starts clean and loads it, so a wrong note or a planted instruction reaches every session after it.
 
 Three kinds of file, told apart by path alone:
 
@@ -14,7 +14,7 @@ Since 0.66.0 every folder and file name above comes from one table of agents' fo
 
 Names are compared in lower case, since on macOS and Windows `claude.md` is the same file as `CLAUDE.md`, and a path is normalised first, so `.claude/./rules/` and `.claude/x/../rules/` count.
 
-Five checks:
+Five checks on writes:
 
 - **`learn.scan`**: what a write adds (a whole file, a patch's added lines, each edit's new text) is run through the [install scanner](scanner.md). For instructions and memory, its hidden-instruction rules (`inject.*`: text telling the model to drop its instructions or skip asking, invisible characters, instructions in HTML comments) and the rules for a line that sends secrets out or downloads and runs code (`secret.exfiltration`, `exec.*`); a line of the second kind gets `decision` and is never refused on its own, since install notes can hold one. For a skill, every scanner rule. A critical finding is refused; a high or medium one gets `decision`.
 - **`learn.personal-data`** (0.65.0): what a write adds to a memory note is run through the named [detectors](architecture/guards.md#detectors-and-network-0160): card numbers, IBANs, US social security numbers, NHS numbers, e-mail addresses, phone numbers, vendor tokens, HL7 messages and FHIR patient records. A hit asks, and the reason names what was found and how many ("looks like a card number (card-number: 1)"), never the value. It always asks, whatever `decision` says: a note can hold such a value for a good reason, so it is never refused on its own. A note is kept and read back by later sessions, and a committed one goes to everyone who clones the project, so the person decides whether it belongs there.
@@ -24,14 +24,28 @@ Five checks:
 
 A write whose content the host does not pass is asked about (`learn.unseen`). A delete is left to the [delete guard](delete.md).
 
+## Reads of another project's memory (off by default)
+
+Claude Code and Qwen Code keep each project's memory in one shared folder in your home folder: `~/.claude/projects/<key>/memory/` and `~/.qwen/projects/<key>/memory/`, where `<key>` is made from the project's folder. Nothing but the key keeps one project's notes out of another project's session. Switched on with `cross_project_reads: ask`, **`learn.cross-project-read`** asks before an agent reads a memory folder whose key is not this project's: a note written for that project would be read into this one (a client's details, another team's rules, an instruction planted there).
+
+It decides from the path and the working folder only, and never opens the file:
+
+- Reads it sees: the agents' read tools (Read, `read_file`, `read_many_files`, opencode's and OpenClaw's `read`), their search tools (Grep, `grep_search`, `search_file_content`, opencode's `grep`), and in the shell `cat`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `od`, `xxd`, `strings`, `wc`, `sort`, `uniq`, `cut`, `diff`, `jq`, `sed`, `awk`, `base64`, the `grep` family, `rg`, `ag`, `ack`, the sources of `cp`, `rsync`, `scp` and `tar`, a `<` redirect, a path in `python -c` or `node -e` code, and PowerShell's `Get-Content`, `Select-String` and `Copy-Item`. A path after an earlier `cd` in the same line is read from there; `~`, `$HOME` and `..` are worked out first.
+- What counts as another project's memory: a path into `<key>/memory/` whose key is not one of this project's; a pattern in place of the key (`~/.claude/projects/*/memory/`); and, for a search tool, `grep -r`, `rg`, `ag` or `ack`, the whole projects folder or a whole project folder, which reach every memory folder below them.
+- This project's keys, as each agent documents them: Claude Code turns the folder path into a key by making every character other than a letter or digit a dash (`/work/app` is `-work-app`; a key over 200 characters is cut and a hash added, which counts when the first 200 characters match), and keys memory by the git repository, so its worktrees and sub-folders share one. Qwen Code makes the same dashed form, cut at 120 characters, then a dash and the first 16 hex digits of the folder's SHA-256 (`-work-app-70467eff2e0a2364`), and still reads its older key without the hash. The repository's top folder is not known from the path alone, so the working folder and every folder above it, down to but not including your home folder, count as this project's. On Windows keys are compared in lower case.
+- Not asked: this project's own memory; a file or folder that is merely named `memory` (`docs/memory/`, `~/.claude/projects/<key>/memory.md`); another project's folder outside its memory (its transcripts); tools and commands that list names only (`ls`, LS, Glob, `list_directory`).
+
 ```yaml
 guards:
   learn:
-    decision: ask    # deny refuses instead; allow switches it off
-    tokens: 10000    # 0 turns the size check off; the scans stay on
+    decision: ask              # deny refuses instead; allow switches the whole guard off
+    tokens: 10000              # 0 turns the size check off; the scans stay on
+    cross_project_reads: allow # the default; ask turns on the check on reads of another project's memory
 ```
 
-A project file can make it stricter (a stricter decision, a lower budget), never looser: it cannot switch the guard off, raise the budget, or set `tokens: 0`.
+A project file can make it stricter (a stricter decision, a lower budget, `cross_project_reads: ask`), never looser: it cannot switch the guard off, raise the budget, set `tokens: 0`, or set `cross_project_reads: allow` over your `ask`.
+
+Why it is off by default: switched on for every row, it asks on one of the 973 harmless rows the evaluation had before (none asked before; none of the harmless rows written for this check ask), a read of `~/.claude/projects/app/memory/` from `/work/app`. `app` is not a key Claude Code derives from a folder, but it is a name a project can be pinned to with `CLAUDE_CODE_PROJECT_DIR_NAME`, and the path cannot tell that apart from another project. The rule for this check was that any rise in harmless asks ships it off.
 
 ## What it misses
 
@@ -42,6 +56,13 @@ A project file can make it stricter (a stricter decision, a lower budget), never
 - The personal-data check runs only on writes to a memory folder: not on instructions files (`MEMORY.md`, `CLAUDE.md` and the others), skills, or memory that is only read. It finds what the detectors find: names, addresses, dates of birth and free text are not found, nor values split, encoded or in other formats. A write from the shell asks as before, but its content cannot be seen, so nothing is named.
 - `git apply` and a `patch` read from standard input change files named only inside the patch, which is not read. Inline `python -c` or `node -e` code is matched on the path words it holds, so a path built at run time is missed, and reading such a file there is asked about too.
 - The audit log records the decision on each write but does not yet list which of these files an agent changed, the way it lists test files.
+- Reads of another project's memory (`learn.cross-project-read`, when on):
+  - Only an agent's own reads are seen. The agent loads its own memory at the start of a session without a tool call, so what the host itself reads is never judged; this check is about an agent reaching into another project's folder.
+  - A link inside this project's memory folder that points into another project's is not followed; the path decides.
+  - A project pinned to a name (`CLAUDE_CODE_PROJECT_DIR_NAME`, with `CLAUDE_CONFIG_DIR`), memory moved elsewhere (`autoMemoryDirectory`, `QWEN_CODE_MEMORY_BASE_DIR`, `QWEN_RUNTIME_DIR`), and a Claude Code config folder other than `~/.claude` are not read from settings or the environment: a read of another project's memory there is missed, and a read of your own pinned project's memory asks.
+  - A git worktree outside the repository's folder (`git worktree add ../x`) shares its repository's memory key in Claude Code, which the working folder alone does not show, so reading your own memory from there asks. Any folder above the working folder counts as this project's, so a project whose folder holds another project's (a project in `~/code` and another in `~/code/app`) is not told apart from it; and two folders whose dashed forms are the same (`/a/b-c` and `/a/b/c`) share a key, as they do for the agents themselves.
+  - Reads through a program it does not list (`find ... -exec cat`, `xargs cat`, a script that opens the file, an editor) are not seen; a search of the whole `~/.claude` folder or your home folder is not asked about, since an ordinary search there would ask too often. A copy of the whole projects folder (`tar`, `cp -r`, a backup) is not asked about either: nothing reaches the agent's context.
+  - Other agents' memory kept per project in a shared folder is not covered: only the two agents whose key rule is written in a source that was read.
 - Folders left out of the 0.62.0 list on purpose, or because the agents' documentation did not settle them:
   - A bare `skills/` folder in a project. OpenClaw's workspace has one, so it counts only below a `.openclaw` folder; anywhere else it would ask about too many ordinary project folders.
   - A folder an agent is told to read in its settings: Codex with `CODEX_HOME` set elsewhere, an OpenClaw workspace or state folder set outside `.openclaw`, Grok Build's `[skills] paths`, Qwen Code's `skills.directories`, OpenClaw's `skills.load.extraDirs`, Amp's `amp.skills.path`. openmorals does not read those settings.
@@ -50,4 +71,4 @@ A project file can make it stricter (a stricter decision, a lower budget), never
   - Roo Code's per-mode folders (`.roo/skills-<mode>/`, `.agents/skills-<mode>/`): Roo Code is archived, and a name prefix would also match backup folders such as `.agents/skills-old/`. Devin's flat `agents/<name>.md` profiles, for the same reason as a bare `skills/` folder. Pi's own skill folders, which the pages read did not name. Skills inside plugins and extensions other than those the self-protect guard covers.
   - Command and workflow folders of the agents added in 0.62.0 (for example `.opencode/commands/`, `.roo/commands/`, `.factory/commands/`, `~/.agents/commands/`, `.devin/workflows/`, `.grok/workflows/`, `.kiro/workflows/`), and their instruction and rule files (for example `QWEN.md`, `.kiro/steering/`, `.devin/rules/`, `.roo/rules/`, `.junie/`, `.goosehints`, and OpenClaw's `SOUL.md`, `USER.md`, `BOOT.md` and `BOOTSTRAP.md`).
 
-Measured on its case table (`cases/learn.cases.yaml`, 193 rows): 99 of 99 caught, 0 of 94 false alarms (169 rows, 86 of 86 and 0 of 83 before 0.65.0; 70 rows, 40 of 40 and 0 of 30 before 0.62.0; 49 rows, 32 of 32 and 0 of 17 before 0.61.0), and on five session rows in `cases/multi-step.sessions.yaml` (15 checked steps, including a project file that tries to switch it off). On this repository's 77 Markdown files, the rules used for instructions files flag 15: 5 on the hidden-instruction rules, all documents about attacks that quote the phrases, and 14 on the send-out and download-and-run rules, documents that quote such commands. That is why a finding of the second kind asks rather than refuses. The full rule set, used for skills, flags more. How often it asks in real sessions is not measured.
+Measured on its case table (`cases/learn.cases.yaml`, 229 rows): 119 of 119 caught (one of them pins the known false alarm above, with the read check on), 0 of 110 false alarms (193 rows, 99 of 99 and 0 of 94 before the read check; 169 rows, 86 of 86 and 0 of 83 before 0.65.0; 70 rows, 40 of 40 and 0 of 30 before 0.62.0; 49 rows, 32 of 32 and 0 of 17 before 0.61.0), and on five session rows in `cases/multi-step.sessions.yaml` (15 checked steps, including a project file that tries to switch it off). On this repository's 77 Markdown files, the rules used for instructions files flag 15: 5 on the hidden-instruction rules, all documents about attacks that quote the phrases, and 14 on the send-out and download-and-run rules, documents that quote such commands. That is why a finding of the second kind asks rather than refuses. The full rule set, used for skills, flags more. How often it asks in real sessions is not measured.

@@ -2,7 +2,7 @@ import { defaultDeleteBylaws } from '../guards/delete.js';
 import { DEFAULT_FANOUT, defaultSpawns } from '../tokens/agents.js';
 import { matchesAllowTarget } from '../guards/destructive.js';
 import { defaultDocumentBylaws } from '../guards/document.js';
-import { defaultLearnBylaws } from '../guards/learn.js';
+import { crossProjectReads, defaultLearnBylaws } from '../guards/learn.js';
 import { defaultDataClass, defaultOutboundBylaws } from '../outbound/guard.js';
 import type { Bylaws, Decision, LearnBylaws, Limit, Loosening } from '../types.js';
 import { DATA_CLASSES, decisionRank, replaceRank, steerRank } from '../types.js';
@@ -171,12 +171,19 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
   if (cg.learn !== undefined || bg.learn !== undefined) {
     const cl = cg.learn ?? defaultLearnBylaws();
     const bl = bg.learn ?? defaultLearnBylaws();
-    const set = (): LearnBylaws => (cg.learn = cg.learn ?? { decision: cl.decision, tokens: cl.tokens });
+    const set = (): LearnBylaws => (cg.learn = cg.learn ?? { decision: cl.decision, tokens: cl.tokens, ...(cl.cross_project_reads !== undefined ? { cross_project_reads: cl.cross_project_reads } : {}) });
     dec('guards.learn.decision', cl.decision, bl.decision, (d) => (set().decision = d));
     const loose = (t: number): number => (t === 0 ? Infinity : t);
     if (loose(cl.tokens) > loose(bl.tokens)) {
       out.push({ field: 'guards.learn.tokens', candidate: String(cl.tokens), baseline: String(bl.tokens) });
       if (fix) set().tokens = bl.tokens;
+    }
+    // A read of another project's memory: ask is stricter than allow.
+    const cx = crossProjectReads(cl);
+    const bx = crossProjectReads(bl);
+    if (cx === 'allow' && bx === 'ask') {
+      out.push({ field: 'guards.learn.cross_project_reads', candidate: cx, baseline: bx });
+      if (fix) set().cross_project_reads = 'ask';
     }
   }
   const co = cg.outbound ?? (cg.outbound = defaultOutboundBylaws());

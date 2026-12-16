@@ -189,9 +189,12 @@ guards:
   #   tokens (about four bytes each; 0 turns that check off), asks about a write
   #   from the shell it cannot see, and asks before such a write in a session
   #   that has read untrusted content. "allow" switches it off; a project file
-  #   can only make it stricter.
+  #   can only make it stricter. cross_project_reads (off by default): ask
+  #   before an agent reads another project's memory folder (Claude Code's
+  #   ~/.claude/projects/<key>/memory/, Qwen Code's ~/.qwen/projects/<key>/memory/).
   #   decision: ask
   #   tokens: 10000
+  #   cross_project_reads: allow
 
   # unknown-tools:
   #   On by default with decision ask, so it is not written out here. On Claude
@@ -668,16 +671,21 @@ function readUnknownTools(o: Obj, b: Bylaws, base: Bylaws['guards']['unknown-too
 
 function readLearn(o: Obj, b: Bylaws, base: Bylaws['guards']['learn'] | undefined, e: Errors): void {
   const p = '.guards.learn';
-  checkKeys(o, ['decision', 'tokens'], p, e);
+  checkKeys(o, ['decision', 'tokens', 'cross_project_reads'], p, e);
   const d = base ?? defaultLearnBylaws();
-  const out: LearnBylaws = { decision: d.decision, tokens: d.tokens };
+  const out: LearnBylaws = { decision: d.decision, tokens: d.tokens, ...(d.cross_project_reads !== undefined ? { cross_project_reads: d.cross_project_reads } : {}) };
   if (o['decision'] !== undefined) out.decision = readDecision(o, 'decision', p, d.decision, e);
   const t = o['tokens'];
   if (t !== undefined) {
     if (typeof t === 'number' && Number.isInteger(t) && t >= 0 && t <= 1000000) out.tokens = t;
     else e.add(`${p}.tokens`, 'must be a whole number of tokens from 0 (no size check) to 1000000');
   }
-  if (o['decision'] !== undefined || t !== undefined) b.guards.learn = out;
+  const x = o['cross_project_reads'];
+  if (x !== undefined) {
+    if (x === 'ask' || x === 'allow') out.cross_project_reads = x;
+    else e.add(`${p}.cross_project_reads`, `must be ask or allow (got ${JSON.stringify(x)})`);
+  }
+  if (o['decision'] !== undefined || t !== undefined || x !== undefined) b.guards.learn = out;
 }
 
 function readStopGuard(o: Obj, b: Bylaws, e: Errors): void {

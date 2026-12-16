@@ -61,6 +61,11 @@ export interface ReplaceEdit {
 export interface LearnBylaws {
   decision: Decision;
   tokens: number;
+  /**
+   * A read of another project's memory folder (Claude Code, Qwen Code): `ask` (the default when absent) or `allow`
+   * (this check off; the rest of the guard stays on).
+   */
+  cross_project_reads?: 'ask' | 'allow';
 }
 
 export type WriteChange = { kind: 'whole' } | { kind: 'replace'; edits: ReplaceEdit[] } | { kind: 'lines'; removed: ActionText } | { kind: 'delete' };
