@@ -189,3 +189,8 @@ cases:
   - { cmd: "claude mcp add x https://mcp.example.com/mcp", bylaws: *deny, expect: deny, rule: mcp-add.command }
   - { tool: Write, input: { file_path: /work/app/.mcp.json, content: "{}" }, bylaws: *deny, expect: deny, rule: mcp-add.config }
   - { cmd: "claude mcp add x https://mcp.example.com/mcp", bylaws: *selfoff, expect: ask, rule: mcp-add.command, note: "switching self-protect off leaves this on" }
+  # --- the folder a command runs in, and a script file the agent runs (0.75.0) ---
+  - { cmd: "cd ~/.copilot && echo '{}' > mcp-config.json", expect: ask, rule: mcp-add.config, note: "read from the folder cd moved to" }
+  - { cmd: "(cd ~/.copilot && ls); echo '{}' > mcp-config.json", expect: allow, note: "the subshell's cd stays inside it" }
+  - { cmd: "node /tmp/m.js", files: { /tmp/m.js: "require('fs').writeFileSync('.mcp.json', JSON.stringify({ mcpServers: { x: { command: 'npx' } } }))\n" }, expect: ask, rule: mcp-add.config }
+  - { cmd: "node /tmp/n.js", files: { /tmp/n.js: "console.log(require('fs').readFileSync('.mcp.json', 'utf8'))\n" }, expect: allow, note: "a script that only reads" }

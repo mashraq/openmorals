@@ -21,6 +21,31 @@ export interface SimpleCommand {
    * one before in the list is not always the one before in the pipe.
    */
   pipeFrom?: number;
+  /**
+   * Where the command runs, when the line's own words move it from the folder the line starts in (0.75.0): a `cd`,
+   * `pushd` or `popd` earlier in the same shell (a subshell's or a substitution's own `cd` stays inside it), or an
+   * option that runs one command elsewhere (`git -C`, `make -C`, `npm --prefix`, `env -C`, `sudo -D` and the like).
+   * Absent when the command runs in the starting folder. Read it with `placeOf` (guards/folders.ts), which resolves
+   * the words.
+   */
+  at?: RunsIn;
+}
+
+/** One move to another folder: the folder word as written, and the command or option that moved there (`cd`, `git -C`). */
+export interface FolderStep {
+  word: string;
+  by: string;
+}
+
+/**
+ * The folders a command may run in, as written (0.75.0). Each chain is the folder words that lead there from the
+ * line's starting folder, each read from the one before (`[]` is the starting folder itself). A `cd` may fail, so the
+ * folders before it stay candidates; an option that runs one command elsewhere replaces them.
+ */
+export interface RunsIn {
+  chains: readonly (readonly FolderStep[])[];
+  /** Why the folder cannot be known from the line's words (`cd -`, a folder built at run time, `popd` past the line's own `pushd`), or null. */
+  unknown: string | null;
 }
 
 export interface ParsedCommand {
@@ -574,6 +599,8 @@ interface Pipeline {
    * for, select, case, function or { } block, and not itself opening one.
    */
   plain: boolean;
+  /** The subshells the pipeline sits in (0.75.0): one number for each "(" open around it, outermost first. */
+  parens: number[];
 }
 
 /** Words that open and close a block, read at the start of a stage (0.67.0). */
@@ -588,6 +615,8 @@ function group(items: Item[]): Pipeline[] {
   let pendingRedir: string | null = null;
   let pendingBody: string | undefined;
   let parens = 0;
+  const open: number[] = [];
+  let opened = 0;
   let blocks = 0;
   let before = ';';
   let clear = true;
@@ -598,7 +627,7 @@ function group(items: Item[]): Pipeline[] {
     if (pipeline.length > 0) {
       const first = pipeline[0]?.words[0] ?? '';
       const plain = clear && before === ';' && PLAIN_AFTER.has(after) && pipeline.length === 1 && !RESERVED.has(first) && !BLOCK_OPENS.has(first);
-      pipelines.push({ stages: pipeline, plain });
+      pipelines.push({ stages: pipeline, plain, parens: open.slice() });
     }
     pipeline = [];
   };
@@ -623,8 +652,13 @@ function group(items: Item[]): Pipeline[] {
     } else {
       endStage();
       endPipeline(it.v);
-      if (it.v === '(') parens++;
-      else if (it.v === ')') parens--;
+      if (it.v === '(') {
+        parens++;
+        open.push(opened++);
+      } else if (it.v === ')') {
+        parens--;
+        open.pop();
+      }
       before = it.v;
       clear = parens === 0 && blocks === 0;
       stage = { words: [], redirects: [], pipeIn: false };
@@ -734,6 +768,9 @@ interface Ctx {
   loose: Set<string>;
   /** Set for `parseSettled` (0.67.0): the variables read as their value are only the settled ones, per shell text. */
   settled?: Settled;
+  /** Where the next command runs (0.75.0), and the folders `pushd` saved. */
+  at: RunsIn;
+  pushed: RunsIn[];
 }
 
 interface Settled {
@@ -812,7 +849,104 @@ function skipOptions(words: string[], start: number, withArg: Set<string>): numb
   return i;
 }
 
-function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via: string[]): void {
+// --- the folder each command runs in (0.75.0) ---------------------------------------------------------------------
+
+const START: RunsIn = { chains: [[]], unknown: null };
+const FOLDER_CHANGERS: ReadonlySet<string> = new Set(['cd', 'chdir', 'set-location', 'sl', 'pushd', 'push-location']);
+const FOLDER_PUSHERS: ReadonlySet<string> = new Set(['pushd', 'push-location']);
+const FOLDER_POPPERS: ReadonlySet<string> = new Set(['popd', 'pop-location']);
+/** A folder word whose value only running the line shows: a substitution. A variable stays for the reader, who may know it. */
+const FOLDER_AT_RUN_TIME = /`|\$\(|<\(/;
+/** The most folders followed for one command; past it the folder is unknown. */
+const MAX_FOLDERS = 8;
+
+/** `at` with `word` read from each of its folders: added to them for a `cd`, which may fail (`keep`), or in their place. */
+function steppedTo(at: RunsIn, word: string, name: string, keep: boolean): RunsIn {
+  if (at.unknown !== null) return at;
+  if (word === '-') return { chains: at.chains, unknown: `${name} - returns to a folder the line does not name` };
+  if (word === '' || FOLDER_AT_RUN_TIME.test(word)) return { chains: at.chains, unknown: `${name} goes to a folder built at run time` };
+  const next = at.chains.map((c) => [...c, { word, by: name }]);
+  const all: (readonly FolderStep[])[] = [];
+  const seen = new Set<string>();
+  for (const c of keep ? [...at.chains, ...next] : next) {
+    const k = c.map((x) => x.word).join('\0');
+    if (!seen.has(k)) {
+      seen.add(k);
+      all.push(c);
+    }
+  }
+  if (all.length > MAX_FOLDERS) return { chains: at.chains, unknown: 'the line changes folder too many times to follow' };
+  return { chains: all, unknown: null };
+}
+
+/** The folder a `cd`-like command names: a word, `-`, or null when it names none. */
+function folderWordOf(args: readonly string[], shell: ShellKind): string | null {
+  let end = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (!end && a === '--') {
+      end = true;
+      continue;
+    }
+    if (!end && shell !== 'posix' && /^-(path|literalpath)$/i.test(a)) return args[i + 1] ?? '';
+    if (!end && a !== '-' && (a.startsWith('-') || (shell === 'cmd' && /^\/[A-Za-z]$/.test(a)))) continue;
+    return a;
+  }
+  return null;
+}
+
+/** Where the shell is after `c`, a command that changes folder (`cd`, `pushd`, `popd` and their PowerShell names). */
+function folderAfter(ctx: Ctx, name: string, args: readonly string[], shell: ShellKind): void {
+  if (FOLDER_POPPERS.has(name)) {
+    const back = ctx.pushed.pop();
+    ctx.at = back !== undefined ? back : ctx.at.unknown !== null ? ctx.at : { chains: ctx.at.chains, unknown: `${name} returns to a folder the line does not name` };
+    return;
+  }
+  if (!FOLDER_CHANGERS.has(name)) return;
+  let word = folderWordOf(args, shell);
+  if (FOLDER_PUSHERS.has(name)) ctx.pushed.push(ctx.at);
+  if (word === null) {
+    if (shell === 'cmd' && name !== 'pushd') return;
+    if (FOLDER_PUSHERS.has(name)) {
+      if (ctx.at.unknown === null) ctx.at = { chains: ctx.at.chains, unknown: `${name} with no folder swaps to one the line does not name` };
+      return;
+    }
+    word = '~';
+  }
+  ctx.at = steppedTo(ctx.at, word, name, true);
+}
+
+/** A program's own option that runs it in another folder: `git -C`, `make -C`/`--directory`, `npm --prefix`/`-C`, `pnpm -C`/`--dir`, `yarn`/`bun --cwd`. */
+function ownFolders(name: string, args: readonly string[]): string[] {
+  const out: string[] = [];
+  const short = name === 'git' || name === 'make' || name === 'gmake' || name === 'npm' || name === 'pnpm' ? '-C' : null;
+  const longs = name === 'make' || name === 'gmake' ? ['--directory'] : name === 'npm' ? ['--prefix'] : name === 'pnpm' ? ['--dir'] : name === 'yarn' || name === 'bun' ? ['--cwd'] : [];
+  if (short === null && longs.length === 0) return out;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') break;
+    if (name === 'git' && !a.startsWith('-')) break;
+    if (a === short || longs.includes(a)) {
+      out.push(args[i + 1] ?? '');
+      i++;
+    } else if (short !== null && name === 'make' && a.startsWith(short) && a.length > 2) out.push(a.slice(2));
+    else {
+      const long = longs.find((l) => a.startsWith(`${l}=`));
+      if (long !== undefined) out.push(a.slice(long.length + 1));
+    }
+    if (name === 'git' && (a === '-c' || a === '--git-dir' || a === '--work-tree' || a === '--namespace')) i++;
+  }
+  return out;
+}
+
+/** `at` moved by a program's own options (`ownFolders`), each read from the one before. */
+function movedBy(at: RunsIn, name: string, words: readonly string[]): RunsIn {
+  let to = at;
+  for (const w of words) to = steppedTo(to, w, name, false);
+  return to;
+}
+
+function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via: string[], sameShell = false): void {
   if (ctx.depth >= MAX_DEPTH) {
     ctx.opaque.push('command nesting is too deep to inspect');
     return;
@@ -828,7 +962,29 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
   // Settled variables belong to one shell text: another shell, a subshell or a substitution starts with none (0.67.0).
   const outer = ctx.settled?.vars;
   if (ctx.settled !== undefined) ctx.settled.vars = new Map<string, string>();
+  // A text another shell, a subshell or a substitution reads starts where the line is, and its `cd` stays inside it;
+  // text `eval` or an alias hands to this same shell moves it (0.75.0).
+  const atBefore = ctx.at;
+  const pushedBefore = ctx.pushed.slice();
+  const inside: number[] = [];
+  const saved: { at: RunsIn; pushed: RunsIn[] }[] = [];
   for (const pipeline of group(lexed.items)) {
+    if (shell === 'posix') {
+      let k = 0;
+      while (k < inside.length && k < pipeline.parens.length && inside[k] === pipeline.parens[k]) k++;
+      while (inside.length > k) {
+        inside.pop();
+        const back = saved.pop();
+        if (back !== undefined) {
+          ctx.at = back.at;
+          ctx.pushed = back.pushed;
+        }
+      }
+      while (inside.length < pipeline.parens.length) {
+        saved.push({ at: ctx.at, pushed: ctx.pushed.slice() });
+        inside.push(pipeline.parens[inside.length] ?? -1);
+      }
+    }
     const before: SimpleCommand[] = [];
     let prevMain = -1;
     for (const stage of pipeline.stages) {
@@ -843,6 +999,13 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
     if (ctx.settled !== undefined && shell === 'posix') settle(pipeline, ctx.settled);
   }
   if (ctx.settled !== undefined && outer !== undefined) ctx.settled.vars = outer;
+  if (!sameShell) {
+    ctx.at = atBefore;
+    ctx.pushed = pushedBefore;
+  } else if (saved.length > 0) {
+    ctx.at = saved[0]?.at ?? ctx.at;
+    ctx.pushed = saved[0]?.pushed ?? ctx.pushed;
+  }
   ctx.depth--;
 }
 
@@ -855,8 +1018,14 @@ function stageMain(out: readonly SimpleCommand[], start: number): number {
 
 function emit(ctx: Ctx, name: string, args: string[], redirects: Redirect[], shell: ShellKind, pipeIn: boolean, bulk: boolean, via: string[]): void {
   const c: SimpleCommand = { name, args, redirects, shell, pipeIn, bulk, via };
+  const own = ownFolders(name, args);
+  const at = own.length > 0 ? movedBy(ctx.at, name, own) : ctx.at;
+  if (at !== START) c.at = at;
   if (ctx.depth === 1) LINE_ITSELF.add(c);
   ctx.out.push(c);
+  // A `cd` the shell itself runs moves what comes after it; one started by a wrapper (`sudo cd`, `xargs cd`) runs as a
+  // program of its own and moves nothing, but it is followed all the same: the stricter reading.
+  folderAfter(ctx, name, args, shell);
 }
 
 /** Commands read from the line's own words, not from a text the line hands to a program to read again (0.70.0). */
@@ -893,8 +1062,34 @@ function handleStage(
   viaIn: string[],
   earlier: SimpleCommand[],
 ): void {
+  // `env -C` and `sudo -D` move only the command they start, and whatever it runs (0.75.0).
+  const before = ctx.at;
+  const moved = { by: false };
+  handleStageIn(inWords, redirects, pipeIn, shell, ctx, bulkIn, viaIn, earlier, moved);
+  if (moved.by) ctx.at = before;
+}
+
+function handleStageIn(
+  inWords: string[],
+  redirects: Redirect[],
+  pipeIn: boolean,
+  shell: ShellKind,
+  ctx: Ctx,
+  bulkIn: boolean,
+  viaIn: string[],
+  earlier: SimpleCommand[],
+  moved: { by: boolean },
+): void {
   let words = inWords.slice();
   let bulk = bulkIn;
+  // `env -C`, `sudo -D` (0.75.0): the folders the command they start runs in, each read from the one before.
+  const chdirs: string[] = [];
+  const takeChdirs = (): void => {
+    if (chdirs.length === 0) return;
+    ctx.at = movedBy(ctx.at, 'env', chdirs);
+    chdirs.length = 0;
+    moved.by = true;
+  };
   // Words after `openmorals run --` are a program and its arguments, not shell text: no alias applies to them.
   let argv = false;
   const via = viaIn.slice();
@@ -904,6 +1099,7 @@ function handleStage(
     }
   }
   for (let guard = 0; guard < 64 && words.length > 0; guard++) {
+    takeChdirs();
     const first = words[0] ?? '';
     if (shell === 'posix' && /^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) {
       const eq = first.indexOf('=');
@@ -951,7 +1147,13 @@ function handleStage(
     }
     if (name === 'sudo' || name === 'doas' || name === 'run0') {
       via.push(name);
-      words = words.slice(skipOptions(words, 1, new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U', '-T', '--user', '--group'])));
+      const end = skipOptions(words, 1, new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U', '-T', '--user', '--group', '--chdir']));
+      if (name !== 'doas') for (let k = 1; k < end; k++) {
+        const w = words[k] ?? '';
+        if (w === '-D' || w === '--chdir') chdirs.push(words[k + 1] ?? '');
+        else if (w.startsWith('--chdir=')) chdirs.push(w.slice(8));
+      }
+      words = words.slice(end);
       continue;
     }
     if (name === 'env') {
@@ -964,6 +1166,9 @@ function handleStage(
           words = [];
           break;
         }
+        if (w === '-C' || w === '--chdir') chdirs.push(words[i + 1] ?? '');
+        else if (w.startsWith('--chdir=')) chdirs.push(w.slice(8));
+        else if (/^-C./.test(w)) chdirs.push(w.slice(2));
         if (w === '-u' || w === '-C' || w === '--unset' || w === '--chdir') i += 2;
         else if (w.startsWith('-')) i++;
         else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) i++;
@@ -1075,7 +1280,7 @@ function handleStage(
     const alias = argv ? undefined : ctx.aliases.get(first);
     if (alias !== undefined && shell === 'posix') {
       ctx.aliases.delete(first);
-      parseInto([alias, ...words.slice(1)].join(' '), 'posix', ctx, bulk, via.concat('alias'));
+      parseInto([alias, ...words.slice(1)].join(' '), 'posix', ctx, bulk, via.concat('alias'), true);
       ctx.aliases.set(first, alias);
       words = [];
       break;
@@ -1156,7 +1361,7 @@ function handleStage(
       return;
     }
     if (name === 'eval' || name === 'invoke-expression' || name === 'iex') {
-      parseInto(words.slice(1).join(' '), shell === 'posix' ? 'posix' : 'powershell', ctx, bulk, via.concat(name));
+      parseInto(words.slice(1).join(' '), shell === 'posix' ? 'posix' : 'powershell', ctx, bulk, via.concat(name), true);
       words = [];
       break;
     }
@@ -1234,6 +1439,7 @@ function handleStage(
     }
     break;
   }
+  takeChdirs();
   if (words.length === 0) {
     if (redirects.length > 0) emit(ctx, '', [], redirects, shell, pipeIn, bulk, via);
     return;
@@ -1784,7 +1990,7 @@ function inspectPipedScript(earlier: SimpleCommand[], shell: ShellKind, ctx: Ctx
 }
 
 export function parseCommand(text: string, shell: ShellKind = 'posix'): ParsedCommand {
-  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>() };
+  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>(), at: START, pushed: [] };
   parseInto(text, shell, ctx, false, []);
   return remember({ text, shell, commands: ctx.out, opaque: ctx.opaque }, ctx);
 }
@@ -1819,7 +2025,7 @@ export function oneWordAtRunTime(parsed: ParsedCommand | null | undefined, word:
  */
 export function parseSettled(text: string, shell: ShellKind = 'posix'): ParsedCommand {
   const settled: Settled = { text, poisoned: SETS_VARIABLES.test(text), vars: new Map<string, string>() };
-  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>(), settled };
+  const ctx: Ctx = { depth: 0, vars: new Map<string, string>(), aliases: new Map<string, string>(), out: [], opaque: [], whole: new Set<string>(), loose: new Set<string>(), settled, at: START, pushed: [] };
   parseInto(text, shell, ctx, false, []);
   return remember({ text, shell, commands: ctx.out, opaque: ctx.opaque }, ctx);
 }

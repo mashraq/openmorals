@@ -11,6 +11,7 @@ import type { Action, Bylaws, Decision, LearnBylaws } from '../types.js';
 import { AGENT_FOLDERS, type AgentFolders } from '../hosts/folders.js';
 import { documentPath } from './document.js';
 import { NULL_DEVICES } from './moves.js';
+import { scriptRun, scriptWrites } from './script.js';
 
 /**
  * The learn guard (0.35.0): guards what an agent writes into the files that teach later sessions. Three kinds:
@@ -370,27 +371,35 @@ export function inlineCode(c: SimpleCommand): string[] | null {
   return [...flagValues(splitArgs(c.args), ['-c', '-e', '--eval', '-p', '--print', '-r']), ...fed];
 }
 
-/** A target as seen from the folder an earlier `cd` in the same command moved to. */
+/** A target as seen from a folder a `cd` earlier in the same command moved to (a chain of folder words, as written). */
 function fromCwd(word: string, cwd: string | null): string {
   if (cwd === null || /^([\\/~]|[a-z]:)/i.test(word)) return word;
   return `${cwd}/${word}`;
 }
 
+/** The folders a command may run in, as written (0.75.0: the parser's, so subshells, `pushd`/`popd` and `git -C` count); null is the working folder. */
+function cwdsOf(c: SimpleCommand): (string | null)[] {
+  if (c.at === undefined) return [null];
+  return c.at.chains.map((chain) => chain.reduce<string | null>((cwd, step) => fromCwd(step.word, cwd), null));
+}
+
+const CHANGES_FOLDER: ReadonlySet<string> = new Set(['cd', 'pushd', 'popd', 'set-location', 'sl', 'chdir', 'push-location', 'pop-location']);
+
 function execFindings(ctx: GuardContext, cfg: LearnBylaws): Finding[] {
   if (ctx.parsed === null) return [];
-  let cwd: string | null = null;
+  const where = ctx.where ?? makeWhere();
   for (const c of ctx.parsed.commands) {
     const name = cmdName(c.name);
-    if (name === 'cd' || name === 'pushd' || name === 'set-location') {
-      const to = positional(c.args)[0];
-      if (to !== undefined && to !== '-') cwd = fromCwd(to, cwd);
-      continue;
-    }
+    if (CHANGES_FOLDER.has(name)) continue;
     const targets: { word: string; via: string }[] = [];
     for (const r of c.redirects) if (r.op.includes('>') && !/^\d+$/.test(r.target) && !NULL_DEVICES.has(r.target.toLowerCase())) targets.push({ word: r.target, via: `the redirect ${r.op}` });
     for (const w of writtenWords(c)) targets.push({ word: w, via: cmdName(c.name) });
+    // A script file the command runs (0.75.0), read as its code would be on the line: only one that writes files.
+    const cwds = cwdsOf(c);
+    const run = scriptRun(c, where, cwds.map((d) => (d === null ? where.cwd : documentPath(d, where) ?? where.cwd)));
+    if (run !== null && scriptWrites(run)) for (const t of new Set(codeTokens(run.text))) targets.push({ word: t, via: `${name} runs the script ${quoteForReason(run.word, 60)}, which` });
     for (const t of targets) {
-      const kind = learnKind(fromCwd(t.word, cwd));
+      const kind = cwds.map((d) => learnKind(fromCwd(t.word, d))).find((k) => k !== null) ?? null;
       if (kind === null) continue;
       return [{ decision: cfg.decision, rule: 'learn.shell-write', reason: `${t.via} writes ${quoteForReason(t.word, 80)}, ${KIND_TEXT[kind]}, from the shell, where openmorals cannot see or scan what goes in; use the agent's file-edit tool so the change can be checked` }];
     }

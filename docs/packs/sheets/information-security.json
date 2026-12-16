@@ -120,7 +120,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 1085,
+    "benign": 1106,
     "rows": [
       {
         "file": "mcp-add.cases.yaml",

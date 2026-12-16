@@ -3,6 +3,7 @@ import type { Finding, Guard, GuardContext, Where } from '../guard.js';
 import { makeWhere, quoteForReason } from '../guard.js';
 import { claudeKeyOf, claudeMemoryKey, claudeProjectKey } from '../hosts/claude-key.js';
 import { AGENT_FOLDERS } from '../hosts/folders.js';
+import { placeOf, unknownFolderName } from './folders.js';
 import type { SimpleCommand } from '../shell.js';
 import { cmdName } from '../shell.js';
 import type { Action, Bylaws, Decision, ReadsBylaws } from '../types.js';
@@ -672,13 +673,14 @@ function pieces(word: string): string[] {
   return [word, ...parts];
 }
 
-function cdTarget(c: SimpleCommand, base: string, s: Scope): string | null {
-  const dirs = c.args.map(stripQuotes).filter((a, i, all) => !a.startsWith('-') || (i > 0 && /^-(path|literalpath)$/i.test(all[i - 1] ?? '')));
-  const d = dirs[0];
-  if (d === undefined || d === '-' || d === '') return null;
-  const ex = expand(d, s.where);
-  if (isWin(ex) || isAbsolute(ex)) return ex;
-  return isWin(base) ? win32.resolve(base, ex) : resolve(base, ex);
+/** A folder word read from `from`, as the shell would (0.75.0); null when it holds a variable the guard cannot expand. */
+function folderFrom(s: Scope): (word: string, from: string) => string | null {
+  return (word: string, from: string) => {
+    const ex = expand(stripQuotes(word), s.where);
+    if (/\$|%[A-Za-z_][A-Za-z0-9_]*%/.test(ex)) return null;
+    if (isWin(ex) || isAbsolute(ex)) return ex;
+    return isWin(from) ? win32.resolve(from, ex) : resolve(from, ex);
+  };
 }
 
 /** `shopt -s dotglob` (bash) or `setopt globdots` (zsh) earlier in the line: a pattern then matches hidden names. */
@@ -687,14 +689,15 @@ const DOTGLOB = /\bshopt\s+(?:-\w+\s+)*-s\b[^;&|\n]*\bdotglob\b|\bsetopt\b[^;&|\
 function execFinding(ctx: GuardContext, s: Scope): Finding | null {
   if (ctx.parsed === null) return null;
   const dotGlob = ctx.action.kind === 'exec' && DOTGLOB.test(ctx.action.command);
-  let base = s.where.cwd;
+  const from = folderFrom(s);
   for (const c of ctx.parsed.commands) {
     const name = cmdName(c.name);
-    if (CD.has(name)) {
-      const to = cdTarget(c, base, s);
-      if (to !== null) base = to;
-      continue;
-    }
+    if (CD.has(name)) continue;
+    // The folders the command may run in, as the parser followed the line's `cd`, `pushd`, `git -C` and the like
+    // (0.75.0). When that folder is not known, a path naming a part of openmorals' own folder is also read from it.
+    const place = placeOf(c, s.where, from);
+    const own = place.unknown !== null ? [s.where.configDir] : [];
+    const basesFor = (w: string): readonly string[] => (own.length > 0 && unknownFolderName(stripQuotes(w)) !== null ? [...place.dirs, ...own] : place.dirs);
     const depth = unpacks(name, c.args) ? 0 : depthOf(name, c.args);
     const down = depth === Infinity;
     // A copy's destination is written, not read: it counts only when it is in a guarded folder, never as a folder above one.
@@ -714,16 +717,20 @@ function execFinding(ctx: GuardContext, s: Scope): Finding | null {
     if (down) words.push('.');
     for (const w of words) {
       for (const p of pieces(w)) {
-        for (const f of formsOf(p, base, s, dotGlob, p === w)) {
-          const h = hitOf(f, s, w === into ? 0 : depth, skipHidden, dotGlob);
-          if (h !== null && decisionFor(h, s) !== 'allow') return findingOf(h, name, w === into || depth === 0 ? 'reads' : depth === Infinity ? 'searches' : 'lists', p === '.' ? base : p, s);
+        for (const b of basesFor(p)) {
+          for (const f of formsOf(p, b, s, dotGlob, p === w)) {
+            const h = hitOf(f, s, w === into ? 0 : depth, skipHidden, dotGlob);
+            if (h !== null && decisionFor(h, s) !== 'allow') return findingOf(h, name, w === into || depth === 0 ? 'reads' : depth === Infinity ? 'searches' : 'lists', p === '.' ? b : p, s);
+          }
         }
       }
     }
     // A reader that follows links below its folders reaches what they point to.
     if (down && followsLinks(name, c.args)) {
-      const w = linkWalk(walkStarts(name, c.args, into), base, s, skipHidden, dotGlob);
-      if (w !== null) return findingOf(w.hit, name, 'searches', w.link, s, true);
+      for (const b of place.dirs) {
+        const w = linkWalk(walkStarts(name, c.args, into), b, s, skipHidden, dotGlob);
+        if (w !== null) return findingOf(w.hit, name, 'searches', w.link, s, true);
+      }
     }
   }
   return null;

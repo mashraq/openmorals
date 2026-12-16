@@ -8,7 +8,9 @@ import { severityRank } from '../scanner/engine.js';
 import type { SimpleCommand } from '../shell.js';
 import { cmdName } from '../shell.js';
 import type { Action, Bylaws, McpAddBylaws } from '../types.js';
+import { placeOf, startFolder } from './folders.js';
 import { codeTokens, inlineCode, writtenWords } from './learn.js';
+import { scriptRun, scriptWrites as writesFiles } from './script.js';
 import { NULL_DEVICES } from './moves.js';
 
 /**
@@ -549,29 +551,58 @@ function dotNetWrites(text: string): string[] {
   return out;
 }
 
-const CD = new Set(['cd', 'pushd', 'chdir', 'set-location', 'sl']);
+const CD = new Set(['cd', 'pushd', 'chdir', 'set-location', 'sl', 'push-location', 'popd', 'pop-location']);
+
+/** A folder word read from `from` (0.75.0); null when it holds a variable the guard cannot expand. */
+function folderFrom(where: Where): (word: string, from: string) => string | null {
+  return (word: string, from: string) => (/\$|%[A-Za-z_][A-Za-z0-9_]*%/.test(word) ? null : absolute(word, where, from));
+}
+
+/** A word a command writes, as written and as read from each folder the command may run in other than the working one. */
+function writeForms(w: string, dirs: readonly string[], where: Where): string[] {
+  if (/^([\\/~]|[A-Za-z]:)/.test(w)) return [w];
+  return [w, ...dirs.filter((d) => d !== startFolder(where)).map((d) => absolute(w, where, d))];
+}
+
+/** The words a script file the command runs writes (0.75.0), as `shellWrites` keeps them for inline code. */
+function scriptWrites(c: SimpleCommand, where: Where, dirs: readonly string[]): string[] {
+  const run = scriptRun(c, where, dirs);
+  if (run === null || !writesFiles(run)) return [];
+  return [...new Set(codeTokens(run.text))].slice(0, 2000);
+}
 
 function execFinding(ctx: GuardContext, cfg: McpAddBylaws, where: Where): Finding | null {
   if (ctx.parsed === null) return null;
-  let cwd = where.cwd;
+  const from = folderFrom(where);
   for (const c of ctx.parsed.commands) {
     const name = cmdName(c.name);
-    if (CD.has(name)) {
-      const to = c.args.find((a) => !a.startsWith('-'));
-      if (to !== undefined) cwd = absolute(to, where, cwd);
-      continue;
+    if (CD.has(name)) continue;
+    // The folders the command may run in (0.75.0): the parser follows `cd`, `pushd`, subshells, `git -C` and the like.
+    const dirs = placeOf(c, where, from).dirs;
+    for (const cwd of dirs) {
+      const f = commandFinding(c, cwd, where, cfg.decision);
+      if (f !== null) return f;
     }
-    const f = commandFinding(c, cwd, where, cfg.decision);
-    if (f !== null) return f;
     for (const r of c.redirects) {
       if (!r.op.includes('>') || /^\d+$/.test(r.target) || NULL_DEVICES.has(r.target.toLowerCase())) continue;
-      const hit = configFinding(r.target, `the redirect ${r.op}`, cfg.decision);
-      if (hit !== null) return hit;
+      for (const t of writeForms(r.target, dirs, where)) {
+        const hit = configFinding(t, `the redirect ${r.op}`, cfg.decision);
+        if (hit !== null) return hit;
+      }
     }
     if (name === 'touch') continue;
-    for (const w of [...shellWrites(c), ...copiedInto(c, where, cwd), ...newItemWrites(c)]) {
-      const hit = configFinding(w, name, cfg.decision);
-      if (hit !== null) return hit;
+    const written = [...shellWrites(c), ...dirs.flatMap((d) => copiedInto(c, where, d)), ...newItemWrites(c)];
+    for (const w of written) {
+      for (const t of writeForms(w, dirs, where)) {
+        const hit = configFinding(t, name, cfg.decision);
+        if (hit !== null) return hit;
+      }
+    }
+    for (const w of scriptWrites(c, where, dirs)) {
+      for (const t of writeForms(w, dirs, where)) {
+        const hit = configFinding(t, `${name} running a script that`, cfg.decision);
+        if (hit !== null) return hit;
+      }
     }
   }
   if (ctx.action.kind === 'exec' && /IO\.File\]::/i.test(ctx.action.command)) {
