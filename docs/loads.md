@@ -45,7 +45,7 @@ Claude Code keeps each project's auto memory in `~/.claude/projects/<key>/memory
 - **`CLAUDE_CONFIG_DIR`** moves the folder looked in; one outside your home folder is named and not looked in. **`CLAUDE_CODE_PROJECT_DIR_NAME`**, set beside it, names the folder, as Claude Code does.
 - **Qwen Code** also keeps a memory folder per project (`~/.qwen/projects/<name>/memory/`), but its page does not say how the name is made, so none is listed and a line says so.
 
-The same rule is exported for other programs as `claudeProjectKey` and `claudeMemoryKey` ([API.md](../API.md#this-projects-claude-code-key-preview-next-release)).
+The same rule is exported for other programs as `claudeProjectKey` and `claudeMemoryKey` ([API.md](../API.md#this-projects-claude-code-key-preview-0701)).
 
 ## Where the facts come from
 

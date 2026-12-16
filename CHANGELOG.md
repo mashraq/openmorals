@@ -2,7 +2,9 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.70.1 (2026-12-16)
+
+One repair: `openmorals loads` listed every project's Claude Code memory file names; it now lists only this project's. Adds the Preview exports `claudeKeyOf`, `claudeProjectKey`, `claudeMemoryKey`, `CLAUDE_KEY_RULE` and `runDoctor`.
 
 ### `openmorals loads`
 - **Only this project's Claude Code memory is listed.** 0.70.0 expanded the table row `.claude/projects/*/memory` over every folder, so run in one project the report printed every other project's memory file names and sizes, to whoever ran it, agents included. Now it lists one folder: this project's, named the way Claude Code's sessions and memory pages (read 16 Dec 2026) say: the folder path with every character that is not a letter or digit made a dash. Memory follows the git repository, so a `.git` entry is looked for in the project folder and each folder above it (lstat only; git is never run): in a subfolder of a repository the repository's memory is listed. In a git worktree or submodule (`.git` is a file), for a key over 200 characters (Claude Code then adds a hash its pages do not name) and for a `CLAUDE_CONFIG_DIR` outside the home folder, nothing is listed and a `Memory not listed:` line says why. `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honoured. A `Memory folder:` line names the folder listed.
