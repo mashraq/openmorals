@@ -2,6 +2,19 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## 0.70.1 (2026-12-16)
+
+One repair: `openmorals loads` listed every project's Claude Code memory file names; it now lists only this project's. Adds the Preview exports `claudeKeyOf`, `claudeProjectKey`, `claudeMemoryKey`, `CLAUDE_KEY_RULE` and `runDoctor`.
+
+### `openmorals loads`
+- **Only this project's Claude Code memory is listed.** 0.70.0 expanded the table row `.claude/projects/*/memory` over every folder, so run in one project the report printed every other project's memory file names and sizes, to whoever ran it, agents included. Now it lists one folder: this project's, named the way Claude Code's sessions and memory pages (read 16 Dec 2026) say: the folder path with every character that is not a letter or digit made a dash. Memory follows the git repository, so a `.git` entry is looked for in the project folder and each folder above it (lstat only; git is never run): in a subfolder of a repository the repository's memory is listed. In a git worktree or submodule (`.git` is a file), for a key over 200 characters (Claude Code then adds a hash its pages do not name) and for a `CLAUDE_CONFIG_DIR` outside the home folder, nothing is listed and a `Memory not listed:` line says why. `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` are honoured. A `Memory folder:` line names the folder listed. A relative `CLAUDE_CONFIG_DIR` also gives a `Memory not listed:` line. The exported `claudeProjectKey` refuses a transcript path outside the config folder's `projects` folder instead of taking its parent folder's name.
+- Qwen Code's per-project memory (`~/.qwen/projects/*/memory`) is no longer listed: its page does not say how a project's folder is named, so which one is this project's is not known; a line says so.
+- Codex's memory folder stays out of "Loads in every project" (unchanged): its memories page says where the folder is, not that every project uses it.
+- Tests first: 15 tests in `test/loads-key.test.ts` (key rule rows: spaces, dots, non-ASCII, case, over 200 characters, transcript path, start folder, `CLAUDE_CONFIG_DIR`, the pinned name, a subfolder, a worktree; report rows: another project's memory not listed, this project's listed, subfolder, worktree, no key, config folder elsewhere, Qwen Code; `runDoctor`). Against 0.70.0, with the new key module stubbed, the 14 key and report tests failed (0.70.0 does not export `runDoctor`). Putting back the every-folder expansion turns 7 report rows red, the first being "another project's memory is not listed". Four tests in `test/loads.test.ts` now plant memory in this project's folder instead of a fixed `app` folder, and one says Qwen Code's memory is not listed.
+
+### API
+- Added, Preview: `claudeKeyOf`, `claudeProjectKey`, `claudeMemoryKey`, `CLAUDE_KEY_RULE` (one shared answer to "this project's Claude Code key": from the hook's transcript path inside the config folder, else the pinned `CLAUDE_CODE_PROJECT_DIR_NAME`, else the start folder; never the current folder, never git) and `runDoctor` (doctor's checks without the self-test, as `openmorals doctor --no-run`). `openmorals doctor` is unchanged. See [API.md](API.md#changes).
+
 ## 0.70.0 (2026-12-08)
 
 Repairs to the guards, the scanner and `openmorals loads`: each launcher such as `caffeinate` is read with its own options, so `caffeinate -i openmorals approve ...` is asked about; harmless `openmorals` calls with a quoted variable no longer ask; the scanner folds Markdown, HTML, invisible characters and look-alike letters before it looks for an override phrase, and flags a key sent as a request body; `openmorals loads` prints names with their control characters escaped and counts a hook as the OpenMorals hook only when its command starts with `openmorals hook`.

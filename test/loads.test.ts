@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { claudeKeyOf } from '../src/hosts/claude-key.js';
 import { AGENT_FOLDERS } from '../src/hosts/folders.js';
 import { buildLoadsReport, formatLoadsText, type LoadsDisk } from '../src/loads.js';
 import { LOADS_USAGE, loadsCommand, loadsReport, nodeLoadsDisk } from '../src/loads-command.js';
@@ -32,6 +33,11 @@ function snapshot(dir: string): string[] {
 
 function dirs(): { project: string; home: string } {
   return { project: tempDir('loads-project'), home: tempDir('loads-home') };
+}
+
+/** This project's Claude Code memory folder below the home folder (since 0.70.1 only this one is listed). */
+function ownMemory(project: string): string {
+  return `.claude/projects/${claudeKeyOf(project) ?? 'no-key'}/memory`;
 }
 
 function run(args: string[], d: { project: string; home: string }): { code: number; stdout: string; stderr: string } {
@@ -68,7 +74,7 @@ describe('openmorals loads (Preview, 0.66.0)', () => {
 
   it('a marker planted in a memory file appears nowhere in the output; the files are listed by name and size', () => {
     const d = dirs();
-    put(d.home, '.claude/projects/app/memory/notes.md', `${MARKER}\nsecond line ${MARKER}\n`);
+    put(d.home, `${ownMemory(d.project)}/notes.md`, `${MARKER}\nsecond line ${MARKER}\n`);
     put(d.home, '.codex/memories/a.md', `${MARKER}\n`);
     put(d.project, '.agents/memory/deploy.md', `${MARKER}\n`);
     put(d.home, '.openclaw/workspace/DREAMS.md', `${MARKER}\n`);
@@ -80,14 +86,14 @@ describe('openmorals loads (Preview, 0.66.0)', () => {
       assert.ok(!r.stderr.includes(MARKER));
     }
     const text = run([], d).stdout;
-    assert.match(text, /~\/\.claude\/projects\/app\/memory\/notes\.md {2}\d+ bytes/);
+    assert.ok(text.includes(`~/${ownMemory(d.project)}/notes.md  `), 'this project\'s memory file is listed by name and size');
     assert.match(text, /\.agents\/memory\/deploy\.md {2}\d+ bytes/);
-    assert.match(text, /~\/\.qwen\/projects\/-work-app\/memory\/pinned\/b\.md/);
+    assert.match(text, /Memory not listed: ~\/\.qwen\/projects\/\*\/memory: /, 'Qwen Code\'s folder name rule is not documented, so none is listed');
   });
 
   it('never opens a memory file, even to read its start', () => {
     const d = dirs();
-    put(d.home, '.claude/projects/app/memory/notes.md', `${MARKER}\n`);
+    put(d.home, `${ownMemory(d.project)}/notes.md`, `${MARKER}\n`);
     put(d.project, 'CLAUDE.md', 'see @AGENTS.md\n');
     put(d.project, 'AGENTS.md', 'a\n');
     const real = nodeLoadsDisk();
@@ -399,7 +405,7 @@ describe('openmorals loads: size estimates (0.69.0)', () => {
     put(d.project, 'CLAUDE.md', 'x'.repeat(400));
     put(d.home, '.claude/CLAUDE.md', 'y'.repeat(101));
     put(d.project, '.claude/skills/deploy/SKILL.md', 'z'.repeat(80));
-    put(d.home, '.claude/projects/app/memory/notes.md', `${MARKER}\n`);
+    put(d.home, `${ownMemory(d.project)}/notes.md`, `${MARKER}\n`);
     const text = run(['--agent', 'claude-code'], d).stdout;
     assert.match(text, /\n {4}CLAUDE\.md {2}project {2}400 bytes, about 100 tokens\n/);
     assert.match(text, /\n {4}~\/\.claude\/CLAUDE\.md {2}user {2}101 bytes, about 26 tokens\n/);
@@ -486,7 +492,7 @@ describe('openmorals loads: control characters in names and link targets (0.70.0
 
   function planted(): { project: string; home: string } {
     const d = dirs();
-    put(d.home, `.claude/projects/app/memory/note${BAD}.md`, 'm\n');
+    put(d.home, `${ownMemory(d.project)}/note${BAD}.md`, 'm\n');
     put(d.project, `.claude/skills/s${BAD}/SKILL.md`, '---\nname: s\ndescription: test skill\n---\nbody\n');
     put(d.project, '.mcp.json', JSON.stringify({ mcpServers: { [`srv${BAD}`]: { command: 'x' } } }));
     symlinkSync(`/nowhere/t${BAD}`, join(d.project, 'CLAUDE.md'));
