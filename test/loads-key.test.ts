@@ -216,6 +216,36 @@ describe('openmorals loads lists only this project\'s Claude Code memory', () =>
     assert.match(r.text, /Memory not listed: [^\n]*could not tell/);
   });
 
+  it('--home names another home: CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME from the environment are not read', () => {
+    const d = setup();
+    const own = claudeKeyOf(d.project) ?? '';
+    put(d.home, `.claude-work/projects/pinned/memory/w.md`);
+    put(d.home, `.claude/projects/${own}/memory/default.md`);
+    const env = { CLAUDE_CONFIG_DIR: join(d.home, '.claude-work'), CLAUDE_CODE_PROJECT_DIR_NAME: 'pinned' };
+    const moved = report(d.project, d.home, env);
+    assert.deepEqual(moved.agent.memory.map((m) => m.name), ['w.md']);
+    const j = loadsCommand(['--json', '--agent', 'claude-code', '--home', d.home], { cwd: d.project, home: '/nowhere', env });
+    const a = (JSON.parse(j.stdout) as { agents: Agent[] }).agents[0];
+    assert.deepEqual(a?.memory.map((m) => [m.folder, m.name]), [[`~/.claude/projects/${own}/memory`, 'default.md']]);
+  });
+
+  it('the claude.ai skills line and the memory folder read CLAUDE_CONFIG_DIR by one rule: empty is unset, relative is unknown', () => {
+    const d = setup();
+    const own = claudeKeyOf(d.project) ?? '';
+    put(d.home, `.claude/projects/${own}/memory/default.md`);
+    put(d.home, '.claude/settings.json', '{ "syncClaudeAiSkills": false }\n');
+    const skills = (env: Record<string, string>): { state: string; why: string } | undefined => {
+      const j = loadsCommand(['--json', '--agent', 'claude-code'], { cwd: d.project, home: d.home, env });
+      return (JSON.parse(j.stdout) as { accountSkills: { state: string; why: string }[] }).accountSkills[0];
+    };
+    assert.deepEqual(report(d.project, d.home, { CLAUDE_CONFIG_DIR: '' }).agent.memory.map((m) => m.name), ['default.md']);
+    assert.equal(skills({ CLAUDE_CONFIG_DIR: '' })?.state, 'off');
+    assert.deepEqual(report(d.project, d.home, { CLAUDE_CONFIG_DIR: 'rel/claude' }).agent.memory, []);
+    const rel = skills({ CLAUDE_CONFIG_DIR: 'rel/claude' });
+    assert.equal(rel?.state, 'unknown');
+    assert.match(rel?.why ?? '', /CLAUDE_CONFIG_DIR is not a full path \(rel\/claude\)/);
+  });
+
   it("Qwen Code's per-project memory is not listed, since its page does not say how the folder name is made", () => {
     const d = setup();
     put(d.home, '.qwen/projects/-work-app/memory/pinned/b.md');

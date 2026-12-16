@@ -122,3 +122,58 @@ describe('hooks and MCP places in the agent folder table (0.69.0)', () => {
     assert.deepEqual(AGENT_FOLDERS.filter((a) => a.mcp !== undefined).map((a) => a.id), ['claude-code', 'codex', 'gemini-cli', 'grok-build', 'copilot-cli', 'mistral-vibe']);
   });
 });
+
+describe('account skills in the agent folder table', () => {
+  const account = {
+    what: 'your x skills',
+    where: 'every X session',
+    when: 'when signed in',
+    includes: 'skills your team provides',
+    seeThem: 'x skills lists them',
+    configDir: { env: 'X_CONFIG_DIR', home: '.x' },
+    key: 'sync',
+    off: false,
+    files: [
+      { level: 'config', path: 'settings.json', honoured: true },
+      { level: 'project', path: '.x/settings.json', honoured: false },
+    ],
+    notRead: 'managed settings',
+    cannotCheck: 'how X signs in',
+    usedWhen: ['.x.json'],
+    since: 'X v1',
+    sources: ['https://example.com/sync'],
+    read: '2026-12-16',
+  } as const;
+
+  it('a row with account skills and no address, no date, a path that is not relative or no file it honours fails the table check', () => {
+    assert.deepEqual(folderTableProblems([row({ accountSkills: account })]), []);
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, sources: [] } })]).some((p) => /x: no address .*account skills/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, read: '8 Dec' } })]).some((p) => /x: no date .*account skills/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'config', path: '/etc/x.json', honoured: true }] } })]).some((p) => /x: account skills setting .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, configDir: { env: 'X_CONFIG_DIR', home: '../x' } } })]).some((p) => /x: account skills config folder .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, usedWhen: ['../x'] } })]).some((p) => /x: account skills sign .*not a relative path/.test(p)));
+    assert.deepEqual(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: 'skills/synced', trash: 'skills/.trash' } } })]), []);
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: '/x/synced', trash: 'skills/.trash' } } })]).some((p) => /x: account skills downloaded folder .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: 'skills/synced', trash: '../trash' } } })]).some((p) => /x: account skills trash folder .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'project', path: '.x/settings.json', honoured: false }] } })]).some((p) => /x: account skills: no settings file it is honoured in/.test(p)));
+  });
+
+  it('Claude Code is the one row: its user and local settings honour false, the shared project file does not, from the dated settings pages', () => {
+    assert.deepEqual(AGENT_FOLDERS.filter((a) => a.accountSkills !== undefined).map((a) => a.id), ['claude-code']);
+    const a = AGENT_FOLDERS.find((x) => x.id === 'claude-code')?.accountSkills;
+    assert.ok(a !== undefined);
+    assert.equal(a.key, 'syncClaudeAiSkills');
+    assert.equal(a.off, false);
+    assert.deepEqual(a.configDir, { env: 'CLAUDE_CONFIG_DIR', home: '.claude' });
+    assert.deepEqual(a.files, [
+      { level: 'config', path: 'settings.json', honoured: true },
+      { level: 'project', path: '.claude/settings.local.json', honoured: true },
+      { level: 'project', path: '.claude/settings.json', honoured: false },
+    ]);
+    assert.deepEqual(a.downloaded, { folder: 'skills/synced', trash: 'skills/.trash' });
+    for (const x of [/among others/, /ANTHROPIC_AUTH_TOKEN/, /apiKeyHelper/, /CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC/, /ANTHROPIC_BASE_URL/, /gateway/, /Amazon Bedrock/, /bare mode/, /--safe-mode/, /--setting-sources/, /"Plugins and skills" setting on claude\.ai/]) assert.match(a.cannotCheck, x);
+    assert.match(a.since, /v2\.1\.273/);
+    assert.ok(a.sources.includes('https://code.claude.com/docs/en/settings.md') && a.sources.includes('https://code.claude.com/docs/en/settings-reference.md') && a.sources.includes('https://code.claude.com/docs/en/skills.md'));
+    assert.equal(a.read, '2026-12-16');
+  });
+});
