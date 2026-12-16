@@ -623,8 +623,26 @@ export const MATCH_KEYS: readonly string[] = ['tool', 'command', 'path', 'conten
 
 export const MAX_PRIVATE_PATHS = 200;
 
-/** Hosts that openmorals knows of but has no adapter for: a rule cannot be scoped to one, since no call of it is judged. */
+/**
+ * Hosts that openmorals knows of but has no adapter for: a rule cannot be scoped to one, since the host of a call is the
+ * adapter that received it and no call is ever judged under such a name. Some of them read an adapter host's hook file
+ * (Copilot CLI and Grok Build read Claude Code's `.claude/settings.json`), so a call of theirs that runs the OpenMorals
+ * hook from there reaches that adapter and is judged as that host; the message says which, from the hook files the
+ * capability table lists for both.
+ */
 const NO_ADAPTER_HOSTS: readonly string[] = HOST_CAPABILITIES.filter((h) => !h.adapter).map((h) => h.id);
+
+function noAdapterNote(id: string): string {
+  const h = HOST_CAPABILITIES.find((x) => x.id === id);
+  if (h !== undefined) {
+    for (const a of HOST_CAPABILITIES) {
+      if (!a.adapter) continue;
+      const shared = h.hookFiles.filter((f) => f !== 'managed settings' && a.hookFiles.includes(f));
+      if (shared.length > 0) return `${h.name} reads ${a.name}'s hook file${shared.length > 1 ? 's' : ''} ${shared.join(', ')}, so a call of it that reaches openmorals is judged as ${a.id}; scope the rule to ${a.id} to cover it`;
+    }
+  }
+  return 'a call of it reaches openmorals only through a hook file of one of these hosts, and is judged as that host';
+}
 
 /** The adapter host a misspelt name most likely meant: the same in lower case, a start of one, or within two edits. */
 function nearHost(x: string): AdapterHost | undefined {
@@ -665,7 +683,7 @@ function readHosts(v: unknown, p: string, e: Errors): AdapterHost[] | null {
       continue;
     }
     if (typeof x === 'string' && NO_ADAPTER_HOSTS.includes(x)) {
-      e.add(p, `names ${JSON.stringify(x)}, which openmorals has no adapter for: no call of it is judged, so a rule cannot be scoped to it (hosts: ${known})`);
+      e.add(p, `names ${JSON.stringify(x)}, which openmorals has no adapter for: the host of a call is the adapter that received it, and ${noAdapterNote(x)} (hosts: ${known})`);
       continue;
     }
     const guess = typeof x === 'string' ? nearHost(x) : undefined;

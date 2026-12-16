@@ -15,8 +15,8 @@ import { REPO_ROOT, tempDir } from './helpers.js';
 const CLI = join(REPO_ROOT, 'dist', 'src', 'cli.js');
 const CASES = join(REPO_ROOT, 'cases');
 const GUARDS = ['budget', 'content-rules', 'delete', 'destructive', 'detectors', 'document', 'health-data', 'hold', 'inbound', 'information-security', 'learn', 'mcp-add', 'no-hacking', 'online-delete', 'outbound', 'outward-actions', 'packages', 'physical-world', 'privacy', 'reads', 'regulated-software', 'replace', 'rule-hosts', 'secrets', 'self-protect', 'strict', 'test-lock', 'unknown-tools', 'warehouse'];
-/** Case files that score rules rather than a built-in guard (a pack's rules; content rules, 0.15.0; detector rules, 0.16.0): every blocking row there is decided by a rule, which no guard set removes. */
-const PACK_FILES = ['content-rules', 'detectors', 'health-data', 'information-security', 'no-hacking', 'outward-actions', 'physical-world', 'privacy', 'regulated-software', 'strict', 'test-lock', 'warehouse'];
+/** Case files that score rules rather than a built-in guard (a pack's rules; content rules, 0.15.0; detector rules, 0.16.0; host-scoped rules and the engine's hosts.nested-agent check): every blocking row there is decided by a rule or the engine, which no guard set removes. */
+const PACK_FILES = ['content-rules', 'detectors', 'health-data', 'information-security', 'no-hacking', 'outward-actions', 'physical-world', 'privacy', 'regulated-software', 'rule-hosts', 'strict', 'test-lock', 'warehouse'];
 /** Case files whose blocking rows an adapter check decides (0.41.0: the unknown-tool check), which no guard set removes. */
 const ADAPTER_FILES = ['unknown-tools'];
 /** A guard set that allows everything: with it the guards catch nothing, so a test asserting the real catch rate must fail. */
@@ -66,9 +66,10 @@ function parserRows(): number {
   for (const f of readdirSync(CASES)) {
     if (!f.endsWith('.cases.yaml')) continue;
     const doc = parse(readFileSync(join(CASES, f), 'utf8')) as { cases: { expect: string; rule?: string; host?: ToolListHost; tool?: string }[] };
+    // `hosts.` is the engine's own check on a scoped rule (hosts.nested-agent), not a guard's.
     // A row naming a host (0.41.0) whose tool is unknown there is still caught by the adapter's unknown-tool check; a
     // known tool on that host (Monitor's command, for one) is decided by a guard.
-    n += doc.cases.filter((c) => c.expect !== 'allow' && (/^(parser|rules|adapter)\./.test(c.rule ?? '') || (c.host !== undefined && isUnknownTool(c.host, c.tool ?? '')))).length;
+    n += doc.cases.filter((c) => c.expect !== 'allow' && (/^(parser|rules|adapter|hosts)\./.test(c.rule ?? '') || (c.host !== undefined && isUnknownTool(c.host, c.tool ?? '')))).length;
   }
   return n;
 }
@@ -76,7 +77,7 @@ function parserRows(): number {
 /** Rows of a case file whose expected rule is a built-in guard's (not the parser's, a rule's or the adapter's): in a pack's file, the rows showing a guard the pack maps still deciding (0.26.0). */
 function guardRuleRows(guard: string): number {
   const doc = parse(readFileSync(join(CASES, `${guard}.cases.yaml`), 'utf8')) as { cases: { expect: string; rule?: string }[] };
-  return doc.cases.filter((c) => c.expect !== 'allow' && c.rule !== undefined && !/^(parser|rules|adapter)\./.test(c.rule)).length;
+  return doc.cases.filter((c) => c.expect !== 'allow' && c.rule !== undefined && !/^(parser|rules|adapter|hosts)\./.test(c.rule)).length;
 }
 
 const WRONG_ROWS = `guard: destructive

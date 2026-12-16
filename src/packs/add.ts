@@ -12,7 +12,7 @@ import { defaultMcpAddBylaws } from '../guards/mcp-add.js';
 import { defaultOutboundBylaws } from '../outbound/guard.js';
 import { configDir } from '../paths.js';
 import { DEFAULT_FANOUT, defaultSpawns } from '../tokens/agents.js';
-import type { Bylaws, Decision, DeleteSteer, Limit, ReplaceSteer } from '../types.js';
+import type { Bylaws, Decision, DeleteSteer, Limit, ReplaceSteer, Rule } from '../types.js';
 import { decisionRank, replaceRank, steerRank } from '../types.js';
 import { loosenings } from './compare.js';
 import { listPacks, loadPack, readPackText } from './load.js';
@@ -244,6 +244,11 @@ function packPaths(raw: Obj, prefix: string, kinds: Readonly<Record<string, Merg
   }
 }
 
+/** A rule with its `hosts` in one order, so two rules naming the same hosts in another order compare equal. */
+function sortedHosts(r: Rule): Rule {
+  return r.hosts === undefined ? r : { ...r, hosts: [...r.hosts].sort() };
+}
+
 /**
  * Plans adding a pack's text to a project file's text: which settings change, and the new text. Pure: reads and writes
  * nothing. Refuses (ok false) when the file or the pack does not load, when the pack sets a setting `kinds` does not
@@ -314,7 +319,7 @@ export function planPackAdd(fileText: string, fileSource: string, packText: stri
     if (have === undefined) {
       addedRules.push(raw);
       addedIds.push(rule.id);
-    } else if (!isDeepStrictEqual(have, rule)) clashes.push(`rules.${rule.id}`);
+    } else if (!isDeepStrictEqual(sortedHosts(have), sortedHosts(rule))) clashes.push(`rules.${rule.id}`);
   }
   if (addedRules.length > 0) {
     edits.push({ path: ['rules'], op: 'append', value: addedRules });

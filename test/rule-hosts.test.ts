@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runClaudeCodeHook } from '../src/adapters/claude-code.js';
@@ -15,11 +15,15 @@ import { guardCall } from '../src/embed.js';
 import { decide, ruleInScope } from '../src/engine.js';
 import { renderGuidance } from '../src/guidance/index.js';
 import { HOST_CAPABILITIES } from '../src/hosts/capabilities.js';
+import { AGENT_FOLDERS } from '../src/hosts/folders.js';
+import { AGENT_PROGRAMS, ADAPTER_PROGRAMS, nestedAgentFinding } from '../src/hosts/nested-agent.js';
+import { parseCommand } from '../src/shell.js';
 import { planPackAdd } from '../src/packs/add.js';
 import { atLeastAsStrict, loosenings, tighten } from '../src/packs/compare.js';
 import type { Action, Bylaws, Rule } from '../src/types.js';
 import { ADAPTER_HOSTS, EMPTY_STATE } from '../src/types.js';
-import { tempDir } from './helpers.js';
+import { REPO_ROOT, tempDir } from './helpers.js';
+import { parse as parseYaml } from 'yaml';
 
 // A rule's `hosts:` (rules for one agent). The case rows (cases/rule-hosts.cases.yaml) show each adapter's call judged
 // under a scoped rule; these tests cover what a row cannot: a file that does not load, the merge and compare code, the
@@ -64,6 +68,12 @@ describe('hosts: what loads and what fails closed', () => {
   it('a host openmorals knows but has no adapter for is refused as such', () => {
     assert.match(errorOf(RULE('[copilot-cli]')), /names "copilot-cli", which openmorals has no adapter for/);
   });
+  it("the refusal says where such a host's calls go: Copilot CLI and Grok Build read Claude Code's hook file, so their calls are judged as claude-code", () => {
+    assert.match(errorOf(RULE('[copilot-cli]')), /Copilot CLI reads Claude Code's hook files \.claude\/settings\.json, \.claude\/settings\.local\.json, so a call of it that reaches openmorals is judged as claude-code/);
+    assert.match(errorOf(RULE('[grok-build]')), /Grok Build reads Claude Code's hook file \.claude\/settings\.json, so a call of it that reaches openmorals is judged as claude-code/);
+    assert.match(errorOf(RULE('[kimi-code]')), /a call of it reaches openmorals only through a hook file of one of these hosts, and is judged as that host/);
+    assert.doesNotMatch(errorOf(RULE('[kimi-code]')), /never judged|is not judged/);
+  });
   it('an empty list, a repeat, a number and a mapping are refused', () => {
     assert.match(errorOf(RULE('[]')), /rules\[0\]\.hosts: must be a host name or a list of them/);
     assert.match(errorOf(RULE('[codex, codex]')), /names codex twice/);
@@ -90,6 +100,14 @@ describe('hosts: what loads and what fails closed', () => {
   it('the hosts a rule takes are the hosts openmorals has an adapter for, and the ones `init --agent` installs', () => {
     assert.deepEqual([...ADAPTER_HOSTS].sort(), HOST_CAPABILITIES.filter((h) => h.adapter).map((h) => h.id).sort());
     assert.deepEqual([...AGENT_NAMES], [...ADAPTER_HOSTS]);
+  });
+  it('the adapters are these five: a sixth needs a decision first, since a rule that lists all five would not apply on it', () => {
+    // When this fails because an adapter was added: a rule written `hosts: [claude-code, codex, gemini-cli, opencode,
+    // openclaw]` does not apply on the new host, and a nested start of the new host's program asks under it. Decide
+    // that this is wanted, say so in docs/rule-hosts.md ("A new adapter"), add its program to ADAPTER_PROGRAMS, then
+    // change this list.
+    assert.deepEqual([...ADAPTER_HOSTS], ['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw']);
+    assert.deepEqual(Object.keys(ADAPTER_PROGRAMS).sort(), [...ADAPTER_HOSTS].sort());
   });
 });
 
@@ -153,6 +171,13 @@ describe('hosts: a project file and a pack can only tighten', () => {
     const same = planPackAdd(RULE('[codex]'), 'openmorals.yaml', RULE('[codex]'), 'reviewer');
     assert.ok(same.ok && same.changes.length === 0);
   });
+  it('planPackAdd: the same hosts in another order are the same rule, not an id clash', () => {
+    const swapped = planPackAdd(RULE('[claude-code, codex]'), 'openmorals.yaml', RULE('[codex, claude-code]'), 'reviewer');
+    assert.ok(swapped.ok, swapped.ok ? '' : `${swapped.error} ${JSON.stringify(swapped.fields)}`);
+    assert.equal(swapped.ok ? swapped.changes.length : -1, 0);
+    const other = planPackAdd(RULE('[claude-code, codex]'), 'openmorals.yaml', RULE('[codex, gemini-cli]'), 'reviewer');
+    assert.equal(other.ok, false, 'other hosts are still a clash');
+  });
 });
 
 describe('hosts: the host is the adapter that received the call', () => {
@@ -205,3 +230,69 @@ describe('hosts: the guidance text names the host', () => {
     assert.match(text, /- no-push \(command matching .*, only on codex, gemini-cli\): blocked\. No push\./);
   });
 });
+
+describe('hosts: starting another agent program while a scoped rule is in force (hosts.nested-agent)', () => {
+  const scoped = load(RULE('[codex]'));
+  const exec = (command: string): Action => ({ kind: 'exec', command, shell: 'posix', tool: 'Bash' });
+  const on = (b: Bylaws, command: string, host?: (typeof ADAPTER_HOSTS)[number]) => decide(exec(command), b, EMPTY_STATE, undefined, host === undefined ? {} : { host });
+  it('under codex, claude -p asks, and the reason names the program, the host it reaches and the rule left behind', () => {
+    const v = on(scoped, 'claude -p "push the branch"', 'codex');
+    assert.deepEqual([v.decision, v.rule], ['ask', 'hosts.nested-agent']);
+    assert.match(v.reason, /starts another agent program \(claude\), whose own calls are judged as claude-code, where your rule no-push \(only on codex\) does not apply/);
+  });
+  it('a program with no adapter of its own asks too, and says so', () => {
+    const v = on(scoped, 'copilot -p "push it"', 'codex');
+    assert.equal(v.rule, 'hosts.nested-agent');
+    assert.match(v.reason, /copilot\), which has no adapter of its own/);
+  });
+  it('the same host, a host every scoped rule names, help and version, and management words do not ask', () => {
+    for (const c of ['codex exec "review"', 'claude --version', 'claude -v', 'gemini --help', 'codex mcp list', 'claude mcp list', 'opencode auth login', 'claude doctor', 'openclaw plugins list']) assert.equal(on(scoped, c, 'codex').decision, 'allow', c);
+    assert.equal(on(load(RULE('[codex, claude-code]')), 'claude -p "push"', 'codex').decision, 'allow');
+  });
+  it('a file whose rules name no hosts, or name all five, never asks about it, on any host or none', () => {
+    const plain = load('version: 1\nrules:\n  - { id: no-push, match: { command: "\\\\bgit\\\\s+push\\\\b" }, decision: deny }\n');
+    const all = load(RULE('[claude-code, codex, gemini-cli, opencode, openclaw]'));
+    for (const b of [plain, all, DEFAULT_BYLAWS]) {
+      for (const host of [...ADAPTER_HOSTS, undefined]) for (const c of ['claude -p "push"', 'copilot -p "push"', 'gemini -p x']) assert.equal(on(b, c, host).decision, 'allow', `${host} ${c}`);
+    }
+  });
+  it('on a host the scoped rule does not apply on, nothing asks; with no host, every scoped rule is in force', () => {
+    assert.equal(on(scoped, 'claude -p "push"', 'claude-code').decision, 'allow');
+    assert.equal(on(scoped, 'gemini -p "push"', 'gemini-cli').decision, 'allow');
+    assert.equal(on(scoped, 'claude -p "push"').rule, 'hosts.nested-agent');
+  });
+  it('through the wrappers the parser takes off and the package runners', () => {
+    for (const c of ['sudo -u me claude -p x', 'env A=1 claude -p x', 'bash -c "gemini -p x"', 'npx @google/gemini-cli -p x', 'bunx opencode-ai run x', '/opt/bin/claude.exe -p x', 'cd app && claude -p x', 'nice -n 5 claude -p x']) assert.equal(on(scoped, c, 'codex').rule, 'hosts.nested-agent', c);
+    assert.equal(on(load(RULE('[gemini-cli]')), 'pnpm dlx @openai/codex exec x', 'gemini-cli').rule, 'hosts.nested-agent');
+    assert.equal(on(scoped, 'pnpm dlx @openai/codex exec x', 'codex').decision, 'allow', 'the same host');
+  });
+  it("the program table: each adapter host's program and the folder table's programs", () => {
+    assert.deepEqual(ADAPTER_PROGRAMS, { 'claude-code': 'claude', codex: 'codex', 'gemini-cli': 'gemini', opencode: 'opencode', openclaw: 'openclaw' });
+    for (const a of AGENT_FOLDERS) if (a.mcpAdds !== undefined) assert.ok(AGENT_PROGRAMS.has(a.mcpAdds.program), a.mcpAdds.program);
+    for (const a of AGENT_FOLDERS) {
+      const p = a.mcpAdds?.program;
+      if (p !== undefined && (ADAPTER_HOSTS as readonly string[]).includes(a.id)) assert.equal(ADAPTER_PROGRAMS[a.id as (typeof ADAPTER_HOSTS)[number]], p, a.id);
+    }
+    assert.equal(nestedAgentFinding(scoped.rules, 'codex', parseCommand('claude -p x', 'posix'))?.rule, 'hosts.nested-agent');
+    assert.equal(nestedAgentFinding(scoped.rules, 'codex', null), null);
+  });
+});
+
+describe('hosts: the example in docs/rule-hosts.md', () => {
+  it('is the doc-example policy the case rows judge, rule for rule', () => {
+    const page = readFileSync(join(REPO_ROOT, 'docs', 'rule-hosts.md'), 'utf8');
+    const block = /```yaml\n([\s\S]*?)```/.exec(page)?.[1] ?? '';
+    const rows = parseYaml(readFileSync(join(REPO_ROOT, 'cases', 'rule-hosts.cases.yaml'), 'utf8')) as { 'x-rules': Record<string, unknown> };
+    assert.deepEqual(load(block).rules, load(JSON.stringify(rows['x-rules']['doc-example'])).rules);
+  });
+  it('its commit-or-push pattern takes git options of any length in linear time', () => {
+    const r = load(readFileSync(join(REPO_ROOT, 'docs', 'rule-hosts.md'), 'utf8').match(/```yaml\n([\s\S]*?)```/)?.[1] ?? '').rules[1] as Rule;
+    const t = Date.now();
+    for (const opts of [' -c -x', ' -c x', ' --a=b', " -C 'a b'"]) decide(exec(`git${opts.repeat(4000)} log`), { ...DEFAULT_BYLAWS, rules: [r] }, EMPTY_STATE, [], { host: 'codex' });
+    assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
+  });
+});
+
+function exec(command: string): Action {
+  return { kind: 'exec', command, shell: 'posix', tool: 'Bash' };
+}

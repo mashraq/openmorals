@@ -26,6 +26,7 @@ import { fromInterpreterText, parseCommand } from './shell.js';
 import type { Action, ActionText, Bylaws, BylawsLoad, Rule, SessionState, Verdict } from './types.js';
 import { decisionRank, isAdapterHost } from './types.js';
 import { tripRules } from './tokens/trip.js';
+import { nestedAgentFinding } from './hosts/nested-agent.js';
 
 export const BUILTIN_GUARDS: readonly Guard[] = Object.freeze([destructiveGuard, onlineDeleteGuard, secretsGuard, selfProtectGuard, budgetGuard, documentGuard, outboundGuard, deleteGuard, replaceGuard, packagesGuard, learnGuard, readsGuard, mcpAddGuard, holdGuard]);
 
@@ -370,6 +371,14 @@ export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: Ses
         // a stop rule that fails hard still trips: it refuses because it might have matched
         findings.push({ decision: r.hard ? 'deny' : 'ask', rule: `rules.${r.id}.error`, reason: `your rule ${r.id} failed (${errText(err)}), so it fails closed`, ...(r.hard && r.stop === true && r.decision === 'deny' ? { stop: true as const } : {}) });
       }
+    }
+    // A rule scoped to some hosts must not be escaped by starting another agent program whose calls reach an adapter the
+    // rule does not name (hosts.nested-agent). Nothing to do when no rule in force names hosts.
+    try {
+      const nested = nestedAgentFinding(bylaws.rules, host, parsed);
+      if (nested !== null) findings.push(nested);
+    } catch (err: unknown) {
+      findings.push({ decision: 'ask', rule: 'hosts.nested-agent.error', reason: `the check for another agent program failed (${errText(err)}), so it fails closed` });
     }
     let best: Finding | null = null;
     for (const f of findings) if (best === null || decisionRank(f.decision) > decisionRank(best.decision)) best = f;
