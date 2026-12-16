@@ -1,7 +1,6 @@
 import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, statSync, type Dirent, type Stats } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { runDoctorChecks } from './doctor/index.js';
 import { AGENT_FOLDER_IDS } from './hosts/folders.js';
 import { buildMachineReport, formatMachineText, type LoadsMachineReport } from './loads-machine.js';
 import { buildLoadsReport, formatLoadsText, LOADS_ESTIMATE, LOADS_LIMITS, visibleJson, visibleText, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
@@ -40,17 +39,21 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       Exit 0 report printed, 2 a folder or settings file could not be read (the
       report says which), 64 usage error.
   openmorals loads --machine [--agent <id>]... [--json] [--home <dir>]
-      (Preview) For every agent in the table: whether a folder or file of its own
-      is in your home folder ("found": it is there, not that the agent is
-      installed or used), whether its user settings run the OpenMorals hook (a
-      hook whose command starts with openmorals hook <host>), and whether that
-      hook fails closed, from openmorals doctor's checks of the same files where
-      doctor has one for that agent ("not checked" otherwise). Ends with one line
-      naming the agents found that run unguarded. Reads no project and no memory,
-      never lists a project's name or key, reads no environment, runs nothing,
-      writes nothing; a link is shown, never followed. --project is a usage error
-      here. Exit 0 report printed, whatever it finds; 2 a settings file or a place
-      could not be read (the report says which); 64 usage error.`;
+      (Preview) For every agent in the table: whether a file or folder only that
+      agent writes is in your home folder ("found": it is there, not that the
+      agent is installed or used; a skills folder never counts), whether its
+      user-level hook files run the OpenMorals hook (a hook whose command starts
+      with openmorals hook <host>) or switch it off, and whether that hook fails
+      closed, judged from those files alone by openmorals doctor's rule for the
+      agent ("not checked" where openmorals has none). Ends with one line naming
+      the agents found that run unguarded. Reads no project, no memory, no
+      managed settings and no environment variable (CLAUDE_CONFIG_DIR,
+      CODEX_HOME and COPILOT_HOME are not followed; HOME, through the system,
+      gives the default home folder), never lists a project's name or key, runs
+      nothing, writes nothing; a link is shown, never followed. --project is a
+      usage error here. Exit 0 report printed, whatever it finds; 2 a settings
+      file or a place could not be read, or a hook folder has more entries than
+      are read (the report says which); 64 usage error.`;
 
 function kindOf(e: Dirent | Stats): LoadsEntryKind {
   if (e.isSymbolicLink()) return 'link';
@@ -108,18 +111,12 @@ export function nodeLoadsDisk(): LoadsDisk {
 }
 
 /**
- * `openmorals loads --machine` for this home folder, from the real disk (Preview): doctor's checks of the home folder
- * (never its self-test, so no program is started) give whether each hook fails closed. No environment is read. With
- * `managedSettings: false` (the CLI's `--home`) this machine's managed settings are not read either.
+ * `openmorals loads --machine` for this home folder, from the real disk (Preview): every read is lstat through
+ * `nodeLoadsDisk`, a link never followed. No environment, no managed settings and no project file is read, and no program
+ * is started.
  */
-export function loadsMachineReport(input: { home: string; agents?: readonly string[]; managedSettings?: boolean }): LoadsMachineReport {
-  let doctor = null;
-  try {
-    doctor = runDoctorChecks(input.home, { home: input.home, env: {}, self: null, ...(input.managedSettings === false ? { system: { claudeManagedDir: null, codexRequirements: null } } : {}) });
-  } catch {
-    // doctor could not run here; every "fails closed" then says "not checked"
-  }
-  return buildMachineReport({ home: input.home, agents: input.agents ?? [], doctor }, nodeLoadsDisk());
+export function loadsMachineReport(input: { home: string; agents?: readonly string[] }): LoadsMachineReport {
+  return buildMachineReport({ home: input.home, agents: input.agents ?? [] }, nodeLoadsDisk());
 }
 
 /** The report for this project and home, read from the real disk (Preview). */
@@ -153,9 +150,10 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
     if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
   }
   if (machine) {
-    const m = loadsMachineReport({ home, agents, managedSettings: parsed.values.home === undefined });
+    const m = loadsMachineReport({ home, agents });
     const out = parsed.values.json === true ? `${visibleJson(JSON.stringify(m, null, 2))}\n` : formatMachineText(m);
-    if (m.unreadable.length > 0) return { stdout: out, stderr: `openmorals loads: ${m.unreadable.length} path${m.unreadable.length === 1 ? '' : 's'} could not be read; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
+    const missing = m.unreadable.length + m.cut.length;
+    if (missing > 0) return { stdout: out, stderr: `openmorals loads: ${missing} path${missing === 1 ? '' : 's'} could not be read in full; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
     return { stdout: out, stderr: '', exitCode: LOADS_EXIT.report };
   }
   // CLAUDE_CONFIG_DIR (and CLAUDE_CODE_PROJECT_DIR_NAME beside it) describe this machine's home; --home names another,

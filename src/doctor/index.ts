@@ -299,7 +299,7 @@ function ourClaudeHooks(settings: unknown, file: string): OurHook[] {
   return found;
 }
 
-function coversEveryTool(matcher: unknown): boolean {
+export function coversEveryTool(matcher: unknown): boolean {
   return matcher === undefined || matcher === '' || matcher === '*' || matcher === '.*';
 }
 
@@ -307,14 +307,14 @@ function coversEveryTool(matcher: unknown): boolean {
 const SKILL_SHELL = 'PreSkillShellCommand' satisfies HookEvent;
 
 /** The two tools a PreSkillShellCommand event can name (hooks reference, read 7 Dec 2026). */
-const SKILL_SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell'];
+export const SKILL_SHELL_TOOLS: readonly string[] = ['Bash', 'PowerShell'];
 
 /**
  * True when a hook matcher matches the tool name, by the rules of Claude Code's hooks reference (read 7 Dec 2026): a
  * matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names; any other is an unanchored
  * regular expression. A matcher that cannot be read matches nothing.
  */
-function matcherNames(matcher: unknown, tool: string): boolean {
+export function matcherNames(matcher: unknown, tool: string): boolean {
   if (coversEveryTool(matcher)) return true;
   if (typeof matcher !== 'string') return false;
   if (/^[A-Za-z0-9_\- ,|]*$/.test(matcher)) return matcher.split(/[|,]/).some((m) => m.trim() === tool);
