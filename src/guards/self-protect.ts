@@ -5,7 +5,7 @@ import { builtAtRunTime, cmdName, OPENMORALS_VALUE_FLAGS, oneWordAtRunTime, open
 import { decisionRank, type ShellKind } from '../types.js';
 import { placeOf, startFolder, unknownFolderName, type Place } from './folders.js';
 import { codeTokens, inlineCode } from './learn.js';
-import { scriptsOf, scriptTargets, type ScriptRun } from './script.js';
+import { scriptsOf, scriptTargets, type ScriptLang, type ScriptRun } from './script.js';
 import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, globRegex, oversightHit, withoutHeredocBodies, writesRecord, type OversightHit } from './oversight-protect.js';
 
 /**
@@ -87,13 +87,18 @@ export const AGENT_DEFINITION_FILES: readonly RegExp[] = [
   /(^|\/)\.codex\/agents(\/|$)/,
   // Gemini CLI: https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/core/subagents.md
   /(^|\/)\.gemini\/agents(\/|$)/,
-  // Cursor: https://docs.grok.com/build/agents-window/subagents.md; Grok Build: https://docs.grok.com/build/features/subagents.md
+  // Cursor: its own announcement https://forum.cursor.com/t/cursor-2-4-subagents/149403 (its docs address
+  // https://cursor.com/docs/subagents now leads to https://docs.grok.com/build/agents-window/subagents, which names
+  // .cursor/agents and ~/.cursor/agents too); Grok Build: https://docs.grok.com/build/features/subagents.md
   /(^|\/)\.(cursor|grok)\/agents(\/|$)/,
   // Copilot CLI: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli
   /(^|\/)\.github\/agents(\/|$)/,
   /(^|\/)\.copilot\/agents(\/|$)/,
-  // opencode: https://opencode.ai/docs/agents (the page names agents/, not agent/)
-  /(^|\/)(\.opencode|\.config\/opencode)\/agents(\/|$)/,
+  // Copilot, an organization's agents: the agents folder of its .github-private repository (a clone of its .github
+  // repository is matched above): https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-organization/prepare-for-custom-agents
+  /(^|\/)\.github-private\/agents(\/|$)/,
+  // opencode: https://opencode.ai/docs/agents names agents/; agent/ is matched too, as plugin/ is beside plugins/
+  /(^|\/)(\.opencode|\.config\/opencode)\/agents?(\/|$)/,
   // Mistral Vibe: https://docs.mistral.ai/vibe/code/cli/agents.md
   /(^|\/)\.vibe\/agents(\/|$)/,
   // Qwen Code: https://raw.githubusercontent.com/QwenLM/qwen-code/main/docs/users/features/sub-agents.md
@@ -107,7 +112,7 @@ export const AGENT_DEFINITION_FILES: readonly RegExp[] = [
   /(^|\/)\.kimi-code\/agents(\/|$)/,
 ];
 
-const PROTECTED = [
+const PROTECTED: readonly RegExp[] = [
   /(^|\/)openmorals\.ya?ml$/,
   /(^|\/)openmorals\/(audit\.jsonl|sessions|orders|order-templates)(\/|$)/,
   /(^|\/)\.openmorals(\/|$)/,
@@ -128,6 +133,8 @@ const READ_ONLY = new Set([
   'get-content', 'gc', 'type', 'select-string', 'sls', 'test', '[', 'echo', 'readlink', 'realpath', 'md5sum', 'sha256sum', 'shasum',
   'cd', 'pushd', 'popd', 'chdir', 'pwd', 'du', 'tree', 'nl', 'od', 'xxd', 'hexdump', 'strings', 'cksum', 'sha1sum', 'sha512sum', 'b2sum',
   'set-location', 'sl', 'get-childitem', 'gci', 'dir', 'get-item', 'gi', 'test-path', 'resolve-path', 'get-filehash',
+  // opening a file in the person's editor, and comparing two files
+  'code', 'codium', 'cmp',
 ]);
 
 /** Commands that move or rename: a source that is the config directory's ancestor takes the directory with it. */
@@ -227,9 +234,118 @@ function stripQuotes(s: string): string {
   return s.replace(/^["']|["']$/g, '');
 }
 
+/**
+ * The names the protected patterns are made of, lower case: what a file-name pattern or a Windows short name in a path
+ * may stand for. A test checks that every literal part of the patterns is here.
+ */
+export const PROTECTED_PART_NAMES: readonly string[] = [
+  '.claude', '.codex', 'codex', '.gemini', 'gemini-cli', '.opencode', 'opencode', '.config', '.openclaw', 'openclaw', '.grok', '.cursor', '.agents',
+  '.github', '.github-private', '.copilot', '.factory', '.vibe', '.kimi-code', '.qwen', '.git', '.husky', '.githooks', '.openmorals', 'openmorals',
+  'appdata', 'roaming', 'config', 'copilot', 'agents', 'agent', 'workflows', 'hooks', 'plugins', 'plugin', 'extensions', 'droids',
+  'settings.json', 'settings.local.json', 'hooks.json', 'config.toml', 'requirements.toml', 'hooks.toml', 'agents.json', 'opencode.json', 'opencode.jsonc',
+  'openclaw.json', 'openmorals.yaml', 'openmorals.yml', 'audit.jsonl', 'sessions', 'orders', 'order-templates', '.pre-commit-config.yaml',
+  '.pre-commit-config.yml', 'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml', 'lefthook-local.yml', 'lefthook.json', 'lefthook.toml',
+  '.simple-git-hooks.json', '.simple-git-hooks.js', '.simple-git-hooks.cjs', '.overcommit.yml', 'claude-code', 'claudecode',
+];
+
+/**
+ * The names a file-name pattern is matched against: those protected only inside a folder of a host's name, not the ones
+ * protected in any folder (`openmorals.yaml`, `.husky`), so `dist/*` does not ask while `.claude/*` does.
+ */
+let globNames: readonly string[] | null = null;
+function globPartNames(): readonly string[] {
+  globNames ??= PROTECTED_PART_NAMES.filter((n) => !PROTECTED.some((re) => re.test(`/q/${n}`) || re.test(`/q/${n}/x`)));
+  return globNames;
+}
+
+/** A Windows 8.3 short name (`CLAUDE~1`, `SETTIN~1.JSO`): its first characters before the `~`. */
+const SHORT_NAME = /^([^~./]{1,6})~\d{1,6}(\.[^.~/]{0,3})?$/;
+const GLOB_CHARS = /[*?[]/;
+/** The most forms of one path tried for file-name patterns and short names; past it the rest are not tried. */
+const MAX_VARIANTS = 256;
+
+/**
+ * What one part of a lower-case path may name: itself without the trailing dots and spaces Windows drops; for a short
+ * name, every protected part name its characters can stand for; and, with `globs`, every protected part name a
+ * file-name pattern matches (a pattern starting with a wildcard does not match a name starting with a dot, as in a shell).
+ */
+function partOptions(part: string, globs: boolean): string[] {
+  if (part === '' || /^\.+$/.test(part)) return [part];
+  // A brace list (`{agents,x}`) stands for each of its words, as the shell expands it.
+  const brace = globs ? /\{([^{}/]*,[^{}/]*)\}/.exec(part) : null;
+  if (brace !== null) {
+    const alts = (brace[1] ?? '').split(',').slice(0, 16);
+    return [...new Set([part, ...alts.flatMap((x) => partOptions(part.replace(brace[0], x), globs))])];
+  }
+  const base = part.replace(/[. ]+$/, '') || part;
+  const out = new Set([base]);
+  const short = SHORT_NAME.exec(base);
+  if (short !== null) {
+    const prefix = (short[1] ?? '').toLowerCase();
+    for (const n of PROTECTED_PART_NAMES) if (n.replace(/^\.+/, '').replace(/[. ]/g, '').startsWith(prefix)) out.add(n);
+  }
+  if (globs && GLOB_CHARS.test(base)) {
+    const re = globRegex(base);
+    for (const n of globPartNames()) if (re.test(n) && !(n.startsWith('.') && /^[*?[]/.test(base))) out.add(n);
+  }
+  return [...out];
+}
+
+/** The forms a lower-case path may name, part by part (see `partOptions`), the path itself first. */
+function variantsOf(p: string, globs: boolean): string[] {
+  if (!/[. ]$|[. ]\/|~|[*?[{]/.test(p)) return [p];
+  let combos: string[] = [''];
+  const parts = p.split('/');
+  for (let i = 0; i < parts.length; i++) {
+    const opts = partOptions(parts[i] ?? '', globs);
+    const next: string[] = [];
+    for (const c of combos) for (const o of opts) if (next.length < MAX_VARIANTS) next.push(i === 0 ? o : `${c}/${o}`);
+    combos = next;
+  }
+  return [...new Set([p, ...combos])];
+}
+
+/** Host folders moved by the hook's environment, as the patterns name them: `CLAUDE_CONFIG_DIR` is `.claude`, `KIMI_CODE_HOME` is `.kimi-code`. */
+interface Moved {
+  dir: string;
+  as: string;
+}
+
+/** The forms of a lower-case path the patterns are tested on: its variants, and each under a moved host folder renamed as the patterns name it. */
+function matchForms(p: string, globs: boolean, moved: readonly Moved[]): string[] {
+  const out = variantsOf(p, globs);
+  for (const m of moved) {
+    for (const v of [...out]) if (v === m.dir || v.startsWith(prefixOf(m.dir))) out.push(`/${m.as}${v.slice(m.dir.length)}`);
+  }
+  return out;
+}
+
+/** The form of a path that a protected pattern matches, or null. */
+function protectedForm(p: string, globs = false, moved: readonly Moved[] = []): string | null {
+  for (const f of matchForms(p, globs, moved)) if (PROTECTED.some((re) => re.test(f))) return f;
+  return null;
+}
+
 export function isProtectedPath(path: string): boolean {
-  const p = stripQuotes(normalizePath(path));
-  return PROTECTED.some((re) => re.test(p));
+  return protectedForm(stripQuotes(normalizePath(path))) !== null;
+}
+
+/**
+ * Files one step inside a folder, and folders two steps inside it, whose names would make the folder one that holds a
+ * protected part: `.claude` (its `agents/`, `settings.json`), `.github` (`hooks/`), `.config` (`openmorals/`). Names
+ * the patterns match under any folder (`.husky`, `.openmorals`, `opencode/plugins`) are left out, so an ordinary
+ * folder never holds one by name.
+ */
+const HELD_PARTS: readonly string[] = [
+  'agents/x', 'agent/x', 'workflows/x', 'hooks/x', 'hooks.json', 'hooks.toml', 'settings.json', 'settings.local.json', 'plugins/x', 'plugin/x', 'extensions/x',
+  'droids/x', 'agents.json', 'config.toml', 'requirements.toml', 'config/agents/x', 'config/hooks.json', 'copilot/settings.json', 'openmorals/x',
+  'opencode/agents/x', 'opencode/agent/x',
+];
+
+/** Whether a folder (lower case, made absolute) holds a protected part by name, as `.claude` holds `agents/`. */
+export function holdsProtected(dir: string, moved: readonly Moved[] = []): boolean {
+  const d = dir.replace(/\/+$/, '');
+  return HELD_PARTS.some((n) => protectedForm(`${d}/${n}`, false, moved) !== null);
 }
 
 const VAR = /\$env:([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g;
@@ -250,6 +366,8 @@ interface Scope {
   homes: string[];
   budget: { left: number };
   seen: Map<string, string[]>;
+  /** Host folders the hook's environment moves (`CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`), as named and resolved. */
+  moved: Moved[];
 }
 
 function scopeOf(where: Where): Scope {
@@ -258,7 +376,14 @@ function scopeOf(where: Where): Scope {
   const cfgAbs = WIN_ABS.test(where.configDir) ? where.configDir : resolve(where.configDir);
   const cfgs = [...new Set([canon(where.configDir), canon(cfgAbs), canon(where.realpath(cfgAbs))])];
   const homes = [...new Set([canon(where.home), canon(where.realpath(where.home))])];
-  return { where, cfgs, homes, budget, seen: new Map<string, string[]>() };
+  const moved: Moved[] = [];
+  for (const [k, as] of [['CLAUDE_CONFIG_DIR', '.claude'], ['KIMI_CODE_HOME', '.kimi-code']] as const) {
+    const v = where.claudeEnv?.[k];
+    if (v === undefined || v === '') continue;
+    const abs = WIN_ABS.test(v) ? v : resolve(v);
+    for (const d of new Set([canon(v), canon(abs), canon(where.realpath(abs))])) if (d !== '/' && !moved.some((m) => m.dir === d)) moved.push({ dir: d, as });
+  }
+  return { where, cfgs, homes, budget, seen: new Map<string, string[]>(), moved };
 }
 
 class TooManyPaths extends Error {}
@@ -314,10 +439,10 @@ interface Hit {
 }
 
 function protectedHit(word: string, s: Scope, base?: string, links = true, path = false): Hit | null {
-  if (isProtectedPath(word)) return { word, how: 'pattern', resolved: null };
+  if (protectedForm(stripQuotes(normalizePath(word)), true, s.moved) !== null) return { word, how: 'pattern', resolved: null };
   const fs = forms(word, s, base, links, path);
   for (const f of fs) {
-    if (PROTECTED.some((re) => re.test(f))) return { word, how: 'pattern', resolved: f };
+    if (protectedForm(f, true, s.moved) !== null) return { word, how: 'pattern', resolved: f };
     if (inConfig(f, s)) return { word, how: 'config', resolved: f };
   }
   return null;
@@ -431,13 +556,16 @@ export function isGitHookPath(path: string): boolean {
 
 /** What a protected path is, for a reason: a git hook (0.32.0), an agent's hook settings (0.54.0), an installed plugin or managed settings (0.61.0), or the guard's own configuration or records. */
 function protectedWhat(...paths: readonly (string | null)[]): string {
-  const ps = paths.filter((p): p is string => p !== null).map((p) => stripQuotes(normalizePath(p)));
+  const ps = paths.filter((p): p is string => p !== null).flatMap((p) => matchForms(stripQuotes(normalizePath(p)), true, whatMoved));
   if (ps.some((p) => isGitHookPath(p))) return 'a git hook or hook manager file, a check git runs before a commit or push';
   if (ps.some((p) => AGENT_HOOK_FILES.some((re) => re.test(p)))) return "an agent's hook or plugin settings, which can switch openmorals off";
   if (ps.some((p) => AGENT_PLUGIN_FILES.some((re) => re.test(p)))) return "an agent's installed plugin or extension or its managed settings, which the agent loads hooks and skills from";
   if (ps.some((p) => AGENT_DEFINITION_FILES.some((re) => re.test(p)))) return 'an agent definition or workflow script, which tells the next agent or the next step of a scripted run what to do';
   return "the guard's own configuration or records";
 }
+
+/** The moved host folders of the decision being made, for the reason's wording only (set by the guard before it judges). */
+let whatMoved: readonly Moved[] = [];
 
 function hitReason(name: string, h: Hit): string {
   const via = h.resolved !== null && canon(stripQuotes(h.word)) !== h.resolved ? ` (it resolves to ${quoteForReason(h.resolved, 60)})` : '';
@@ -942,10 +1070,341 @@ const WRITING: ReadonlySet<string> = new Set([
   'set-content', 'sc', 'add-content', 'ac', 'out-file', 'export-csv', 'export-clixml', 'tee-object', 'new-item', 'ni', 'curl', 'wget',
 ]);
 
+
+// --- copies, moves, syncs and links into a folder; archives and patches written into one (second look) ------------
+
+/** Options that take a value, per command, so the value is not taken for a source or the destination. */
+const SHAPE_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  cp: new Set(['-S', '--suffix']),
+  mv: new Set(['-S', '--suffix']),
+  ln: new Set(['-S', '--suffix']),
+  install: new Set(['-m', '--mode', '-o', '--owner', '-g', '--group', '-S', '--suffix', '--strip-program']),
+  rsync: new Set(['-e', '--rsh', '-f', '--filter', '--exclude', '--include', '--exclude-from', '--include-from', '--files-from', '--backup-dir', '--suffix', '--chmod', '--chown',
+    '--log-file', '--partial-dir', '-T', '--temp-dir', '--compare-dest', '--copy-dest', '--link-dest', '--password-file', '--port', '--timeout', '--bwlimit', '--max-size',
+    '--min-size', '-B', '--block-size', '--rsync-path', '--out-format', '--usermap', '--groupmap', '-M', '--remote-option']),
+  scp: new Set(['-P', '-i', '-o', '-F', '-l', '-c', '-J', '-S']),
+};
+
+/** A copy, move, sync or link as its words give it: the destination, the sources, and the values of its options. */
+interface CopyShape {
+  dest: string | null;
+  sources: string[];
+  values: string[];
+  /** The destination was given with `-t` (always a folder). */
+  into: boolean;
+  /** `-T`: the destination is never a folder. */
+  noTarget: boolean;
+  /** The destination is the command's last word or given with `-t`, so every word before it is a source. */
+  last: boolean;
+}
+
+function copyShape(c: SimpleCommand): CopyShape | null {
+  const name = c.name;
+  if (!(COPIES.has(name) || MOVES.has(name) || name === 'rsync' || name === 'scp' || name === 'ln')) return null;
+  const vf = SHAPE_VALUE_FLAGS[name] ?? new Set<string>();
+  const positional: { w: string; i: number }[] = [];
+  const values: string[] = [];
+  let dest: string | null = null;
+  let into = false;
+  let noTarget = false;
+  for (let i = 0; i < c.args.length; i++) {
+    const w = c.args[i] ?? '';
+    const lower = w.toLowerCase();
+    const eq = lower.indexOf('=');
+    if (eq > 0 && DEST_FLAGS.has(lower.slice(0, eq))) {
+      dest = w.slice(eq + 1);
+      into = true;
+      continue;
+    }
+    if (DEST_FLAGS.has(lower) && i + 1 < c.args.length) {
+      dest = c.args[i + 1] ?? null;
+      into = true;
+      i++;
+      continue;
+    }
+    if (name !== 'rsync' && (w === '-T' || w === '--no-target-directory')) noTarget = true;
+    if (vf.has(w) && i + 1 < c.args.length) {
+      values.push(c.args[i + 1] ?? '');
+      i++;
+      continue;
+    }
+    if (w.startsWith('--') && eq > 0 && vf.has(w.slice(0, eq))) {
+      values.push(w.slice(eq + 1));
+      continue;
+    }
+    if (!isOptionWord(w, c.shell)) positional.push({ w, i });
+  }
+  let last = into;
+  if (dest === null && positional.length >= 2) {
+    const d = positional.pop();
+    dest = d?.w ?? null;
+    last = d !== undefined && d.i === c.args.length - 1;
+  }
+  return { dest, sources: positional.map((p) => p.w), values, into, noTarget, last };
+}
+
+/** A word as an absolute path, folder variables expanded, read from `base` (the working folder when undefined). */
+function absWord(word: string, s: Scope, base?: string): string {
+  const e = expandFolders(stripQuotes(word), s.where);
+  return WIN_ABS.test(e) || isAbsolute(e) ? e : resolve(base ?? startFolder(s.where), e);
+}
+
+/** The forms of an absolute path the holder check reads: as written and through links, lower case. */
+function heldForms(abs: string, s: Scope): string[] {
+  if (WIN_ABS.test(abs) && process.platform !== 'win32') return [canon(abs)];
+  if (--s.budget.left < 0) throw new TooManyPaths();
+  return [...new Set([canon(abs), canon(s.where.realpath(abs))])];
+}
+
+/** What a folder holds that is protected, for a reason, or null when it holds nothing protected by name. */
+function heldWhat(abs: string, s: Scope): string | null {
+  for (const f of heldForms(abs, s)) {
+    const d = f.replace(/\/+$/, '');
+    for (const n of HELD_PARTS) {
+      const m = protectedForm(`${d}/${n}`, false, s.moved);
+      if (m !== null) return protectedWhat(m);
+    }
+  }
+  return null;
+}
+
+/**
+ * A copy, move, sync or link whose destination is a folder (it exists, ends in a slash, takes several sources, or is
+ * given with `-t`): what lands is each source's last part joined onto it, and that path is judged; a source whose
+ * contents are copied (`rsync` of `dir/`, `cp` of `dir/.`) writes into the folder itself. A path that lands as a folder
+ * holding a protected part (`.claude`), or contents written into one, asks too. A move's source that holds one asks, as
+ * moving it takes them away.
+ */
+function landedFinding(c: SimpleCommand, s: Scope, base?: string): string | null {
+  const shape = copyShape(c);
+  if (shape === null) return null;
+  const name = c.name;
+  if (MOVES.has(name)) {
+    for (const src of shape.sources) {
+      const what = heldWhat(absWord(src, s, base), s);
+      if (what !== null) return `${name} moves ${quoteForReason(src, 60)}, a folder that holds ${what}`;
+    }
+  }
+  const judge = (src: string, landed: string, into: string | null): string | null => {
+    const where = into === null ? '' : ` into ${quoteForReason(into, 60)}`;
+    for (const f of heldForms(landed, s)) {
+      const m = protectedForm(f, true, s.moved);
+      if (m !== null) return `${name} puts ${quoteForReason(src, 60)}${where}, where it lands as ${quoteForReason(f, 60)}, ${protectedWhat(m)}`;
+    }
+    const what = heldWhat(landed, s);
+    return what === null ? null : `${name} puts ${quoteForReason(src, 60)}${where}, where it lands as ${quoteForReason(canon(landed), 60)}, a folder that holds ${what}`;
+  };
+  if (shape.dest === null) {
+    // `ln -s <target>` makes a link named after the target in the working folder.
+    if (name !== 'ln' || shape.sources.length !== 1) return null;
+    const src = shape.sources[0] ?? '';
+    return judge(src, join(base ?? startFolder(s.where), basename(stripQuotes(src).replace(/[\\/]+$/, ''))), null);
+  }
+  const dest = absWord(shape.dest, s, base);
+  const rawDest = stripQuotes(shape.dest);
+  const folder = !shape.noTarget && (shape.into || shape.sources.length > 1 || /[\\/]$/.test(rawDest) || s.where.exists(dest));
+  for (const src of shape.sources) {
+    const raw = stripQuotes(src);
+    const contents = folder && (/[\\/]\.$/.test(raw) || (name === 'rsync' && /[\\/]$/.test(raw)));
+    const landed = !folder || contents ? dest : join(dest, basename(raw.replace(/[\\/]+$/, '')));
+    const why = judge(src, landed, folder ? shape.dest : null);
+    if (why !== null) return why;
+  }
+  return null;
+}
+
+/** Programs that unpack an archive into a folder, and where: `-C`, `-d`, `-o<dir>`, `-D`, or the folder they run in. */
+function extractDest(c: SimpleCommand): { dest: string | null } | null {
+  const a = c.args.map(stripQuotes);
+  const valueOf = (short: string[], long: string[]): string | null => {
+    for (let i = 0; i < a.length; i++) {
+      const w = a[i] ?? '';
+      if (short.includes(w) || long.includes(w)) return a[i + 1] ?? null;
+      for (const l of long) if (w.startsWith(`${l}=`)) return w.slice(l.length + 1);
+    }
+    return null;
+  };
+  if (ARCHIVERS.has(c.name)) {
+    const extracts = a.some((w) => /^-[A-Za-z]*x[A-Za-z]*$/.test(w) || w === '--extract' || w === '--get') || /^[A-Za-z]*x[A-Za-z]*$/.test(a[0] ?? '');
+    return extracts ? { dest: valueOf(['-C'], ['--directory', '--cd']) } : null;
+  }
+  if (c.name === 'unzip') return { dest: valueOf(['-d'], []) };
+  if (c.name === '7z' || c.name === '7za') {
+    const verb = a.find((w) => !w.startsWith('-'));
+    if (verb !== 'x' && verb !== 'e') return null;
+    const o = a.find((w) => w.startsWith('-o') && w.length > 2);
+    return { dest: o === undefined ? null : o.slice(2) };
+  }
+  if (c.name === 'cpio') {
+    const extracts = a.some((w) => /^-[A-Za-z]*i[A-Za-z]*$/.test(w) || w === '--extract');
+    return extracts ? { dest: valueOf(['-D'], ['--directory']) } : null;
+  }
+  if (c.name === 'expand-archive') return { dest: valueOf(['-destinationpath', '-DestinationPath'], []) };
+  return null;
+}
+
+/**
+ * An archive unpacked into a folder that is protected or holds a protected part (`tar -xf a.tar -C .claude`): the
+ * guard cannot see the names in the archive, so it asks.
+ */
+function extractFinding(c: SimpleCommand, s: Scope, base?: string): string | null {
+  const x = extractDest(c);
+  if (x === null) return null;
+  const dest = x.dest === null ? (base ?? startFolder(s.where)) : absWord(x.dest, s, base);
+  const shown = x.dest ?? 'the folder it runs in';
+  if (heldForms(dest, s).some((f) => protectedFolder(f, s))) return `${c.name} unpacks an archive into ${quoteForReason(shown, 60)}, ${protectedWhat(canon(dest))}; the guard cannot see the names in the archive`;
+  const what = heldWhat(dest, s);
+  return what === null ? null : `${c.name} unpacks an archive into ${quoteForReason(shown, 60)}, a folder that holds ${what}; the guard cannot see the names in the archive`;
+}
+
+/** The most bytes of a patch read for the paths it changes; a larger one is judged by the line's words, as before. */
+const MAX_PATCH_BYTES = 4 * 1024 * 1024;
+
+/** The paths a patch or a mailbox of patches changes: `diff --git`, `---`/`+++`/`***` lines, renames and copies. */
+export function patchPaths(text: string): string[] {
+  const out = new Set<string>();
+  for (const line of text.split('\n')) {
+    let m = /^diff --git (\S+) (\S+)/.exec(line);
+    if (m !== null) {
+      out.add(m[1] ?? '');
+      out.add(m[2] ?? '');
+      continue;
+    }
+    m = /^(?:\+\+\+|---|\*\*\*) (\S+)/.exec(line);
+    if (m !== null && !/^(\/dev\/null|nul)$/i.test(m[1] ?? '') && !/^\d/.test(m[1] ?? '')) {
+      out.add(m[1] ?? '');
+      continue;
+    }
+    m = /^(?:rename|copy) (?:from|to) (.+)$|^Index: (.+)$/.exec(line);
+    if (m !== null) out.add((m[1] ?? m[2] ?? '').trim());
+    if (out.size > MAX_SCRIPT_TOKENS) break;
+  }
+  out.delete('');
+  return [...out];
+}
+
+/** The patch files a command applies: `git apply` and `git am` files, `patch -i`, `patch`'s second word, or what it reads with `<`. */
+function patchFiles(c: SimpleCommand): string[] {
+  const a = c.args.map(stripQuotes);
+  if (c.name === 'git') {
+    let i = 0;
+    while (i < a.length && (a[i] ?? '').startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(a[i] ?? '') ? 2 : 1;
+    const sub = a[i];
+    if (sub !== 'apply' && sub !== 'am') return [];
+    return a.slice(i + 1).filter((w) => !w.startsWith('-'));
+  }
+  if (c.name !== 'patch') return [];
+  const out: string[] = [];
+  const positional: string[] = [];
+  for (let i = 0; i < a.length; i++) {
+    const w = a[i] ?? '';
+    if (w === '-i' || w === '--input') out.push(a[++i] ?? '');
+    else if (w.startsWith('--input=')) out.push(w.slice(8));
+    else if (/^-i./.test(w)) out.push(w.slice(2));
+    else if (['-p', '-d', '--directory', '-o', '--output', '-r', '--reject-file', '-B', '--prefix', '-z', '--suffix', '-D', '--ifdef', '-F', '--fuzz', '-V'].includes(w)) i++;
+    else if (!w.startsWith('-')) positional.push(w);
+  }
+  if (positional.length >= 2) out.push(positional[1] ?? '');
+  for (const r of c.redirects) if (r.op === '<') out.push(r.target);
+  return out.filter((x) => x !== '');
+}
+
+/** A patch the command applies, read when it can be, whose paths name a protected file. */
+function patchFinding(c: SimpleCommand, s: Scope, base?: string): string | null {
+  for (const file of patchFiles(c)) {
+    const probe = s.where.readFile(absWord(file, s, base), MAX_PATCH_BYTES);
+    if (probe.kind !== 'file' || probe.text === undefined) continue;
+    for (const t of patchPaths(probe.text)) {
+      const h = protectedHit(t, s, base, false);
+      if (h !== null) return `${c.name} applies ${quoteForReason(file, 60)}, which changes ${quoteForReason(t, 60)}, ${protectedWhat(t, h.resolved)}`;
+    }
+  }
+  return null;
+}
+
+/** The archive a `tar` that makes or adds to one writes (`-f`, `--file`), or null; its other words are only read. */
+function tarArchive(c: SimpleCommand): { archive: string | null } | null {
+  const a = c.args;
+  const first = stripQuotes(a[0] ?? '');
+  const makes = a.some((w) => /^-[A-Za-z]*[cru][A-Za-z]*$/.test(w) || ['--create', '--append', '--update'].includes(w)) || (/^[A-Za-z]*[cru][A-Za-z]*$/.test(first) && !first.includes('x'));
+  if (!makes || extractDest(c) !== null) return null;
+  for (let i = 0; i < a.length; i++) {
+    const w = stripQuotes(a[i] ?? '');
+    if (w === '-f' || w === '--file') return { archive: a[i + 1] ?? null };
+    if (w.startsWith('--file=')) return { archive: w.slice(7) };
+    if (/^-[A-Za-z]*f$/.test(w) || (i === 0 && /^[A-Za-z]*f[A-Za-z]*$/.test(w))) return { archive: a[i + 1] ?? null };
+  }
+  return { archive: null };
+}
+
+/** A program run with code on its line (`python3 -c`): which language the script reader reads it as. */
+function codeLang(name: string): ScriptLang {
+  if (/^(python|py|pypy)/.test(name)) return 'python';
+  if (/^(node|nodejs|bun|deno)/.test(name)) return 'node';
+  if (/^(ruby|perl|php|lua)/.test(name)) return name.replace(/[\d.]+$/, '') as ScriptLang;
+  return 'other';
+}
+
+/** Code that may start another program, whose words the script reader does not follow. */
+const RUNS_PROGRAMS = /\b(system|popen|subprocess|exec[a-z_]*|spawn[a-z_]*|eval|child_process|shell_exec|passthru|proc_open|pty|command)\b|`|\$\(/i;
+
+/**
+ * The words a command only reads, which name a protected file without changing it: the sources of a copy or sync whose
+ * destination is its last word or given with `-t`, and its options' values; what `tar` puts in an archive it makes;
+ * what `zip` puts in one; and code on an interpreter's line that writes no file and starts no program.
+ */
+function readWords(c: SimpleCommand): Set<string> {
+  const out = new Set<string>();
+  if (COPIES.has(c.name) || c.name === 'rsync' || c.name === 'scp') {
+    const shape = copyShape(c);
+    if (shape !== null && shape.dest !== null && shape.last) for (const w of [...shape.sources, ...shape.values]) out.add(w);
+    if (shape !== null) for (const w of c.args) if (w.startsWith('--') && w.includes('=') && (SHAPE_VALUE_FLAGS[c.name]?.has(w.slice(0, w.indexOf('='))) ?? false)) out.add(w);
+  } else if (ARCHIVERS.has(c.name)) {
+    const t = tarArchive(c);
+    if (t !== null) for (const w of c.args) if (w !== t.archive && !isOptionWord(w, c.shell)) out.add(w);
+  } else if (c.name === 'zip') {
+    let archive: string | null = null;
+    const skip = new Set(['-b', '-n', '-t', '-tt', '-P', '-Z', '-O', '--output-file']);
+    for (let i = 0; i < c.args.length; i++) {
+      const w = c.args[i] ?? '';
+      if (skip.has(w)) {
+        i++;
+        continue;
+      }
+      if (isOptionWord(w, c.shell)) continue;
+      if (archive === null) archive = w;
+      else out.add(w);
+    }
+  } else if (INTERPRETER.test(c.name)) {
+    const code = inlineCode(c) ?? [];
+    for (const text of code) {
+      if (RUNS_PROGRAMS.test(text)) continue;
+      if (scriptTargets({ word: '-c', path: '', text, lang: codeLang(c.name), whole: true }).length > 0) continue;
+      for (const w of c.args) if (stripQuotes(w) === text || w === text) out.add(w);
+    }
+  }
+  return out;
+}
+
+/** Formatters run only to check (`prettier --check`), through a package runner or not: they read the files they name. */
+function checksOnly(c: SimpleCommand): boolean {
+  let a = c.args.map(stripQuotes);
+  let tool = c.name;
+  if (PACKAGE_RUNNERS.has(tool) || ((tool === 'pnpm' || tool === 'npm') && PACKAGE_EXEC.has(a[0] ?? '')) || tool === 'yarn') {
+    if (tool !== 'yarn' && !PACKAGE_RUNNERS.has(tool)) a = a.slice(1);
+    const at = a.findIndex((w) => !w.startsWith('-'));
+    if (at === -1) return false;
+    tool = (a[at] ?? '').replace(/@[^/]*$/, '');
+    a = a.slice(at + 1);
+  }
+  if (tool !== 'prettier') return false;
+  return a.some((w) => ['--check', '-c', '--list-different', '-l'].includes(w)) && !a.some((w) => w === '--write' || w === '-w' || w.startsWith('--write='));
+}
+
 /** Whether a folder is protected itself, or inside one (the config folder, a hook folder). */
 function protectedFolder(dir: string, s: Scope): boolean {
   const d = canon(dir);
-  return inConfig(d, s) || PROTECTED.some((re) => re.test(d) || re.test(`${d}/`));
+  return inConfig(d, s) || protectedForm(d, false, s.moved) !== null || protectedForm(`${d}/`, false, s.moved) !== null;
 }
 
 function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startFolder(s.where)], unknown: null }, oneWord: OneWord = never, line: { commands: readonly SimpleCommand[]; index: number; from: (word: string, from: string) => string | null } | null = null): string | null {
@@ -984,15 +1443,17 @@ function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startF
     }
     return null;
   }
-  if (isReadOnly(c)) return null;
+  if (isReadOnly(c) || checksOnly(c)) return null;
   const hooks = hooksPathChange(c);
   if (hooks !== null) return hooks;
   if (c.name === 'git' && ['diff', 'log', 'show', 'status', 'add', 'commit', 'blame'].includes(c.args.find((x) => !x.startsWith('-')) ?? '')) return null;
   const interpreter = INTERPRETER.test(c.name);
+  const reads = readWords(c);
   for (const b of bases) {
     // In a protected folder a writing command's bare word is a file there, made by the command if it is not there yet.
     const making = b !== undefined && WRITING.has(c.name) && protectedFolder(b, s);
     for (const arg of c.args) {
+      if (reads.has(arg)) continue;
       for (const p of pieces(arg)) {
         const links = p === arg || PATHISH.test(p);
         if (p !== arg || !isOptionWord(arg, c.shell)) {
@@ -1007,6 +1468,8 @@ function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startF
     }
     const anc = ancestorUse(c, s, b);
     if (anc !== null) return hitReason(c.name, anc);
+    const into = landedFinding(c, s, b) ?? extractFinding(c, s, b) ?? patchFinding(c, s, b);
+    if (into !== null) return into;
   }
   const script = line === null ? null : scriptFinding(line.commands, line.index, s, place, bases, line.from);
   if (script !== null) return script;
@@ -1144,6 +1607,7 @@ export const selfProtectGuard: Guard = {
     const a = ctx.action;
     if (a.kind !== 'write' && (a.kind !== 'exec' || ctx.parsed === null)) return [];
     const s = scopeOf(ctx.where ?? makeWhere());
+    whatMoved = s.moved;
     try {
       if (a.kind === 'write') {
         const record = writesRecord(a.path);

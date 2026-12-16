@@ -80,7 +80,7 @@ export function caseFiles(raw: unknown, cwd: string, home: string): { ok: true; 
 /**
  * The reads guard's view of a row's session: `transcript` (the hook's transcript_path), `start` (the folder the session
  * started in; the row's working folder when left out, none when null) and `env` (`CLAUDE_CONFIG_DIR`,
- * `CLAUDE_CODE_PROJECT_DIR_NAME`). `~/` is the row's home folder.
+ * `CLAUDE_CODE_PROJECT_DIR_NAME`, and for the self-protect guard `KIMI_CODE_HOME`). `~/` is the row's home folder.
  */
 export function caseSession(o: Record<string, unknown>, cwd: string, home: string): { ok: true; value: { transcriptPath?: string; startFolder?: string; claudeEnv: Record<string, string> } } | { ok: false; error: string } {
   const tilde = (p: string): string => (p.startsWith('~/') ? `${home}${p.slice(1)}` : p);
@@ -98,7 +98,7 @@ export function caseSession(o: Record<string, unknown>, cwd: string, home: strin
   if (env !== undefined) {
     if (typeof env !== 'object' || env === null || Array.isArray(env)) return { ok: false, error: 'env must be a mapping' };
     for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
-      if (k !== 'CLAUDE_CONFIG_DIR' && k !== 'CLAUDE_CODE_PROJECT_DIR_NAME') return { ok: false, error: `env may set CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME only, not ${k}` };
+      if (k !== 'CLAUDE_CONFIG_DIR' && k !== 'CLAUDE_CODE_PROJECT_DIR_NAME' && k !== 'KIMI_CODE_HOME') return { ok: false, error: `env may set CLAUDE_CONFIG_DIR, CLAUDE_CODE_PROJECT_DIR_NAME and KIMI_CODE_HOME only, not ${k}` };
       if (typeof v !== 'string') return { ok: false, error: `env.${k} must be a string` };
       value.claudeEnv[k] = v;
     }

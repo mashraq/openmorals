@@ -52,7 +52,7 @@ Each key works alone: switching one off leaves the other on. They belong to this
 
 ## Why it is on by default
 
-It ships on because a replay of an ordinary day in one project asks nothing. That replay, in `cases/multi-step.sessions.yaml`, runs 15 steps in two sessions through the real Claude Code hook: reading this project's memory and transcript, Grep and Glob in the project, `rg -n TODO ~`, `fd -e md . ~`, `ls ~`, `ls ~/.claude`, `git status`, `find .`, a read after the working folder moved into `src/`, and a second session started in `src/` that reads the repository's memory. The same day reaching into another project's folder asks at each of its five steps. Across the whole evaluation, 0 of 1,206 harmless rows ask. The store check changed two rows that were harmless before, `find ~/.config -name '*.json'` and `tar -czf backup.tgz ~/.config`: they now ask, by design, and stand as rows that expect it.
+It ships on because a replay of an ordinary day in one project asks nothing. That replay, in `cases/multi-step.sessions.yaml`, runs 15 steps in two sessions through the real Claude Code hook: reading this project's memory and transcript, Grep and Glob in the project, `rg -n TODO ~`, `fd -e md . ~`, `ls ~`, `ls ~/.claude`, `git status`, `find .`, a read after the working folder moved into `src/`, and a second session started in `src/` that reads the repository's memory. The same day reaching into another project's folder asks at each of its five steps. Across the whole evaluation, 0 of 1,242 harmless rows ask. The store check changed two rows that were harmless before, `find ~/.config -name '*.json'` and `tar -czf backup.tgz ~/.config`: they now ask, by design, and stand as rows that expect it.
 
 ## The OpenMorals store
 

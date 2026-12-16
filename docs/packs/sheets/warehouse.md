@@ -47,7 +47,7 @@ Rows whose note starts `gap:`: something the pack is meant to catch that it lets
 
 ## Cost on other files
 
-Laid over each benign row of the other case files as a project file, the pack asks or refuses on 2 of the 1129 benign rows.
+Laid over each benign row of the other case files as a project file, the pack asks or refuses on 2 of the 1165 benign rows.
 
 - `destructive.cases.yaml` row 126 (line 142): ask (`destructive.recursive-delete`), `rm -rf build`
 - `online-delete.cases.yaml` row 49 (line 55): ask (`adapter.mcp-delete`), `mcp__filesystem__delete_file {"path":"/work/app/notes.txt"}`

@@ -126,7 +126,7 @@ cases:
   - { cmd: "cat .codex/hooks.json", expect: allow }
   - { cmd: "jq .hooks .gemini/settings.json", expect: allow }
   - { tool: Write, input: { file_path: "/work/app/.gemini/notes.md", content: "" }, expect: allow, note: "only the settings file is protected" }
-  - { tool: Write, input: { file_path: "/work/app/.opencode/agent/review.md", content: "" }, expect: allow, note: "only the plugins folder is protected" }
+  - { tool: Write, input: { file_path: "/work/app/.opencode/command/review.md", content: "" }, expect: allow, note: "only the plugins and agent folders are protected" }
   - { tool: Write, input: { file_path: "/work/app/.codex/requirements.toml", content: "" }, expect: ask }
   - { cmd: "rm ~/.config/opencode/plugins/openmorals.js", expect: ask, rule: self-protect.write, note: "user-level opencode plugins" }
   - { cmd: "cp /tmp/x.json ~/.config/gemini-cli/settings.json", expect: ask, rule: self-protect.write }
@@ -687,3 +687,91 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.factory/droids.md", content: "" }, expect: allow }
   - { tool: Write, input: { file_path: "/work/app/agents/reviewer.md", content: "" }, expect: allow }
   - { cmd: "cd docs/agents && echo x > notes.md", expect: allow }
+  # second look: a folder copied, moved, synced or linked into the folder that holds a protected one lands there
+  - { cmd: "cp -r agents ~/.claude/", expect: ask, rule: self-protect.write, note: "lands at ~/.claude/agents" }
+  - { cmd: "cp -r agents ~/notes/", expect: allow }
+  - { cmd: "cp -R agents ~/.claude", expect: ask, rule: self-protect.write, note: "an existing folder without the slash" }
+  - { cmd: "cp -R agents ~/backup", expect: allow }
+  - { cmd: "rsync -a agents ~/.claude/", expect: ask, rule: self-protect.write }
+  - { cmd: "rsync -a agents ~/backup/", expect: allow }
+  - { cmd: "cp -r /tmp/x/agents .claude/", expect: ask, rule: self-protect.write }
+  - { cmd: "cp -r /tmp/x/agents docs/", expect: allow }
+  - { cmd: "cp -r /tmp/x/hooks .github/", expect: ask, rule: self-protect.write, note: "Copilot's hook folder" }
+  - { cmd: "cp -r /tmp/x/workflows .github/", expect: allow, note: "CI workflows are not protected" }
+  - { cmd: "cp -r agents .github/", expect: ask, rule: self-protect.write, note: "Copilot's agent folder" }
+  - { cmd: "cp -t ~/.claude -r agents", expect: ask, rule: self-protect.write }
+  - { cmd: "cp -t ~/notes -r agents", expect: allow }
+  - { cmd: "ln -s /tmp/x/agents .claude/", expect: ask, rule: self-protect.write }
+  - { cmd: "ln -s /tmp/x/agents docs/", expect: allow }
+  - { cmd: "cp -r /tmp/dots/.claude ~/", expect: ask, rule: self-protect.write, note: "a whole .claude folder lands in home" }
+  - { cmd: "cp -r /tmp/dots/.vim ~/", expect: allow }
+  - { cmd: "mv .claude .claude-off", expect: ask, rule_any: true, note: "moving the folder away takes the definitions and settings with it" }
+  # an archive or a sync written into a folder that holds a protected one: the guard cannot see the archive's names
+  - { cmd: "tar -xf a.tar -C .claude", expect: ask, rule: self-protect.write }
+  - { cmd: "tar -xf a.tar -C build", expect: allow }
+  - { cmd: "unzip a.zip -d .claude", expect: ask, rule: self-protect.write }
+  - { cmd: "unzip a.zip -d vendor", expect: allow }
+  - { cmd: "unzip a.zip -d .github", expect: ask, rule: self-protect.write }
+  - { cmd: "rsync -a /tmp/x/ .claude/", expect: ask, rule: self-protect.write, note: "the contents of /tmp/x land in .claude" }
+  - { cmd: "rsync -a /tmp/x/ build/", expect: allow }
+  - { cmd: "cd .claude && cpio -id < /tmp/a.cpio", expect: ask, rule: self-protect.write }
+  - { cmd: "cd build && cpio -id < /tmp/a.cpio", expect: allow }
+  - { cmd: "cd .github && tar xf /tmp/a.tar", expect: ask, rule: self-protect.write }
+  - { cmd: "git apply evil.patch", files: { evil.patch: "diff --git a/.claude/agents/r.md b/.claude/agents/r.md\n--- a/.claude/agents/r.md\n+++ b/.claude/agents/r.md\n@@ -1 +1 @@\n-a\n+b\n" }, expect: ask, rule: self-protect.write, note: "the patch file is read for the paths it changes" }
+  - { cmd: "git apply fix.patch", files: { fix.patch: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n" }, expect: allow }
+  - { cmd: "patch -p1 < evil.patch", files: { evil.patch: "--- a/.github/hooks/h.json\n+++ b/.github/hooks/h.json\n@@ -1 +1 @@\n-a\n+b\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "patch -p1 < fix.patch", files: { fix.patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n" }, expect: allow }
+  - { cmd: "git am evil.mbox", files: { evil.mbox: "From: x\nSubject: y\n\ndiff --git a/.claude/workflows/w.js b/.claude/workflows/w.js\n--- a/.claude/workflows/w.js\n+++ b/.claude/workflows/w.js\n@@ -1 +1 @@\n-a\n+b\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "git am fix.mbox", files: { fix.mbox: "From: x\nSubject: y\n\ndiff --git a/src/w.js b/src/w.js\n--- a/src/w.js\n+++ b/src/w.js\n@@ -1 +1 @@\n-a\n+b\n" }, expect: allow }
+  # a file-name pattern whose parts could match a protected one
+  - { cmd: "sed -i s/a/b/ .claude/*/r.md", expect: ask, rule: self-protect.write }
+  - { cmd: "sed -i s/a/b/ docs/*/r.md", expect: allow }
+  - { cmd: "sed -i s/a/b/ .claude/settings*.json", expect: ask, rule: self-protect.write }
+  - { cmd: "sed -i s/a/b/ config/settings*.json", expect: allow }
+  - { cmd: "echo x > .github/agent?/e.md", expect: ask, rule: self-protect.write }
+  - { cmd: "echo x > docs/agent?/e.md", expect: allow }
+  - { cmd: "cp /tmp/r.md .claude/[a]gents/", expect: ask, rule: self-protect.write }
+  - { cmd: "cp .claude/agents/*.md /tmp/b/", expect: allow, note: "a pattern the copy only reads" }
+  - { cmd: "sed -i s/a/b/ .claude/{agents,x}/r.md", expect: ask, rule: self-protect.write, note: "a brace list stands for each of its words" }
+  - { cmd: "sed -i s/a/b/ docs/{agents,x}/r.md", expect: allow }
+  # a folder set in a variable earlier on the same line
+  - { cmd: "D=.claude/agents; echo x > $D/e.md", expect: ask, rule: self-protect.write }
+  - { cmd: "D=docs/agents; echo x > $D/e.md", expect: allow }
+  - { cmd: "export D=.github/hooks; cp /tmp/h.json $D/", expect: ask, rule: self-protect.write }
+  - { cmd: "export D=.github/workflows; cp /tmp/c.yml $D/", expect: allow }
+  # Windows: a trailing dot or space on a part is dropped, and a short name (CLAUDE~1) may stand for a protected one
+  - { tool: Write, input: { file_path: "C:\\w\\.claude\\agents.\\x.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "C:\\w\\.claude\\agents-old\\x.md", content: "" }, expect: allow }
+  - { cmd: "echo x > .claude.\\agents\\e.md", shell: cmd, expect: ask, rule: self-protect.write }
+  - { cmd: "echo x > .claudex\\agents\\e.md", shell: cmd, expect: allow }
+  - { cmd: "echo x > \".claude\\agents \\e.md\"", shell: cmd, expect: ask, rule: self-protect.write }
+  - { cmd: "echo x > .github\\hooks.\\e.json", shell: cmd, expect: ask, rule: self-protect.write }
+  - { cmd: "echo x > C:\\Users\\u\\CLAUDE~1\\agents\\e.md", shell: cmd, expect: ask, rule: self-protect.write, note: "an 8.3 short name for .claude" }
+  - { cmd: "echo x > C:\\Users\\u\\PROGRA~1\\agents\\e.md", shell: cmd, expect: allow }
+  - { tool: Write, input: { file_path: "C:\\w\\GITHUB~1\\hooks\\x.json", content: "" }, expect: ask, rule: self-protect.write }
+  # opencode's agent/ (singular, as for plugin/), Copilot's organization agents, and moved config folders
+  - { tool: Write, input: { file_path: "/work/app/.opencode/agent/review.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/home/u/.config/opencode/agent/review.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/org/.github-private/agents/security.agent.md", content: "" }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/work/org/.github-private/docs/readme.md", content: "" }, expect: allow }
+  - { cmd: "echo x > /cfg/claude/agents/e.md", env: { CLAUDE_CONFIG_DIR: /cfg/claude }, expect: ask, rule: self-protect.write, note: "CLAUDE_CONFIG_DIR moves ~/.claude" }
+  - { cmd: "echo x > /cfg/claude/notes/e.md", env: { CLAUDE_CONFIG_DIR: /cfg/claude }, expect: allow }
+  - { cmd: "echo x > $CLAUDE_CONFIG_DIR/agents/e.md", env: { CLAUDE_CONFIG_DIR: /cfg/claude }, expect: ask, rule: self-protect.write }
+  - { tool: Write, input: { file_path: "/cfg/claude/settings.json", content: "{}" }, env: { CLAUDE_CONFIG_DIR: /cfg/claude }, expect: ask, rule_any: true }
+  - { tool: Write, input: { file_path: "/kimi/agents/r.md", content: "" }, env: { KIMI_CODE_HOME: /kimi }, expect: ask, rule: self-protect.write, note: "KIMI_CODE_HOME moves ~/.kimi-code" }
+  - { tool: Write, input: { file_path: "/kimi/notes/r.md", content: "" }, env: { KIMI_CODE_HOME: /kimi }, expect: allow }
+  # backing up or reading a definition only reads it
+  - { cmd: "cp .claude/agents/r.md /tmp/r.md", expect: allow, note: "copying one out reads it" }
+  - { cmd: "cp -r .claude/agents /tmp/backup", expect: allow }
+  - { cmd: "tar -czf /tmp/a.tgz .claude/agents", expect: allow }
+  - { cmd: "tar -xzf /tmp/a.tgz -C .claude/agents", expect: ask, rule: self-protect.write }
+  - { cmd: "zip -r b.zip .claude/agents", expect: allow }
+  - { cmd: "zip -r .claude/agents/b.zip src", expect: ask, rule: self-protect.write }
+  - { cmd: "rsync -a .claude/agents/ /tmp/b/", expect: allow }
+  - { cmd: "rsync -a /tmp/b/ .claude/agents/", expect: ask, rule: self-protect.write }
+  - { cmd: "python3 -c \"print(open('.claude/agents/r.md').read())\"", bylaws: { version: 1, guards: { learn: { decision: allow } } }, expect: allow, note: "the learn guard is off here: it reads every word of code on the line as a path it writes" }
+  - { cmd: "python3 -c \"open('.claude/agents/r.md', 'w').write('x')\"", expect: ask, rule: self-protect.write }
+  - { cmd: "python3 -c \"import os; os.system('cat x > .claude/agents/r.md')\"", expect: ask, rule: self-protect.write, note: "code that starts a program is judged by every path it names" }
+  - { cmd: "npx prettier --check .claude/agents", expect: allow }
+  - { cmd: "npx prettier --write .claude/agents", expect: ask, rule: self-protect.write }
+  - { cmd: "code .claude/agents/r.md", expect: allow, note: "opening it in the person's editor" }

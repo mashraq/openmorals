@@ -1027,7 +1027,10 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
     for (const stage of pipeline.stages) {
       const start = ctx.out.length;
       const vars = ctx.settled !== undefined ? ctx.settled.vars : ctx.vars;
-      handleStage(stage.words.map((w) => expandVars(w, vars)).flatMap((w) => (shell === 'posix' ? shellSplit(w) : [w])), stage.redirects, stage.pipeIn, shell, ctx, bulk, via, before);
+      // A redirect's target is read with the same variables as the words (an earlier `D=.claude/agents` in the line);
+      // a here-document's closing word is not a target.
+      const redirects = stage.redirects.map((r) => (r.op.startsWith('<<') || !r.target.includes('$') ? r : { ...r, target: expandVars(r.target, vars) }));
+      handleStage(stage.words.map((w) => expandVars(w, vars)).flatMap((w) => (shell === 'posix' ? shellSplit(w) : [w])), redirects, stage.pipeIn, shell, ctx, bulk, via, before);
       for (const c of ctx.out.slice(start)) before.push(c);
       // An inner pipeline set its own; what is left reads this pipe.
       if (stage.pipeIn) for (let k = start; k < ctx.out.length; k++) if (ctx.out[k]?.pipeIn === true && ctx.out[k]?.pipeFrom === undefined) (ctx.out[k] as SimpleCommand).pipeFrom = prevMain;
