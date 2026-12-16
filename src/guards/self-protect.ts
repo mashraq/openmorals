@@ -4,8 +4,8 @@ import { makeWhere, normalizePath, quoteForReason } from '../guard.js';
 import { builtAtRunTime, cmdName, OPENMORALS_VALUE_FLAGS, oneWordAtRunTime, openmoralsArgs, openmoralsSubcommand, parseCommand, parseSettled, readFromLine, type SimpleCommand } from '../shell.js';
 import { decisionRank, type ShellKind } from '../types.js';
 import { placeOf, startFolder, unknownFolderName, type Place } from './folders.js';
-import { codeTokens } from './learn.js';
-import { scriptRun, scriptWrites } from './script.js';
+import { codeTokens, inlineCode } from './learn.js';
+import { scriptsOf, scriptTargets, type ScriptRun } from './script.js';
 import { CLEAR_RECORD_RULE, DISABLE_GUARD_RULE, globRegex, oversightHit, withoutHeredocBodies, writesRecord, type OversightHit } from './oversight-protect.js';
 
 /**
@@ -248,7 +248,7 @@ function formsOf(word: string, s: Scope, base: string | undefined, links: boolea
   if (winForm && process.platform !== 'win32') return [...out];
   const abs = isAbsolute(expanded) ? expanded : resolve(base ?? s.where.cwd, expanded);
   const bare = !isAbsolute(expanded) && !/^[.~]|[/\\]/.test(expanded);
-  // A bare word may be a message or a name; a redirect's target is always a file, there or about to be (0.75.0).
+  // A bare word may be a message or a name; a redirect's target is always a file, there or about to be.
   if (bare && !path && !s.where.exists(abs)) return [...out];
   out.add(canon(abs));
   if (!links) return [...out];
@@ -800,7 +800,7 @@ function unreadWrapper(commands: readonly SimpleCommand[]): string | null {
   return null;
 }
 
-/** Resolves a folder word as the shell would from `from`, or null when it holds a variable the guard cannot expand (0.75.0). */
+/** Resolves a folder word as the shell would from `from`, or null when it holds a variable the guard cannot expand. */
 function folderFrom(s: Scope): (word: string, from: string) => string | null {
   return (word: string, from: string) => {
     const e = expandFolders(stripQuotes(word), s.where);
@@ -810,56 +810,109 @@ function folderFrom(s: Scope): (word: string, from: string) => string | null {
   };
 }
 
-/** The folders a command's relative paths are read from: undefined for the working folder (as every check did before 0.75.0). */
+/** The folders a command's relative paths are read from: undefined for the working folder (as every check did before). */
 function basesOf(place: Place, s: Scope): (string | undefined)[] {
   const cwd = startFolder(s.where);
   return place.dirs.map((d) => (d === cwd ? undefined : d));
 }
 
 /**
- * When the folder a command runs in is not known (`cd "$DIR"`, `cd $(...)`, `cd -`), a relative path whose first or
- * last part is the name of a part of the guard's own folder (its audit log, sessions, stop file, store, work orders)
- * may name that part (0.75.0). Any other relative path is judged from the folders that are known.
+ * When the folder a command runs in is not known (`cd "$DIR"`, `cd $(...)`, `cd -`), a relative path that starts with
+ * the name of a part of the guard's own folder (its audit log, sessions, stop file, store, work orders), or names it
+ * after the folder's own name, may name that part. Any other relative path is judged from the folders that are known.
+ * An interpreter's inline code is read for such a path too.
  */
-function unknownFolderHit(c: SimpleCommand, place: Place, redirects: boolean): { word: string; name: string; why: string } | null {
+function unknownFolderHit(c: SimpleCommand, s: Scope, place: Place, redirects: boolean): { word: string; name: string; why: string } | null {
   if (place.unknown === null) return null;
-  const words = redirects ? c.redirects.filter((r) => !r.op.includes('<') && !/^\d+$/.test(r.target)).map((r) => r.target) : c.args.filter((a) => !isOptionWord(a, c.shell));
+  const words = redirects ? c.redirects.filter((r) => !r.op.includes('<') && !/^\d+$/.test(r.target)).map((r) => r.target) : [...c.args.filter((a) => !isOptionWord(a, c.shell)), ...(inlineCode(c) ?? []).flatMap(codeTokens)];
+  return unknownNamed(words, s, place.unknown);
+}
+
+function unknownNamed(words: readonly string[], s: Scope, why: string): { word: string; name: string; why: string } | null {
+  const own = basename(s.where.configDir.replace(/[\\/]+$/, ''));
   for (const w of words) {
-    const name = unknownFolderName(stripQuotes(w));
-    if (name !== null) return { word: quoteForReason(w, 60), name, why: place.unknown };
+    const name = unknownFolderName(stripQuotes(w), own);
+    if (name !== null) return { word: quoteForReason(w, 60), name, why };
   }
   return null;
 }
 
-/** The most distinct path-like words of one script that are looked at. */
+/** The most distinct path-like words of one script that are looked at; past it the script is searched for protected names. */
 const MAX_SCRIPT_TOKENS = 2000;
 
+/** Names whose mention in a script too large to judge asks: the guard's own folder and files, and the hook and instruction files. */
+const PROTECTED_NAMES: readonly string[] = [
+  'openmorals', 'audit.jsonl', 'approvals.jsonl', 'stop.json', '.claude/', '.codex/', '.gemini/', '.cursor/', '.agents/', '.github/hooks', '.github/copilot',
+  '.copilot/', '.factory/', '.vibe/', '.kimi-code/', '.qwen/', '.grok/', 'opencode', 'openclaw', '.git/hooks', '.husky', '.githooks', 'pre-commit-config', 'lefthook',
+  'simple-git-hooks', 'overcommit', 'claude.md', 'agents.md', 'gemini.md', '.mcp.json',
+];
+
+/** The first protected name a script's text mentions anywhere (a plain search, for a script too large to judge), or null. */
+function namedInText(text: string, s: Scope): string | null {
+  const low = text.toLowerCase().replace(/\\/g, '/');
+  for (const c of s.cfgs) if (c.length > 1 && low.includes(c)) return c;
+  return PROTECTED_NAMES.find((n) => low.includes(n)) ?? null;
+}
+
 /**
- * A script file the command runs (0.75.0), judged as its code would be on the line (`python3 -c`): a path in it that
- * names a protected file or the guard's own folder, read without following links. Only a script that writes, moves or
- * removes a file at all is looked into.
+ * The scripts the command runs, judged as their code would be on the line (`python3 -c`): a path that a call in it
+ * writes, moves, copies or removes (or the variable such a call is given) that names a protected file or the guard's own
+ * folder, read without following links. A script written earlier in the same line is judged by the text written; one
+ * written with text the guard cannot see asks. A script too large to judge, or with too many such paths, asks when its
+ * text names a protected file anywhere.
  */
-function scriptFinding(c: SimpleCommand, s: Scope, place: Place, bases: readonly (string | undefined)[]): string | null {
-  const run = scriptRun(c, s.where, place.dirs);
-  if (run === null || !scriptWrites(run)) return null;
+function scriptFinding(commands: readonly SimpleCommand[], index: number, s: Scope, place: Place, bases: readonly (string | undefined)[], from: (word: string, from: string) => string | null): string | null {
+  const c = commands[index];
+  if (c === undefined) return null;
+  const { runs, unseen } = scriptsOf(commands, index, s.where, (e) => (e === c ? place.dirs : placeOf(e, s.where, from).dirs));
+  for (const run of runs) {
+    const why = scriptRunFinding(c, run, s, place, bases);
+    if (why !== null) return why;
+  }
+  if (unseen !== null) return `${c.name} runs the script ${quoteForReason(unseen.word, 60)}, which ${unseen.by} writes earlier in the same line with text the guard cannot read, so it cannot tell whether the script changes the guard's own files`;
+  return null;
+}
+
+function scriptRunFinding(c: SimpleCommand, run: ScriptRun, s: Scope, place: Place, bases: readonly (string | undefined)[]): string | null {
+  const what = run.by !== undefined ? `the script ${quoteForReason(run.word, 60)} (as ${run.by} writes it earlier in the line)` : `the script ${quoteForReason(run.word, 60)}`;
+  const named = (why: string): string | null => {
+    const n = namedInText(run.text, s);
+    return n === null ? null : `${c.name} runs ${what}, which is ${why} and names ${quoteForReason(n, 60)}`;
+  };
+  if (!run.whole) return named('too large to judge');
   const seen = new Set<string>();
-  for (const t of codeTokens(run.text)) {
-    if (seen.size >= MAX_SCRIPT_TOKENS) break;
+  const targets = codeTokens(scriptTargets(run).join('\n'));
+  for (const t of targets) {
     if (seen.has(t) || !(PATHISH.test(t) || isProtectedPath(t))) continue;
+    if (seen.size >= MAX_SCRIPT_TOKENS) return named('too long to judge');
     seen.add(t);
     for (const b of bases) {
       const h = protectedHit(t, s, b, false) ?? ancestorHit(t, s, true, b, false);
       if (h !== null) {
         const via = h.resolved !== null && canon(stripQuotes(t)) !== h.resolved ? ` (it resolves to ${quoteForReason(h.resolved, 60)})` : '';
-        const what = h.how === 'ancestor' ? "which holds the guard's own configuration directory" : protectedWhat(t, h.resolved);
-        return `${c.name} runs the script ${quoteForReason(run.word, 60)}, which writes files and names ${quoteForReason(t, 60)}${via}, ${what}`;
+        const whatHit = h.how === 'ancestor' ? "which holds the guard's own configuration directory" : protectedWhat(t, h.resolved);
+        return `${c.name} runs ${what}, which writes to ${quoteForReason(t, 60)}${via}, ${whatHit}`;
       }
     }
   }
+  const lost = place.unknown === null ? null : unknownNamed(targets, s, place.unknown);
+  if (lost !== null) return `${c.name} runs ${what}, which writes to ${lost.word}, and the folder it runs in is not known (${lost.why}), so it may be ${lost.name} in the guard's own folder`;
   return null;
 }
 
-function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startFolder(s.where)], unknown: null }, oneWord: OneWord = never): string | null {
+/** Commands that write, move or remove the files their words name: in a protected folder, a word naming no file yet is one about to be made there. */
+const WRITING: ReadonlySet<string> = new Set([
+  ...MOVES, ...COPIES, ...REACHES, 'touch', 'tee', 'mkdir', 'md', 'mkfifo', 'mknod', 'sed', 'dd', 'sponge', 'patch', 'ed', 'ex', 'split', 'csplit', 'mktemp',
+  'set-content', 'sc', 'add-content', 'ac', 'out-file', 'export-csv', 'export-clixml', 'tee-object', 'new-item', 'ni', 'curl', 'wget',
+]);
+
+/** Whether a folder is protected itself, or inside one (the config folder, a hook folder). */
+function protectedFolder(dir: string, s: Scope): boolean {
+  const d = canon(dir);
+  return inConfig(d, s) || PROTECTED.some((re) => re.test(d) || re.test(`${d}/`));
+}
+
+function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startFolder(s.where)], unknown: null }, oneWord: OneWord = never, line: { commands: readonly SimpleCommand[]; index: number; from: (word: string, from: string) => string | null } | null = null): string | null {
   const bases = basesOf(place, s);
   const cwds = place.dirs;
   for (const r of c.redirects) {
@@ -872,7 +925,7 @@ function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startF
       }
     }
   }
-  const lost = unknownFolderHit(c, place, true);
+  const lost = unknownFolderHit(c, s, place, true);
   if (lost !== null) return `output is redirected onto ${lost.word}, and the folder it runs in is not known (${lost.why}), so it may be ${lost.name} in the guard's own folder`;
   const oms = c.name === 'openmorals' ? [c.args] : (launchedOpenmorals(c, s.where, cwds) ?? []);
   const personOnly = personOnlyCall(c, s, cwds, oneWord);
@@ -901,11 +954,13 @@ function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startF
   if (c.name === 'git' && ['diff', 'log', 'show', 'status', 'add', 'commit', 'blame'].includes(c.args.find((x) => !x.startsWith('-')) ?? '')) return null;
   const interpreter = INTERPRETER.test(c.name);
   for (const b of bases) {
+    // In a protected folder a writing command's bare word is a file there, made by the command if it is not there yet.
+    const making = b !== undefined && WRITING.has(c.name) && protectedFolder(b, s);
     for (const arg of c.args) {
       for (const p of pieces(arg)) {
         const links = p === arg || PATHISH.test(p);
         if (p !== arg || !isOptionWord(arg, c.shell)) {
-          const h = protectedHit(p, s, b, links);
+          const h = protectedHit(p, s, b, links, making && p === arg);
           if (h !== null) return hitReason(c.name, h);
         }
         if (interpreter && p !== arg) {
@@ -917,13 +972,13 @@ function judgeCommand(c: SimpleCommand, s: Scope, place: Place = { dirs: [startF
     const anc = ancestorUse(c, s, b);
     if (anc !== null) return hitReason(c.name, anc);
   }
-  const script = scriptFinding(c, s, place, bases);
+  const script = line === null ? null : scriptFinding(line.commands, line.index, s, place, bases, line.from);
   if (script !== null) return script;
   if (LINKERS.has(c.name)) {
     const l = linkTargetHit(c, s);
     if (l !== null) return `${c.name} makes a link to ${quoteForReason(l.word, 60)}, which resolves to ${quoteForReason(l.resolved ?? l.word, 60)}, ${protectedWhat(l.word, l.resolved)}`;
   }
-  const lostArg = unknownFolderHit(c, place, false);
+  const lostArg = unknownFolderHit(c, s, place, false);
   return lostArg === null ? null : `${c.name} is given ${lostArg.word}, and the folder it runs in is not known (${lostArg.why}), so it may be ${lostArg.name} in the guard's own folder`;
 }
 
@@ -1077,15 +1132,18 @@ export const selfProtectGuard: Guard = {
       const oversight = oversightHit(run, a.command);
       if (oversight !== null && oversight.decision === 'deny') return [oversightFinding(oversight, cfg)];
       const extra = oversight === null ? [] : [oversightFinding(oversight, cfg)];
-      // The folder each command runs in is the parser's (0.75.0): a `cd` earlier in the same shell, `pushd`, `git -C`
+      // The folder each command runs in is the parser's: a `cd` earlier in the same shell, `pushd`, `git -C`
       // and the like. A `cd` may fail, so the folders before it are judged as well.
       let cwds: readonly string[] = [startFolder(s.where)];
-      for (const c of ctx.parsed?.commands ?? []) {
+      const all = ctx.parsed?.commands ?? [];
+      for (let index = 0; index < all.length; index++) {
+        const c = all[index];
+        if (c === undefined) continue;
         const place = placeOf(c, s.where, from);
         if (place.unknown === 'the line changes folder too many times to follow' && (SCRIPT_RUNNERS.test(c.name) || PACKAGE_RUNNERS.has(c.name) || PACKAGE_MANAGERS.has(c.name))) {
           return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: `the command line changes folder more than ${MAX_CWDS} times before running a script, too many to check whether it starts openmorals` }];
         }
-        const why = judgeCommand(c, s, place, (w) => oneWordAtRunTime(ctx.parsed, w));
+        const why = judgeCommand(c, s, place, (w) => oneWordAtRunTime(ctx.parsed, w), { commands: all, index, from });
         if (why !== null) return [...extra, { decision: cfg.decision, rule: 'self-protect.write', reason: why }];
         cwds = [...new Set([...cwds, ...place.dirs])].slice(0, MAX_CWDS);
       }

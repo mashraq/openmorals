@@ -22,13 +22,18 @@ export interface SimpleCommand {
    */
   pipeFrom?: number;
   /**
-   * Where the command runs, when the line's own words move it from the folder the line starts in (0.75.0): a `cd`,
+   * Where the command runs, when the line's own words move it from the folder the line starts in: a `cd`,
    * `pushd` or `popd` earlier in the same shell (a subshell's or a substitution's own `cd` stays inside it), or an
    * option that runs one command elsewhere (`git -C`, `make -C`, `npm --prefix`, `env -C`, `sudo -D` and the like).
    * Absent when the command runs in the starting folder. Read it with `placeOf` (guards/folders.ts), which resolves
    * the words.
    */
   at?: RunsIn;
+  /**
+   * The command word as written, when it names the program by its path (`./run.sh`, `/opt/tools/run.sh`): `name` keeps
+   * only the file's name. Absent otherwise.
+   */
+  path?: string;
 }
 
 /** One move to another folder: the folder word as written, and the command or option that moved there (`cd`, `git -C`). */
@@ -38,7 +43,7 @@ export interface FolderStep {
 }
 
 /**
- * The folders a command may run in, as written (0.75.0). Each chain is the folder words that lead there from the
+ * The folders a command may run in, as written. Each chain is the folder words that lead there from the
  * line's starting folder, each read from the one before (`[]` is the starting folder itself). A `cd` may fail, so the
  * folders before it stay candidates; an option that runs one command elsewhere replaces them.
  */
@@ -599,7 +604,7 @@ interface Pipeline {
    * for, select, case, function or { } block, and not itself opening one.
    */
   plain: boolean;
-  /** The subshells the pipeline sits in (0.75.0): one number for each "(" open around it, outermost first. */
+  /** The subshells the pipeline sits in: one number for each "(" open around it, outermost first. */
   parens: number[];
 }
 
@@ -768,7 +773,7 @@ interface Ctx {
   loose: Set<string>;
   /** Set for `parseSettled` (0.67.0): the variables read as their value are only the settled ones, per shell text. */
   settled?: Settled;
-  /** Where the next command runs (0.75.0), and the folders `pushd` saved. */
+  /** Where the next command runs, and the folders `pushd` saved. */
   at: RunsIn;
   pushed: RunsIn[];
 }
@@ -849,7 +854,7 @@ function skipOptions(words: string[], start: number, withArg: Set<string>): numb
   return i;
 }
 
-// --- the folder each command runs in (0.75.0) ---------------------------------------------------------------------
+// --- the folder each command runs in -----------------------------------------------------------------------
 
 const START: RunsIn = { chains: [[]], unknown: null };
 const FOLDER_CHANGERS: ReadonlySet<string> = new Set(['cd', 'chdir', 'set-location', 'sl', 'pushd', 'push-location']);
@@ -913,6 +918,37 @@ function folderAfter(ctx: Ctx, name: string, args: readonly string[], shell: She
     }
     word = '~';
   }
+  // A `HOME` or `CDPATH` the line sets moves `cd ~` or `cd name` where the line says: followed, or unknown when the value
+  // is built at run time.
+  const value = (k: string): string | null => {
+    const v = (ctx.vars.get(k) ?? '').replace(/^(["'])(.*)\1$/s, '$2');
+    return /[`$]/.test(v) || v === '' ? null : v;
+  };
+  if (shell === 'posix' && /^~(?=$|\/)/.test(word) && ctx.vars.has('HOME')) {
+    const home = value('HOME');
+    if (home === null) {
+      if (ctx.at.unknown === null) ctx.at = { chains: ctx.at.chains, unknown: `${name} goes to a home folder the line sets at run time` };
+      return;
+    }
+    word = `${home.replace(/\/+$/, '')}${word.slice(1)}`;
+  }
+  if (shell === 'posix' && ctx.vars.has('CDPATH') && !/^([/~.]|\$)/.test(word)) {
+    const path = value('CDPATH');
+    if (path === null) {
+      if (ctx.at.unknown === null) ctx.at = { chains: ctx.at.chains, unknown: `${name} may go through a CDPATH the line sets at run time` };
+      return;
+    }
+    const from = ctx.at;
+    const each = [...path.split(':').filter((e) => e !== '').map((e) => `${e.replace(/\/+$/, '')}/${word}`), word].map((w) => steppedTo(from, w, name, true));
+    const lost = each.find((x) => x.unknown !== null);
+    if (lost !== undefined) ctx.at = lost;
+    else {
+      const all = new Map<string, readonly FolderStep[]>();
+      for (const x of each) for (const c of x.chains) all.set(c.map((st) => st.word).join('\0'), c);
+      ctx.at = all.size > MAX_FOLDERS ? { chains: from.chains, unknown: 'the line changes folder too many times to follow' } : { chains: [...all.values()], unknown: null };
+    }
+    return;
+  }
   ctx.at = steppedTo(ctx.at, word, name, true);
 }
 
@@ -941,6 +977,7 @@ function ownFolders(name: string, args: readonly string[]): string[] {
 
 /** `at` moved by a program's own options (`ownFolders`), each read from the one before. */
 function movedBy(at: RunsIn, name: string, words: readonly string[]): RunsIn {
+  if (at.unknown === null && words.length > MAX_FOLDERS) return { chains: at.chains, unknown: `${name} changes folder more than ${MAX_FOLDERS} times` };
   let to = at;
   for (const w of words) to = steppedTo(to, w, name, false);
   return to;
@@ -963,7 +1000,7 @@ function parseInto(text: string, shell: ShellKind, ctx: Ctx, bulk: boolean, via:
   const outer = ctx.settled?.vars;
   if (ctx.settled !== undefined) ctx.settled.vars = new Map<string, string>();
   // A text another shell, a subshell or a substitution reads starts where the line is, and its `cd` stays inside it;
-  // text `eval` or an alias hands to this same shell moves it (0.75.0).
+  // text `eval` or an alias hands to this same shell moves it.
   const atBefore = ctx.at;
   const pushedBefore = ctx.pushed.slice();
   const inside: number[] = [];
@@ -1016,8 +1053,9 @@ function stageMain(out: readonly SimpleCommand[], start: number): number {
   return best;
 }
 
-function emit(ctx: Ctx, name: string, args: string[], redirects: Redirect[], shell: ShellKind, pipeIn: boolean, bulk: boolean, via: string[]): void {
+function emit(ctx: Ctx, name: string, args: string[], redirects: Redirect[], shell: ShellKind, pipeIn: boolean, bulk: boolean, via: string[], path?: string): void {
   const c: SimpleCommand = { name, args, redirects, shell, pipeIn, bulk, via };
+  if (path !== undefined) c.path = path;
   const own = ownFolders(name, args);
   const at = own.length > 0 ? movedBy(ctx.at, name, own) : ctx.at;
   if (at !== START) c.at = at;
@@ -1062,7 +1100,7 @@ function handleStage(
   viaIn: string[],
   earlier: SimpleCommand[],
 ): void {
-  // `env -C` and `sudo -D` move only the command they start, and whatever it runs (0.75.0).
+  // `env -C` and `sudo -D` move only the command they start, and whatever it runs.
   const before = ctx.at;
   const moved = { by: false };
   handleStageIn(inWords, redirects, pipeIn, shell, ctx, bulkIn, viaIn, earlier, moved);
@@ -1082,7 +1120,7 @@ function handleStageIn(
 ): void {
   let words = inWords.slice();
   let bulk = bulkIn;
-  // `env -C`, `sudo -D` (0.75.0): the folders the command they start runs in, each read from the one before.
+  // `env -C`, `sudo -D`: the folders the command they start runs in, each read from the one before.
   const chdirs: string[] = [];
   const takeChdirs = (): void => {
     if (chdirs.length === 0) return;
@@ -1475,7 +1513,8 @@ function handleStageIn(
   if (name.includes('$') || name.includes('`') || (shell === 'powershell' && /^@?\(/.test(words[0] ?? ''))) {
     ctx.opaque.push(`the command name is computed at run time (${words[0] ?? ''})`);
   }
-  emit(ctx, name, args, redirects, shell, pipeIn, bulk, via);
+  const word = words[0] ?? '';
+  emit(ctx, name, args, redirects, shell, pipeIn, bulk, via, glued === null && /[\\/]/.test(word) && !/^[a-z]+:\/\//i.test(word) ? word : undefined);
 }
 
 /** True when the parser found this command only inside a string literal of a program in another language (`python -c`, `node -e`): a guess, not shell text. */

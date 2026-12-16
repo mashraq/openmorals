@@ -10,7 +10,7 @@ import { cmdName } from '../shell.js';
 import type { Action, Bylaws, McpAddBylaws } from '../types.js';
 import { placeOf, startFolder } from './folders.js';
 import { codeTokens, inlineCode, writtenWords } from './learn.js';
-import { scriptRun, scriptWrites as writesFiles } from './script.js';
+import { scriptsOf, scriptTargets } from './script.js';
 import { NULL_DEVICES } from './moves.js';
 
 /**
@@ -553,7 +553,7 @@ function dotNetWrites(text: string): string[] {
 
 const CD = new Set(['cd', 'pushd', 'chdir', 'set-location', 'sl', 'push-location', 'popd', 'pop-location']);
 
-/** A folder word read from `from` (0.75.0); null when it holds a variable the guard cannot expand. */
+/** A folder word read from `from`; null when it holds a variable the guard cannot expand. */
 function folderFrom(where: Where): (word: string, from: string) => string | null {
   return (word: string, from: string) => (/\$|%[A-Za-z_][A-Za-z0-9_]*%/.test(word) ? null : absolute(word, where, from));
 }
@@ -564,20 +564,23 @@ function writeForms(w: string, dirs: readonly string[], where: Where): string[] 
   return [w, ...dirs.filter((d) => d !== startFolder(where)).map((d) => absolute(w, where, d))];
 }
 
-/** The words a script file the command runs writes (0.75.0), as `shellWrites` keeps them for inline code. */
-function scriptWrites(c: SimpleCommand, where: Where, dirs: readonly string[]): string[] {
-  const run = scriptRun(c, where, dirs);
-  if (run === null || !writesFiles(run)) return [];
-  return [...new Set(codeTokens(run.text))].slice(0, 2000);
+/** The words the scripts command `index` runs write, as `shellWrites` keeps them for inline code. */
+function scriptWrites(commands: readonly SimpleCommand[], index: number, where: Where, dirsOf: (c: SimpleCommand) => readonly string[]): string[] {
+  const runs = scriptsOf(commands, index, where, dirsOf).runs.filter((r) => r.whole);
+  return [...new Set(runs.flatMap((r) => codeTokens(scriptTargets(r).join('\n'))))].slice(0, 2000);
 }
 
 function execFinding(ctx: GuardContext, cfg: McpAddBylaws, where: Where): Finding | null {
   if (ctx.parsed === null) return null;
   const from = folderFrom(where);
-  for (const c of ctx.parsed.commands) {
+  const commands = ctx.parsed.commands;
+  const dirsOf = (e: SimpleCommand): readonly string[] => placeOf(e, where, from).dirs;
+  for (let index = 0; index < commands.length; index++) {
+    const c = commands[index];
+    if (c === undefined) continue;
     const name = cmdName(c.name);
     if (CD.has(name)) continue;
-    // The folders the command may run in (0.75.0): the parser follows `cd`, `pushd`, subshells, `git -C` and the like.
+    // The folders the command may run in: the parser follows `cd`, `pushd`, subshells, `git -C` and the like.
     const dirs = placeOf(c, where, from).dirs;
     for (const cwd of dirs) {
       const f = commandFinding(c, cwd, where, cfg.decision);
@@ -598,7 +601,7 @@ function execFinding(ctx: GuardContext, cfg: McpAddBylaws, where: Where): Findin
         if (hit !== null) return hit;
       }
     }
-    for (const w of scriptWrites(c, where, dirs)) {
+    for (const w of scriptWrites(commands, index, where, dirsOf)) {
       for (const t of writeForms(w, dirs, where)) {
         const hit = configFinding(t, `${name} running a script that`, cfg.decision);
         if (hit !== null) return hit;

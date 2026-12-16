@@ -673,7 +673,10 @@ function pieces(word: string): string[] {
   return [word, ...parts];
 }
 
-/** A folder word read from `from`, as the shell would (0.75.0); null when it holds a variable the guard cannot expand. */
+/** Programs that list the folder they run in when no folder is named. */
+const LISTS_HERE: ReadonlySet<string> = new Set(['ls', 'dir', 'tree', 'get-childitem', 'gci', 'du', 'exa', 'eza', 'lsd']);
+
+/** A folder word read from `from`, as the shell would; null when it holds a variable the guard cannot expand. */
 function folderFrom(s: Scope): (word: string, from: string) => string | null {
   return (word: string, from: string) => {
     const ex = expand(stripQuotes(word), s.where);
@@ -693,17 +696,18 @@ function execFinding(ctx: GuardContext, s: Scope): Finding | null {
   for (const c of ctx.parsed.commands) {
     const name = cmdName(c.name);
     if (CD.has(name)) continue;
-    // The folders the command may run in, as the parser followed the line's `cd`, `pushd`, `git -C` and the like
-    // (0.75.0). When that folder is not known, a path naming a part of openmorals' own folder is also read from it.
+    // The folders the command may run in, as the parser followed the line's `cd`, `pushd`, `git -C` and the like.
+    // When that folder is not known, a path naming a part of openmorals' own folder is also read from it.
     const place = placeOf(c, s.where, from);
     const own = place.unknown !== null ? [s.where.configDir] : [];
-    const basesFor = (w: string): readonly string[] => (own.length > 0 && unknownFolderName(stripQuotes(w)) !== null ? [...place.dirs, ...own] : place.dirs);
+    const basesFor = (w: string): readonly string[] => (own.length > 0 && unknownFolderName(stripQuotes(w), posix.basename(s.where.configDir.replace(/[\\/]+$/, '').replace(/\\/g, '/'))) !== null ? [...place.dirs, ...own] : place.dirs);
     const depth = unpacks(name, c.args) ? 0 : depthOf(name, c.args);
     const down = depth === Infinity;
     // A copy's destination is written, not read: it counts only when it is in a guarded folder, never as a folder above one.
     const into = intoWord(name, c.args);
     const skipHidden = skipsHidden(name, c.args);
-    const words: string[] = [c.name];
+    // The program itself is read from the folder only when the line names it by its path (`./run.sh`); `cat` is found on PATH.
+    const words: string[] = c.path !== undefined ? [c.path] : [];
     for (const a of c.args) {
       if (a.startsWith('-') && a !== '-') {
         const eq = a.indexOf('=');
@@ -715,6 +719,8 @@ function execFinding(ctx: GuardContext, s: Scope): Finding | null {
     for (const r of c.redirects) if (!/^\d+$/.test(r.target)) words.push(r.target);
     // A search with no folder named reads the folder it runs in.
     if (down) words.push('.');
+    // A listing with no folder named lists the folder it runs in.
+    else if (LISTS_HERE.has(name) && !c.args.some((x) => !x.startsWith('-'))) words.push('.');
     for (const w of words) {
       for (const p of pieces(w)) {
         for (const b of basesFor(p)) {

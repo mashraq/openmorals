@@ -16,7 +16,7 @@ export interface Place {
 export type ResolveFrom = (word: string, from: string) => string | null;
 
 /**
- * The place of one command (0.75.0): where the parser found the line's own words move it (`SimpleCommand.at`), each
+ * The place of one command: where the parser found the line's own words move it (`SimpleCommand.at`), each
  * folder word resolved from the one before. A word `from` cannot resolve (a variable openmorals cannot expand) makes the
  * place unknown, keeping the folders known so far.
  */
@@ -30,11 +30,12 @@ export function placeOf(c: SimpleCommand, where: Where, from: ResolveFrom): Plac
     let last = { word: '', by: '' };
     for (const step of chain) {
       last = step;
-      d = RUNTIME.test(step.word) ? null : from(step.word, d);
+      // `~name` is another account's home folder, which the guard does not look up
+      d = RUNTIME.test(step.word) || OTHER_HOME.test(step.word) ? null : from(step.word, d);
       if (d === null) break;
     }
     if (d === null) {
-      if (unknown === null) unknown = `${last.by} goes to a folder ${RUNTIME.test(last.word) ? 'built at run time' : 'named by a variable'}`;
+      if (unknown === null) unknown = `${last.by} goes to a folder ${RUNTIME.test(last.word) ? 'built at run time' : OTHER_HOME.test(last.word) ? "in another account's home folder" : 'named by a variable'}`;
       continue;
     }
     if (!dirs.includes(d)) dirs.push(d);
@@ -49,6 +50,7 @@ export function startFolder(where: Where): string {
 }
 
 const RUNTIME = /`|\$\(|%[A-Za-z_][A-Za-z0-9_]*%|\$env:/i;
+const OTHER_HOME = /^["']?~[^/\\"']/;
 
 /** The place of each command of a call, in order (see `Place`). A call with no change of folder gives the working folder for every command. */
 export function commandPlaces(commands: readonly SimpleCommand[], where: Where, from: ResolveFrom): Place[] {
@@ -61,7 +63,7 @@ export function isHere(p: Place, where: Where): boolean {
 }
 
 /**
- * The names of the parts of openmorals' own folder (0.75.0), by what each holds: its audit log, sessions, stop file,
+ * The names of the parts of openmorals' own folder, by what each holds: its audit log, sessions, stop file,
  * store and work orders. Only these are named, not every file in the folder: a guard that cannot tell where a command
  * runs asks about a relative path that names one, and judges any other from the folders it knows.
  */
@@ -76,14 +78,20 @@ const OWN_FOLDER_NAMES: ReadonlyMap<string, string> = new Map([
   ['approvals.jsonl', 'the record of approved work orders'],
 ]);
 
-/** What part of openmorals' own folder a relative path's last or first part names, or null (also for an absolute path). */
-export function unknownFolderName(word: string): string | null {
+/**
+ * What part of openmorals' own folder a relative path names, or null (also for an absolute path): a part's name as the
+ * path's first part (`audit.jsonl`, `store/finance/a.md`), or after the config folder's own name (`openmorals/orders`).
+ * The same name deeper in another folder (`fixtures/orders`, `src/store/index.ts`) is that folder's own.
+ */
+export function unknownFolderName(word: string, configName = 'openmorals'): string | null {
   const w = word.replace(/\\/g, '/');
   if (w.startsWith('/') || w.startsWith('~') || /^[A-Za-z]:\//.test(w)) return null;
   const parts = w.split('/').filter((x) => x !== '' && x !== '.');
-  for (const p of [parts[parts.length - 1], parts[0]]) {
-    const what = p === undefined ? undefined : OWN_FOLDER_NAMES.get(p.toLowerCase());
-    if (what !== undefined) return what;
+  const own = configName.toLowerCase();
+  for (let i = 0; i < parts.length; i++) {
+    const what = OWN_FOLDER_NAMES.get((parts[i] ?? '').toLowerCase());
+    if (what === undefined) continue;
+    if (i === 0 || (parts[i - 1] ?? '').toLowerCase() === own) return what;
   }
   return null;
 }

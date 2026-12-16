@@ -608,7 +608,7 @@ function unsupervised(c: SimpleCommand, all: readonly SimpleCommand[]): string |
 }
 
 /**
- * The absolute folders a command may run in, as the parser followed the line's `cd`, `pushd` and `git -C` (0.75.0): each
+ * The absolute folders a command may run in, as the parser followed the line's `cd`, `pushd` and `git -C`: each
  * chain of folder words from its last absolute one. A chain that never names an absolute folder is left out.
  */
 function absoluteFolders(c: SimpleCommand): string[] {
