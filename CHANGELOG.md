@@ -2,7 +2,9 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.72.0 (2026-12-16)
+
+`openmorals loads` says when Claude Code copies your claude.ai account's skills into every session (`syncClaudeAiSkills`), lists copies already downloaded, and says how to stop it. With `--home`, the report no longer reads this machine's environment.
 
 ### `openmorals loads`
 - **Your claude.ai skills in every Claude Code session.** Claude Code v2.1.273 and later downloads the skills enabled on your claude.ai account, your organisation's included, at the start of each terminal session signed in with that account (Claude Code's settings, settings reference and skills pages, read 16 Dec 2026). Where Claude Code is used here (its config folder, `~/.claude.json`, or `CLAUDE_CONFIG_DIR` set), `loads` now says under "Loads in every project" that they may load in every Claude Code terminal session, with where `"syncClaudeAiSkills": false` stops it. It reads the key from Claude Code's user settings (under `CLAUDE_CONFIG_DIR` when that is set, unless `--home` is given), the project's `.claude/settings.local.json` and the project's `.claude/settings.json`, where the settings page says Claude Code ignores a `false`. A `false` in the user or project-local file: nothing is shown. No such `false`: "may load", never "load", since `loads` cannot see how Claude Code signs in. A link, an unreadable file, a value other than `true` or `false` (the string `"false"` too), or a `CLAUDE_CONFIG_DIR` that is not a full path: "Could not tell", never off. The line says what it cannot check (the claude.ai sign-in, an API key or Bedrock setup, the version, managed settings) and that it cannot name the skills. It reads these files and never writes them. `--json` gains `accountSkills`; the folder table row type gains `accountSkills`.
