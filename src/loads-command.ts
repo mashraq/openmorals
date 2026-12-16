@@ -24,14 +24,17 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       arguments, environment and address are never shown. Then what loads in every
       project (with your claude.ai skills, which Claude Code may copy into every
       terminal session unless "syncClaudeAiSkills": false is in its user settings
-      (under CLAUDE_CONFIG_DIR when set) or .claude/settings.local.json; read,
-      never written), a skill read twice (one name in two folders one agent
-      reads), and files that are there and not read. Each agent says whether a
-      live run has checked it. Only the project folder itself is read, not its parents. A link
-      is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
+      or .claude/settings.local.json; read, never written), a skill read twice
+      (one name in two folders one agent reads), and files that are there and not
+      read. Each agent says whether a live run has checked it. Only the project
+      folder itself is read, not its parents (a .git entry is looked for above it,
+      without running git, to find which of Claude Code's per-project memory
+      folders is this project's; only that one is listed). CLAUDE_CONFIG_DIR, when
+      a full path, moves Claude Code's folder. A link is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
       files per folder are listed, and a folder with more is named. Writes nothing.
       --project <dir> and --home <dir> report on that folder instead of the current
-      one and your home folder; with --home, CLAUDE_CONFIG_DIR is not read. --help (-h) prints this and reads nothing.
+      one and your home folder; with --home, CLAUDE_CONFIG_DIR and
+      CLAUDE_CODE_PROJECT_DIR_NAME are not read. --help (-h) prints this and reads nothing.
       Exit 0 report printed, 2 a folder or settings file could not be read (the
       report says which), 64 usage error.`;
 
@@ -118,8 +121,9 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
     }
     if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
   }
-  // CLAUDE_CONFIG_DIR describes this machine's home; --home names another, so the environment is then not read.
-  const report = loadsReport({ project, home, agents, ...(parsed.values.home === undefined && ctx.env !== undefined ? { env: ctx.env } : {}) });
+  // CLAUDE_CONFIG_DIR (and CLAUDE_CODE_PROJECT_DIR_NAME beside it) describe this machine's home; --home names another,
+  // so the environment is then not read, for the memory key and the claude.ai skills line alike.
+  const report = loadsReport({ project, home, agents, env: parsed.values.home === undefined ? (ctx.env ?? {}) : {} });
   const stdout = parsed.values.json === true ? `${visibleJson(JSON.stringify(report, null, 2))}\n` : formatLoadsText(report);
   if (report.unreadable.length > 0) return { stdout, stderr: `openmorals loads: ${report.unreadable.length} path${report.unreadable.length === 1 ? '' : 's'} could not be read; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
   return { stdout, stderr: '', exitCode: LOADS_EXIT.report };

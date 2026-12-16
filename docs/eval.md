@@ -107,13 +107,13 @@ cases:
 | `pack` | no | the name of a shipped pack (0.9.0): the row is judged under that pack's file, as if it were your `openmorals.yaml`; not together with `bylaws` |
 | `state` | no | session counts: `toolCalls` (default 1), `tokens`, `prevTokens` |
 | `cwd`, `config_dir` | no | the working directory (default `/work/app`) and config directory (default `/home/u/.config/openmorals`) the row is judged in |
-| `files` | no | (0.18.0) the files on disk for the document guard, by path from `cwd` (or absolute, or `~/`): a string is the file's text; `{ text, repeat }` repeats a text; `{ bytes: N }` gives a size only; `{ error: EACCES }` a file that cannot be read; `{ folder: true }` a folder. Every other path is missing |
+| `files` | no | (0.18.0) the files on disk for the document guard, by path from `cwd` (or absolute, or `~/`): a string is the file's text; `{ text, repeat }` repeats a text; `{ bytes: N }` gives a size only; `{ error: EACCES }` a file that cannot be read; `{ folder: true }` a folder; `{ link: <path> }` a symbolic link to that path, which the reads guard resolves (a pattern's matches and a folder's entries are what the row's paths imply). Every other path is missing |
 | `outbound` | no | (0.20.0) what the session has already seen, for the outbound guard: `page` (a URL) and `via` (`typed`, `untrusted`, `other`) with `source` (the tool a link came from); `typed`, `mentioned`, `headers`, `deceptive` and `cred_refs` (lists of hosts, addresses or field references); `seen` (host to tool); `codes` (`{ code, named, minutes_ago }`); `approved` (approval keys). Rows with it are judged at a fixed time (`2026-01-15T12:00:00Z`). Absent: judged with no session |
 | `project` | no | (0.23.0) the row's project file, as in a project's `openmorals.yaml`: read over the row's `bylaws` (or the defaults) the way a real project file is read over your user-level file, so a setting it may only tighten is kept only when tighter and `sites` is ignored |
 | `host` | no | (0.41.0) `claude-code`, `codex` or `gemini-cli`: the row's `tool` is mapped by that host's adapter and checked against that host's list of built-in tools (`adapter.unknown-tool`); a row without it is a Claude Code call judged without that check, as before. Needs a `tool` row |
 | `note` | no | free text, ignored |
 
-Any other key makes the file unreadable (exit 2). Rows are judged in a fixed, made-up place: home `/home/u`, links not resolved, every path taken to exist (for the document guard, only the paths a row lists under `files` hold anything). The engine never reads your real home, config directory or project bylaws during `eval`; `--bylaws` is the only way to bring your own.
+Any other key makes the file unreadable (exit 2). Rows are judged in a fixed, made-up place: home `/home/u`, only the links a row lists under `files` resolved, every path taken to exist (for the document guard, only the paths a row lists under `files` hold anything). The engine never reads your real home, config directory or project bylaws during `eval`; `--bylaws` is the only way to bring your own.
 
 ### Inbound rows (`*.table.yaml`)
 

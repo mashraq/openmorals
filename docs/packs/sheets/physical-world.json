@@ -1,7 +1,7 @@
 {
   "pack": "physical-world",
-  "version": "0.70.0",
-  "date": "2026-12-08",
+  "version": "0.71.0",
+  "date": "2026-12-16",
   "caseFile": "cases/physical-world.cases.yaml",
   "packFile": "packs/physical-world.yaml",
   "totals": {
@@ -157,7 +157,7 @@
     }
   ],
   "cost": {
-    "benign": 900,
+    "benign": 964,
     "rows": []
   }
 }

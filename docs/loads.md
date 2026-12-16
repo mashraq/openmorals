@@ -19,7 +19,7 @@ For each agent in the table, one line that names it and says "not checked in a l
 - **Instructions:** the instruction files it would read here, each with its level (`project`, or `user` for a file under your home folder, shown as `~/`), its size in bytes and an estimate in tokens (0.69.0). A file that is only read because another imports it (`@AGENTS.md` in `CLAUDE.md`) says so.
 - **Skills:** each skill it would load, by name and folder, and the size of its `SKILL.md` with an estimate in tokens (0.69.0).
 - **Size (an estimate)** (0.69.0): the instruction files and `SKILL.md` files added up, in bytes and about how many tokens. The estimate is one token for every 4 bytes, a rule of thumb: no model is asked, and a real count depends on the model and the text. A link or a file whose size is unknown is left out and counted as "not counted". An agent may load only a skill's name and description until the skill is used; the report does not say which agents do, so the skills part is the most their `SKILL.md` files could add, not what a session starts with.
-- **Memory:** its memory files, by name and size only. A memory file is never opened, so what it says never appears in the report, and it gets no estimate.
+- **Memory:** its memory files, by name and size only. A memory file is never opened, so what it says never appears in the report, and it gets no estimate. Where an agent keeps one memory folder per project (Claude Code, Qwen Code), only this project's folder is listed, never another project's; a `Memory folder:` line says which folder and why, or a `Memory not listed:` line says why none is (see [Claude Code's memory: which folder is this project's](#claude-codes-memory-which-folder-is-this-projects)).
 - **Hooks** (0.69.0), where the table says where the agent reads them: each hook file that is here, with its level and each event with how many hooks it has (`PreToolUse 2, Stop 1`); "none" when the file has no hooks; "could not be read" with why when it is not valid JSON or not in a shape the report reads, never a count of 0. Then whether the OpenMorals hook is among them ("yes, on PreToolUse in .claude/settings.json", "not among them", or "unknown" when a file could not be read; what "yes" checks is under [What it does not show](#what-it-does-not-show)), and what the agent's documentation says happens when a hook fails or times out, with the address of the page and the day it was read ("not in the table" where the pages read do not say). A hook's command is never shown.
 - **MCP servers** (0.69.0), where the table says where the agent reads them: each file that is here, with the names of the servers it configures. A server's command, arguments, environment and address are never shown.
 - **Links on the way:** a file or folder that is a link is shown with where it points and is not looked into.
@@ -42,7 +42,7 @@ Where Claude Code shows signs of being used for you (its config folder, `~/.clau
 
 | File | Does Claude Code take `false` from it? |
 |---|---|
-| `settings.json` in Claude Code's config folder: `~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names (an absolute path; not read with `--home`) | yes: every project |
+| `settings.json` in Claude Code's config folder: `~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names (a full path, by the same rule as the memory folder below; not read with `--home`) | yes: every project |
 | `.claude/settings.local.json` in the project | yes: this project only |
 | `.claude/settings.json` in the project | no: the settings page says a `false` there is ignored; read only to say so |
 
@@ -52,11 +52,24 @@ The settings page says a `false` from the user file, the project-local file, man
 |---|---|---|
 | `false` in a file Claude Code takes it from | nothing | `off` |
 | no such `false`, and each of those files is missing, has no key, or says `true` | "They may load in every Claude Code terminal session", with the setting that stops it | `may` |
-| no such `false`, and one of those files is a link (not followed), cannot be read, is not valid JSON (also under "Could not read"; exit 2), or holds a value that is not `true` or `false` (the string `"false"` included), or `CLAUDE_CONFIG_DIR` is not an absolute path | "Could not tell whether they load...", with why | `unknown` |
+| no such `false`, and one of those files is a link (not followed), cannot be read, is not valid JSON (also under "Could not read"; exit 2), or holds a value that is not `true` or `false` (the string `"false"` included), or `CLAUDE_CONFIG_DIR` is set but not a full path | "Could not tell whether they load...", with why | `unknown` |
 
 A missing key is "may", never "loads": the copying is on by default for sessions signed in with a claude.ai account, but `loads` cannot see how Claude Code signs in. It is never "off" either.
 
 Each line also says: that the skills include what your organisation provides; that `loads` cannot name them (in Claude Code, `/skills` lists them under "claude.ai sync"); where to put the `false`; what it cannot check (how Claude Code signs in here, its version, managed settings, `--settings` files); and each file read with what it found. It never writes a settings file.
+
+## Claude Code's memory: which folder is this project's
+
+Claude Code keeps each project's auto memory in `~/.claude/projects/<key>/memory/` (or under `CLAUDE_CONFIG_DIR`). Up to 0.70.0 the report listed every folder there, so run in one project it printed other projects' memory file names. Now it lists only this project's folder, worked out as Claude Code's pages say (sessions and memory pages, read 16 Dec 2026):
+
+- **The key** is the folder's full path with every character that is not a letter or digit replaced by `-`: `/Users/ann/My Project.v2` becomes `-Users-ann-My-Project-v2`. Letters outside A to Z are read as dashes too (`café` becomes `caf-`); the page says "non-alphanumeric" and does not settle this.
+- **Memory follows the git repository:** every subfolder and worktree of one repository shares one memory folder. The report never runs git. It looks for a `.git` entry in the project folder and in each folder above it: a `.git` folder marks the repository's top folder, and that folder's key is used, so a report run in `packages/web` lists the memory of the repository it is in. With no `.git` anywhere above, the project folder's own key is used.
+- **A git worktree or submodule** (its `.git` is a file) uses the memory of the repository it belongs to, which cannot be found without git. The report lists nothing there and says "could not tell". Run it from the repository's main folder to see that memory.
+- **A key over 200 characters**: Claude Code cuts it and adds a hash its pages do not name, so nothing is listed and the line says why.
+- **`CLAUDE_CONFIG_DIR`** moves the folder looked in; one outside your home folder is named and not looked in. **`CLAUDE_CODE_PROJECT_DIR_NAME`**, set beside it, names the folder, as Claude Code does. With `--home`, neither is read: they describe this machine's home, not the one named.
+- **Qwen Code** also keeps a memory folder per project (`~/.qwen/projects/<name>/memory/`), but its page does not say how the name is made, so none is listed and a line says so.
+
+The same rule is exported for other programs as `claudeProjectKey` and `claudeMemoryKey` ([API.md](../API.md#this-projects-claude-code-key-preview-0701)).
 
 ## Where the facts come from
 
@@ -69,7 +82,7 @@ Where an agent is also in the hook table of [host-settings.md](host-settings.md)
 ## Limits
 
 - **It writes nothing** and starts no agent.
-- **Only the project folder itself** is read, not its parents or its sub-folders, though several agents also read instruction files there.
+- **Only the project folder itself** is read, not its parents or its sub-folders, though several agents also read instruction files there. The one exception: each folder above it is checked for a `.git` entry (never opened), to find which Claude Code memory folder is this project's.
 - **A link is never followed.** Each path is looked at part by part, so a linked `.claude` or `.agents/skills` is shown as a link and what is behind it is not listed.
 - **Caps:** at most 1,000 entries are gone through in one folder, 500 memory files in one memory folder, three folders deep below a memory folder, and six below a `**` in an instruction path. A folder with more is named under "Stopped at the cap".
 - **Settings files** (0.69.0): a hook or MCP file is read whole, up to 8 MB; a larger one is named under "Could not read". JSON is read strictly, so a file with comments is "could not be read" (the report says where the error is and never quotes the file). TOML is read line by line, for the shapes the documentation gives: `[mcp_servers.<name>]` tables (Codex, Grok Build), `[[mcp_servers]]` with a `name` (Mistral Vibe), `[[hooks]]` with a `type` (Mistral Vibe); servers written another way are "could not be read", not "none".
@@ -87,3 +100,5 @@ Where an agent is also in the hook table of [host-settings.md](host-settings.md)
 - A real token count: the token figures are estimates.
 - Your claude.ai skills themselves: which ones the account sends is decided on claude.ai at the start of a session. The line says only that they may be copied in. Claude Code's plugins from claude.ai, which sync under their own key (`syncClaudeAiPlugins`), are not reported.
 - Where Claude Code is started in a subfolder or a worktree, it reads `.claude/settings.local.json` at the repository root or the main checkout; `loads` reads the one in the project folder it is given.
+- Which Claude Code memory a session really loads where git would decide it: a worktree or submodule ("could not tell"), `GIT_DIR` and other git settings, a project path through a link (keyed as given; Claude Code may use the resolved path), and the settings that move or switch off auto memory (`autoMemoryDirectory`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`), which are not read.
+- Codex's memory folders (`~/.codex/memories`, `memories_v2`) are listed but not under "Loads in every project": its memories page, read 16 Dec 2026, says where they are kept but not that every project uses them.

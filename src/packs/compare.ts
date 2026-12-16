@@ -3,8 +3,9 @@ import { DEFAULT_FANOUT, defaultSpawns } from '../tokens/agents.js';
 import { matchesAllowTarget } from '../guards/destructive.js';
 import { defaultDocumentBylaws } from '../guards/document.js';
 import { defaultLearnBylaws } from '../guards/learn.js';
+import { defaultReadsBylaws } from '../guards/reads.js';
 import { defaultDataClass, defaultOutboundBylaws } from '../outbound/guard.js';
-import type { Bylaws, Decision, LearnBylaws, Limit, Loosening } from '../types.js';
+import type { Bylaws, Decision, LearnBylaws, Limit, Loosening, ReadsBylaws } from '../types.js';
 import { DATA_CLASSES, decisionRank, replaceRank, steerRank } from '../types.js';
 
 export type { Loosening } from '../types.js';
@@ -178,6 +179,14 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
       out.push({ field: 'guards.learn.tokens', candidate: String(cl.tokens), baseline: String(bl.tokens) });
       if (fix) set().tokens = bl.tokens;
     }
+  }
+  // The reads guard: its own key, compared field by field and kept whole, so a project file can tighten it, never loosen it.
+  if (cg.reads !== undefined || bg.reads !== undefined) {
+    const cr = cg.reads ?? defaultReadsBylaws();
+    const br = bg.reads ?? defaultReadsBylaws();
+    const set = (): ReadsBylaws => (cg.reads = cg.reads ?? { cross_project_reads: cr.cross_project_reads, store_reads: cr.store_reads });
+    dec('guards.reads.cross_project_reads', cr.cross_project_reads, br.cross_project_reads, (d) => (set().cross_project_reads = d));
+    dec('guards.reads.store_reads', cr.store_reads, br.store_reads, (d) => (set().store_reads = d));
   }
   const co = cg.outbound ?? (cg.outbound = defaultOutboundBylaws());
   const bo = bg.outbound ?? defaultOutboundBylaws();

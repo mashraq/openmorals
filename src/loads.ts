@@ -1,5 +1,6 @@
-import { basename, dirname, isAbsolute, join, posix } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { OURS, tomlHookTables, withoutTomlComments } from './doctor/hosts.js';
+import { claudeMemoryKey, configFolder, type GitEntry } from './hosts/claude-key.js';
 import { AGENT_FOLDERS, type AccountSkills, type AgentFolders, type FolderLevel, type HookFailure, type HookPlace, type HookShape, type InstructionGroup, type McpPlace, type MemoryPlace } from './hosts/folders.js';
 
 /**
@@ -64,7 +65,7 @@ export interface LoadsInput {
   agents?: readonly string[];
   table?: readonly AgentFolders[];
   limits?: Partial<LoadsLimits>;
-  /** The environment, for the variables the table names (`CLAUDE_CONFIG_DIR`); none is read when absent. */
+  /** The environment, for `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME`; none is read when absent. */
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -141,6 +142,17 @@ export interface LoadsMemoryFile {
   bytes: number | null;
   link: string | null;
 }
+/**
+ * A memory path whose `*` part is one project's folder: the folder listed for this project, or why none is. Given only
+ * where the agent's projects folder is there.
+ */
+export interface LoadsMemoryNote {
+  /** The path in the table, as shown (`~/.claude/projects/*\/memory`). */
+  place: string;
+  /** This project's memory folder, as shown; null when none is listed. */
+  folder: string | null;
+  why: string;
+}
 export interface LoadsLink {
   folder: string;
   level: FolderLevel;
@@ -157,6 +169,8 @@ export interface AgentLoads {
   instructions: LoadsInstruction[];
   skills: LoadsSkill[];
   memory: LoadsMemoryFile[];
+  /** For a memory path with one folder per project: which folder is this project's, or why none is listed. */
+  memoryNotes: LoadsMemoryNote[];
   /** Folders on the way that are links, and so were not looked into. */
   links: LoadsLink[];
   /** Null when the table does not say where this agent reads hooks. */
@@ -252,6 +266,7 @@ interface Scan {
   cut: Set<string>;
   lists: Map<string, readonly LoadsEntry[] | null>;
   settings: Map<string, SettingsRead>;
+  env: Readonly<Record<string, string | undefined>>;
 }
 
 type Reached = { kind: 'folder' } | { kind: 'file'; bytes: number } | { kind: 'link'; at: string; target: string } | { kind: 'none' };
@@ -420,35 +435,61 @@ function skillsIn(s: Scan, level: FolderLevel, folder: string, links: LoadsLink[
   return out;
 }
 
-/** The folders a memory path with `*` parts names: each `*` one real folder, never a link. */
-function memoryRoots(s: Scan, level: FolderLevel, path: string, links: LoadsLink[]): string[] {
-  let current = [''];
-  for (const part of path.split('/')) {
-    const next: string[] = [];
-    for (const prefix of current) {
-      if (part !== '*') {
-        next.push(prefix === '' ? part : `${prefix}/${part}`);
-        continue;
-      }
-      const r = reach(s, level, prefix);
-      if (r.kind === 'link') addLink(links, level, r.at, r.target);
-      if (r.kind !== 'folder') continue;
-      for (const e of listCapped(s, level, prefix) ?? []) {
-        const rel = `${prefix}/${e.name}`;
-        if (e.kind === 'folder') next.push(rel);
-        else if (e.kind === 'link') addLink(links, level, rel, s.disk.link(abs(s, level, rel)) ?? '(unreadable link)');
-      }
-    }
-    current = next;
+/** What is at `<folder>/.git`, by lstat only. */
+function gitEntry(s: Scan, folder: string): GitEntry {
+  const st = s.disk.stat(join(folder, '.git'));
+  if (!st.ok) return st.missing ? 'none' : 'unknown';
+  return st.kind === 'folder' ? 'folder' : st.kind === 'file' ? 'file' : 'unknown';
+}
+
+/**
+ * The one folder a memory path with a `*` part names for this project, as a path below the home folder, or null.
+ * Never every folder: the `*` is one project's folder, and only this project's is listed (`src/hosts/claude-key.ts`).
+ * A row with no key rule lists nothing. A note says which folder, or why none, when the folder above the `*` is there.
+ */
+function keyedRoot(s: Scan, a: AgentFolders, place: MemoryPlace, notes: LoadsMemoryNote[]): string | null {
+  const parts = place.path.split('/');
+  const star = parts.indexOf('*');
+  const shownPlace = shown(place.level, place.path);
+  const note = (folder: string | null, why: string): void => {
+    if (!notes.some((n) => n.place === shownPlace)) notes.push({ place: shownPlace, folder, why });
+  };
+  if (place.projectKey?.rule !== 'claude-code' || place.level !== 'user' || star !== 2 || parts.length !== 4) {
+    if (reach(s, place.level, parts.slice(0, star).join('/')).kind === 'folder') note(null, `${a.name}'s documentation, as read, does not say how a project's folder there is named, so which one is this project's is not known`);
+    return null;
   }
-  return current;
+  const m = claudeMemoryKey({ startFolder: s.base.project, home: s.base.user, env: s.env, gitEntry: (f) => gitEntry(s, f) });
+  if (!m.ok && !isAbsolute(m.config)) {
+    note(null, `could not tell which is this project's: ${m.why}`);
+    return null;
+  }
+  const projectsHere = s.disk.stat(m.projects);
+  if (!projectsHere.ok || projectsHere.kind !== 'folder') return null;
+  if (!m.ok) {
+    note(null, `could not tell which is this project's: ${m.why}`);
+    return null;
+  }
+  const rel = relative(s.base.user, m.folder);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+    note(null, `the Claude Code config folder (CLAUDE_CONFIG_DIR, ${m.config}) is outside the home folder, which loads does not look in`);
+    return null;
+  }
+  const relPosix = rel.split(sep).join('/');
+  const why = m.from === 'pinned'
+    ? 'named by CLAUDE_CODE_PROJECT_DIR_NAME'
+    : m.from === 'repository'
+      ? `Claude Code keeps one memory per git repository, and this folder is in the git repository at ${m.repo ?? ''} (found by looking for .git, without running git)`
+      : 'Claude Code\'s folder for this project (no .git found here or above, so it is not in a git repository)';
+  note(shown('user', relPosix), why);
+  return relPosix;
 }
 
 /** Memory files by name and size, from folder entries and lstat only: no memory file is ever opened. */
-function memoryIn(s: Scan, place: MemoryPlace, links: LoadsLink[]): LoadsMemoryFile[] {
+function memoryIn(s: Scan, a: AgentFolders, place: MemoryPlace, links: LoadsLink[], notes: LoadsMemoryNote[]): LoadsMemoryFile[] {
   const out: LoadsMemoryFile[] = [];
   const level = place.level;
-  const roots = place.path.includes('*') ? memoryRoots(s, level, place.path, links) : [place.path];
+  const keyed = place.path.includes('*') ? keyedRoot(s, a, place, notes) : place.path;
+  const roots = keyed === null ? [] : [keyed];
   for (const root of roots) {
     const r = reach(s, level, root);
     if (r.kind === 'link') {
@@ -835,11 +876,12 @@ function accountFile(s: Scan, base: string, label: (rel: string) => string, rel:
  * Code's settings page); otherwise "may", or "could not tell" when such a file could not be read. Null when nothing
  * shows the agent is used here.
  */
-function accountSkillsOf(s: Scan, a: AgentFolders, env: Readonly<Record<string, string | undefined>>): LoadsAccountSkills | null {
+function accountSkillsOf(s: Scan, a: AgentFolders): LoadsAccountSkills | null {
   const t: AccountSkills | undefined = a.accountSkills;
   if (t === undefined) return null;
-  const moved = env[t.configDir.env];
-  if (moved === undefined && !present(s, t.configDir.home) && !t.usedWhen.some((u) => present(s, u))) return null;
+  // The same rule as the memory key (`src/hosts/claude-key.ts`): unset or empty is the home folder's, a relative value is not used.
+  const place = configFolder(s.base.user, s.env, t.configDir.env, t.configDir.home);
+  if (!place.moved && !present(s, t.configDir.home) && !t.usedWhen.some((u) => present(s, u))) return null;
   const files: AccountFile[] = [];
   let configDir: string | null = null;
   let noConfig: string | null = null;
@@ -848,14 +890,14 @@ function accountSkillsOf(s: Scan, a: AgentFolders, env: Readonly<Record<string, 
       files.push(accountFile(s, s.base.project, (r) => shown('project', r), f.path, t.key, f));
       continue;
     }
-    if (moved === undefined) {
+    if (!place.moved) {
       configDir = shown('user', t.configDir.home);
       files.push(accountFile(s, s.base.user, (r) => shown('user', r), `${t.configDir.home}/${f.path}`, t.key, f));
-    } else if (!isAbsolute(moved)) noConfig = `${t.configDir.env} is not an absolute path, so its settings were not read`;
+    } else if (!place.absolute) noConfig = `${t.configDir.env} is not a full path (${place.config}), so its settings were not read`;
     else {
-      configDir = moved;
-      const parent = dirname(moved);
-      const name = basename(moved);
+      configDir = place.config;
+      const parent = dirname(place.config);
+      const name = basename(place.config);
       files.push(accountFile(s, parent, (r) => join(parent, ...r.split('/')), name === '' ? f.path : `${name}/${f.path}`, t.key, f));
     }
   }
@@ -886,22 +928,23 @@ function agentLoads(s: Scan, a: AgentFolders, notRead: LoadsNotRead[]): AgentLoa
   const links: LoadsLink[] = [];
   const instructions = instructionsOf(s, a, notRead, links);
   const skills = [...a.projectSkills.flatMap((f) => skillsIn(s, 'project', f, links)), ...a.userSkills.flatMap((f) => skillsIn(s, 'user', f, links))];
-  const memory = a.memory.flatMap((m) => memoryIn(s, m, links));
+  const memoryNotes: LoadsMemoryNote[] = [];
+  const memory = a.memory.flatMap((m) => memoryIn(s, a, m, links, memoryNotes));
   const hooks = hooksOf(s, a, links);
   const mcp = mcpOf(s, a, links);
-  return { id: a.id, name: a.name, live: a.live, read: a.read, sources: a.sources, note: a.note ?? null, instructions, skills, memory, links, hooks, mcp, size: sizeOf(instructions, skills) };
+  return { id: a.id, name: a.name, live: a.live, read: a.read, sources: a.sources, note: a.note ?? null, instructions, skills, memory, memoryNotes, links, hooks, mcp, size: sizeOf(instructions, skills) };
 }
 
 const byText = <T>(key: (x: T) => string) => (x: T, y: T): number => (key(x) < key(y) ? -1 : key(x) > key(y) ? 1 : 0);
 
 export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsReport {
   const limits: LoadsLimits = { ...LOADS_LIMITS, ...input.limits };
-  const s: Scan = { disk, limits, base: { project: input.project, user: input.home }, unreadable: new Set(), cut: new Set(), lists: new Map(), settings: new Map() };
+  const s: Scan = { disk, limits, base: { project: input.project, user: input.home }, unreadable: new Set(), cut: new Set(), lists: new Map(), settings: new Map(), env: input.env ?? {} };
   const wanted = input.agents ?? [];
   const table = (input.table ?? AGENT_FOLDERS).filter((a) => wanted.length === 0 || wanted.includes(a.id));
   const notRead: LoadsNotRead[] = [];
   const agents = table.map((a) => agentLoads(s, a, notRead));
-  const accountSkills = table.map((a) => accountSkillsOf(s, a, input.env ?? {})).filter((x): x is LoadsAccountSkills => x !== null);
+  const accountSkills = table.map((a) => accountSkillsOf(s, a)).filter((x): x is LoadsAccountSkills => x !== null);
 
   const every = new Map<string, LoadsEveryProject>();
   const note = (path: string, kind: LoadsEveryProject['kind'], agent: string): void => {
@@ -1025,11 +1068,11 @@ function accountLines(x: LoadsAccountSkills, out: string[]): void {
 export function formatLoadsText(r: LoadsReport): string {
   const out: string[] = [];
   out.push("openmorals loads (Preview): what each coding agent would load here, from each agent's documentation.", `Project: ${r.project}`, `Home: ${r.home}`);
-  out.push('Only the project folder itself is read, not its parents. Memory files are listed by name and size and never opened. A link is shown and never followed. Nothing is written.');
+  out.push('Only the project folder itself is read, not its parents, except that a .git entry is looked for in each folder above it to find which Claude Code memory is this project\'s (git is not run). Memory files are listed by name and size and never opened. A link is shown and never followed. Nothing is written.');
   out.push(`Hooks are shown as events and counts, MCP servers by name: a hook's command and a server's command, arguments, environment and address are never shown. Sizes in tokens are estimates: one token for every ${r.estimate.bytesPerToken} bytes, a rule of thumb; no model was asked.`, '');
   for (const a of r.agents) {
     const settings = (a.hooks === null ? 0 : a.hooks.files.length + a.hooks.notCounted.length) + (a.mcp === null ? 0 : a.mcp.files.length);
-    const empty = a.instructions.length + a.skills.length + a.memory.length + a.links.length + settings === 0;
+    const empty = a.instructions.length + a.skills.length + a.memory.length + a.memoryNotes.length + a.links.length + settings === 0;
     out.push(`${a.id} (${a.name}): ${a.live ? 'checked in a live run' : 'not checked in a live run'}; documentation read ${a.read}${empty ? '; nothing found here' : ''}`);
     if (empty) continue;
     out.push(`  Sources: ${a.sources.join(' ')}`);
@@ -1050,6 +1093,7 @@ export function formatLoadsText(r: LoadsReport): string {
       out.push('  Memory (names and sizes only, never opened):');
       for (const m of a.memory) out.push(`    ${m.folder}/${m.name}  ${size(m.bytes, m.link)}`);
     }
+    for (const n of a.memoryNotes) out.push(n.folder !== null ? `  Memory folder: ${n.folder}: ${n.why}` : `  Memory not listed: ${n.place}: ${n.why}`);
     if (a.hooks !== null) hookLines(a.hooks, out);
     if (a.mcp !== null) mcpLines(a.mcp, out);
     if (a.links.length > 0) {
