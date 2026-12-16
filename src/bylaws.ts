@@ -198,10 +198,12 @@ guards:
   #   On by default, so it is not written out here. cross_project_reads: an
   #   agent's read of another project's Claude Code folder (its transcripts and
   #   memory under ~/.claude/projects/<key>/, and ~/.claude/history.jsonl, which
-  #   holds every project's prompts) asks. It takes ask, deny or allow; a
-  #   project file can only make it stricter. It is not a wall: it sees the
-  #   agent's own reads and searches, nothing else.
+  #   holds every project's prompts) asks. store_reads: an agent's read of the
+  #   OpenMorals store folder asks. Each takes ask, deny or allow; a project
+  #   file can only make them stricter. It is not a wall: it sees the agent's
+  #   own reads and searches, nothing else.
   #   cross_project_reads: ask
+  #   store_reads: ask
 
   # unknown-tools:
   #   On by default with decision ask, so it is not written out here. On Claude
@@ -692,11 +694,12 @@ function readLearn(o: Obj, b: Bylaws, base: Bylaws['guards']['learn'] | undefine
 
 function readReads(o: Obj, b: Bylaws, base: Bylaws['guards']['reads'] | undefined, e: Errors): void {
   const p = '.guards.reads';
-  checkKeys(o, ['cross_project_reads'], p, e);
+  checkKeys(o, ['cross_project_reads', 'store_reads'], p, e);
   const d = base ?? defaultReadsBylaws();
-  const out: ReadsBylaws = { cross_project_reads: d.cross_project_reads };
+  const out: ReadsBylaws = { cross_project_reads: d.cross_project_reads, store_reads: d.store_reads };
   if (o['cross_project_reads'] !== undefined) out.cross_project_reads = readDecision(o, 'cross_project_reads', p, d.cross_project_reads, e);
-  if (o['cross_project_reads'] !== undefined) b.guards.reads = out;
+  if (o['store_reads'] !== undefined) out.store_reads = readDecision(o, 'store_reads', p, d.store_reads, e);
+  if (o['cross_project_reads'] !== undefined || o['store_reads'] !== undefined) b.guards.reads = out;
 }
 
 function readStopGuard(o: Obj, b: Bylaws, e: Errors): void {

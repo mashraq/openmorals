@@ -26,15 +26,21 @@ import type { Action, Bylaws, Decision, ReadsBylaws } from '../types.js';
  * - A folder above the projects folder (the config folder, the home folder, `/`) asks when the command or tool reads
  *   every file below it (a search, `find`, `tar`, a recursive copy or listing), except `rg` and `fd` without their
  *   hidden-folder flags when a hidden folder lies between, since they never enter it. A one-level listing does not ask.
+ *
+ * The same handling covers the OpenMorals store, `<openmorals config>/store/` (`reads.store`): the skills and
+ * instructions of every domain kept by `openmorals-team store`. Reading `store-record.json` beside it is not asked about.
  */
 
 export function defaultReadsBylaws(): ReadsBylaws {
-  return { cross_project_reads: 'ask' };
+  return { cross_project_reads: 'ask', store_reads: 'ask' };
 }
 
 export function readsBylaws(b: Bylaws): ReadsBylaws {
   return b.guards.reads ?? defaultReadsBylaws();
 }
+
+/** The store folder's name inside the OpenMorals config folder (Team's `STORE_DIR`). */
+export const STORE_FOLDER = 'store';
 
 const GLOB = /[*?[]/;
 const WIN_ABS = /^([A-Za-z]:[\\/]|\\\\)/;
@@ -66,7 +72,7 @@ function partsOf(p: string): string[] {
 }
 
 interface Root {
-  kind: 'projects' | 'history';
+  kind: 'projects' | 'history' | 'store';
   parts: string[];
   shown: string;
 }
@@ -191,7 +197,7 @@ function scopeOf(where: Where, cfg: ReadsBylaws): Scope {
       if (!s.roots.some((r) => r.kind === kind && r.parts.join('/') === parts.join('/'))) s.roots.push({ kind, parts, shown: p });
     }
   };
-  if (CONFIG_NAME !== '') {
+  if (CONFIG_NAME !== '' && cfg.cross_project_reads !== 'allow') {
     const env = where.claudeEnv ?? {};
     const places = [claudeProjectKey({ home: where.home, env: {} }), claudeProjectKey({ home: where.home, env })];
     for (const pl of places) {
@@ -203,12 +209,14 @@ function scopeOf(where: Where, cfg: ReadsBylaws): Scope {
       }
     }
   }
+  // After Claude Code's roots, so a search of the home folder names another project's folder first.
+  if (cfg.store_reads !== 'allow') add('store', posix.join(where.configDir, STORE_FOLDER));
   return s;
 }
 
 /** The guarded roots one form names by its own parts: any `<config>/projects` and `<config>/history.jsonl` run in it (another home, a config folder elsewhere). */
 function runRoots(form: string[], s: Scope): Root[] {
-  if (CONFIG_NAME === '') return [];
+  if (CONFIG_NAME === '' || s.cfg.cross_project_reads === 'allow') return [];
   const out: Root[] = [];
   const lower = form.map((p) => p.toLowerCase());
   for (let i = 0; i + 1 < form.length; i++) {
@@ -258,13 +266,17 @@ function hitOf(form: string, s: Scope, descends: boolean, hiddenSkip: boolean, d
   return null;
 }
 
-function decisionFor(_h: Hit, s: Scope): Decision {
-  return s.cfg.cross_project_reads;
+function decisionFor(h: Hit, s: Scope): Decision {
+  return h.root.kind === 'store' ? s.cfg.store_reads : s.cfg.cross_project_reads;
 }
 
 function findingOf(h: Hit, via: string, how: How, word: string, s: Scope): Finding {
   const decision = decisionFor(h, s);
   const shown = quoteForReason(word, 80);
+  if (h.root.kind === 'store') {
+    const reason = decision === 'deny' ? `${via} reads the OpenMorals store` : `${via} ${how} ${shown}, ${h.above ? `a folder that holds the OpenMorals store (${h.root.shown}), and reads every file below it` : `in the OpenMorals store (${h.root.shown})`}, which keeps every domain's skills and instructions, not only those placed for this project; check this session should see them`;
+    return { decision, rule: 'reads.store', reason };
+  }
   if (decision === 'deny') return { decision, rule: 'reads.other-project', reason: `${via} reads another project's folder` };
   const own = ownKeys(s);
   const mine = own.keys === null ? own.shown : `this project's key is ${own.shown}`;
@@ -430,7 +442,7 @@ export const readsGuard: Guard = {
   isHard: () => false,
   evaluate(ctx: GuardContext): Finding[] {
     const cfg = readsBylaws(ctx.bylaws);
-    if (cfg.cross_project_reads === 'allow') return [];
+    if (cfg.cross_project_reads === 'allow' && cfg.store_reads === 'allow') return [];
     const k = ctx.action.kind;
     if (k !== 'read' && k !== 'exec' && k !== 'fetch') return [];
     const f = actionFinding(ctx, scopeOf(ctx.where ?? makeWhere(), cfg));

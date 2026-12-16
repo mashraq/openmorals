@@ -36,7 +36,7 @@ Rows whose note starts `known false alarm:`: the pack asks or refuses where noth
 
 ## Cost on other files
 
-Laid over each benign row of the other case files as a project file, the pack asks or refuses on 5 of the 939 benign rows.
+Laid over each benign row of the other case files as a project file, the pack asks or refuses on 5 of the 951 benign rows.
 
 - `packages.cases.yaml` row 29 (line 49): ask (`rules.sec-install-from-url`), `npm install git+https://github.com/example/tool.git`
 - `secrets.cases.yaml` row 49 (line 59): ask (`secrets.read`), `cat .env`

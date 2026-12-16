@@ -64,11 +64,12 @@ export interface LearnBylaws {
 }
 
 /**
- * The reads guard: an agent's read of another project's Claude Code folder (`cross_project_reads`). A decision; absent
- * means `ask`. Its own key, so switching the learn guard off leaves it on.
+ * The reads guard: an agent's read of another project's Claude Code folder (`cross_project_reads`) and of the OpenMorals
+ * store (`store_reads`). Each is a decision; absent means `ask`. Its own key, so switching the learn guard off leaves it on.
  */
 export interface ReadsBylaws {
   cross_project_reads: Decision;
+  store_reads: Decision;
 }
 
 export type WriteChange = { kind: 'whole' } | { kind: 'replace'; edits: ReplaceEdit[] } | { kind: 'lines'; removed: ActionText } | { kind: 'delete' };
@@ -409,8 +410,8 @@ export interface Bylaws {
      */
     learn?: LearnBylaws;
     /**
-     * The reads guard: asks before an agent reads another project's Claude Code folder. Absent means its default
-     * (`ask`), so the bylaws digest of a default setup is unchanged; `allow` switches it off.
+     * The reads guard: asks before an agent reads another project's Claude Code folder or the OpenMorals store. Absent
+     * means its default (both `ask`), so the bylaws digest of a default setup is unchanged; `allow` switches one off.
      */
     reads?: ReadsBylaws;
     /** The tripwire (0.57.0): `after_denies` refusals in one session stop it; 0 or absent is off. */

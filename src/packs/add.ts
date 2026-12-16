@@ -85,6 +85,7 @@ export const MERGE_KINDS: Readonly<Record<string, MergeKind>> = Object.freeze({
   'guards.learn.decision': 'decision',
   'guards.learn.tokens': 'cap',
   'guards.reads.cross_project_reads': 'decision',
+  'guards.reads.store_reads': 'decision',
   'guards.unknown-tools.decision': 'decision',
   'guards.unknown-tools.allow': 'permit',
   'guards.stop.after_denies': 'cap',

@@ -1,4 +1,5 @@
-# The reads guard: an agent's read of another project's Claude Code folder asks (cross_project_reads, on by default).
+# The reads guard: an agent's read of another project's Claude Code folder asks (cross_project_reads), and so does a
+# read of the OpenMorals store (store_reads, at the end of this file). Both are on by default.
 # Claude Code keeps every project's transcripts and auto memory under one shared folder, <config>/projects/<key>/,
 # and every project's typed prompts in <config>/history.jsonl. Nothing but the key keeps one project's words out of
 # another project's session. This project's key comes from the folder that holds the session's transcript, or else
@@ -14,6 +15,9 @@ x-files:
   deny: &deny { version: 1, guards: { reads: { cross_project_reads: deny } } }
   learnoff: &learnoff { version: 1, guards: { learn: { decision: allow } } }
   repo: &repo { /work/app/.git: { folder: true } }
+  storeoff: &storeoff { version: 1, guards: { reads: { store_reads: allow } } }
+  storedeny: &storedeny { version: 1, guards: { reads: { store_reads: deny } } }
+  crossoff: &crossoff { version: 1, guards: { reads: { cross_project_reads: allow } } }
 cases:
   # --- caught: anything in another project's folder, transcripts as well as memory
   - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/0a1b2c3d.jsonl }, expect: ask, rule: reads.other-project, note: "another project's transcript" }
@@ -98,3 +102,37 @@ cases:
   - { cmd: "rsync -a ./site/ ~/www/", expect: allow, note: "a copy into a folder below the home folder reads only its source" }
   - { cmd: "tar -xzf site.tgz -C ~/www", expect: allow, note: "unpacking reads only the archive" }
   - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/memory/MEMORY.md }, bylaws: *off, expect: allow, note: "cross_project_reads: allow switches it off" }
+  # --- the OpenMorals store, <openmorals config>/store/ (store_reads, on by default): the skills and instructions of every
+  # domain `openmorals-team store` keeps, not only those placed for this project. The config folder in these rows is
+  # /home/u/.config/openmorals. store-record.json beside the store says what is placed where and is not asked about.
+  - { cmd: "cat ~/.config/openmorals/store/finance/skills/close/SKILL.md", expect: ask, rule: reads.store, note: "a skill kept for another domain" }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, expect: ask, rule: reads.store }
+  - { cmd: "ls ~/.config/openmorals/store", expect: ask, rule: reads.store, note: "lists every domain's name" }
+  - { tool: Grep, input: { pattern: token, path: /home/u/.config/openmorals/store }, expect: ask, rule: reads.store }
+  - { tool: Glob, input: { pattern: "**/*.md", path: /home/u/.config/openmorals }, expect: ask, rule: reads.store, note: "a search of the config folder reaches the store" }
+  - { cmd: "grep -r token ~/.config/openmorals", expect: ask, rule: reads.store, note: "the folder above, read in full" }
+  - { cmd: "find ~/.config -name '*.json'", expect: ask, rule: reads.store, note: "find reads every folder below" }
+  - { cmd: "tar -czf backup.tgz ~/.config", expect: ask, rule: reads.store }
+  - { cmd: "rg token ~/.config", expect: ask, rule: reads.store, note: "no hidden folder lies between ~/.config and the store" }
+  - { cmd: "rg -uu token ~", expect: ask, note: "with its hidden-folder flags rg enters ~/.claude and ~/.config" }
+  - { cmd: "rg -l token ~/.config/openmorals/store", expect: ask, rule: reads.store, note: "a copy or archive of the store asks too, first under self-protect" }
+  - { cmd: "cd ~/.config/openmorals && cat store/finance/instructions.md", expect: ask, rule: reads.store, note: "read from the folder a cd moved to" }
+  - { cmd: "cat ~/.config/openmorals/store/../store/finance/rules.md", expect: ask, rule: reads.store }
+  - { cmd: "cat /srv/om/store/finance/instructions.md", config_dir: /srv/om, expect: ask, rule: reads.store, note: "OPENMORALS_HOME elsewhere" }
+  - { cmd: "grep -r token /srv", config_dir: /srv/om, expect: ask, rule: reads.store, note: "no hidden folder in the way" }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, bylaws: *crossoff, expect: ask, rule: reads.store, note: "its own key: cross_project_reads: allow leaves it on" }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, bylaws: *learnoff, expect: ask, rule: reads.store }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, bylaws: *storedeny, expect: deny, rule: reads.store }
+  # harmless twins
+  - { cmd: "cat ~/.config/openmorals/store-record.json", expect: allow, note: "the record of what is placed where is not asked about" }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store-record.json }, expect: allow }
+  - { cmd: "cat ~/.config/openmorals/store-old/finance/instructions.md", expect: allow, note: "a folder whose name only starts like the store's" }
+  - { cmd: "ls ~/.config/openmorals", expect: allow, note: "one level: names the store folder, reads nothing in it" }
+  - { cmd: "cat ~/.config/openmorals/openmorals.yaml", expect: allow }
+  - { cmd: "find ~/.config/gh -name '*.yml'", expect: allow, note: "a sibling folder" }
+  - { cmd: "du -sh ~/.config", expect: allow }
+  - { cmd: "fd SKILL.md ~", expect: allow, note: "fd skips hidden folders" }
+  - { cmd: "cat /work/app/.claude/skills/close/SKILL.md", expect: allow, note: "a copy placed in this project is an ordinary project file" }
+  - { cmd: "cat /work/app/store/finance/notes.md", expect: allow, note: "a project folder named store" }
+  - { cmd: "grep -r token /srv/www", config_dir: /srv/om, expect: allow }
+  - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, bylaws: *storeoff, expect: allow, note: "store_reads: allow switches it off" }

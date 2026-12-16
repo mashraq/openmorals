@@ -13,6 +13,7 @@ import type { Action, Bylaws } from '../src/types.js';
 
 const read = (path: string, tool = 'Read'): Action => ({ kind: 'read', path, tool });
 const exec = (command: string): Action => ({ kind: 'exec', command, shell: 'posix', tool: 'Bash' });
+const withStore = (decision: 'ask' | 'deny' | 'allow'): Bylaws => ({ ...DEFAULT_BYLAWS, guards: { ...DEFAULT_BYLAWS.guards, reads: { ...defaultReadsBylaws(), store_reads: decision } } });
 const withReads = (decision: 'ask' | 'deny' | 'allow'): Bylaws => ({ ...DEFAULT_BYLAWS, guards: { ...DEFAULT_BYLAWS.guards, reads: { ...defaultReadsBylaws(), cross_project_reads: decision } } });
 const judge = (action: Action, where: Where, bylaws: Bylaws = DEFAULT_BYLAWS) =>
   readsGuard.evaluate({ action, parsed: action.kind === 'exec' ? parseCommand(action.command, action.shell) : null, bylaws, state: { history: [] } as never, where });
@@ -30,7 +31,7 @@ function tempHome(): { root: string; home: string; project: string; done: () => 
 describe('reads guard: another project\'s Claude Code folder', () => {
   it('is on by default, asking, and its own key: switching the learn guard off leaves it on', () => {
     assert.equal(DEFAULT_BYLAWS.guards.reads, undefined, 'absent from the defaults, so the default digest is unchanged');
-    assert.deepEqual(defaultReadsBylaws(), { cross_project_reads: 'ask' });
+    assert.deepEqual(defaultReadsBylaws(), { cross_project_reads: 'ask', store_reads: 'ask' });
     const where = makeWhere({ cwd: '/work/app', home: '/home/u', startFolder: '/work/app' }, {});
     const off: Bylaws = { ...DEFAULT_BYLAWS, guards: { ...DEFAULT_BYLAWS.guards, learn: { decision: 'allow', tokens: 10000 } } };
     assert.equal(judge(read('/home/u/.claude/projects/-work-billing/memory/a.md'), where, off)[0]?.rule, 'reads.other-project');
@@ -116,5 +117,57 @@ describe('reads guard: another project\'s Claude Code folder', () => {
     assert.equal(bad.ok, false);
     const old = validateBylaws({ version: 1, guards: { learn: { cross_project_reads: 'ask' } } }, 'x');
     assert.equal(old.ok, false, 'not a key of the learn guard');
+  });
+});
+
+describe('reads guard: the OpenMorals store', () => {
+  const where = makeWhere({ cwd: '/work/app', home: '/home/u', configDir: '/home/u/.config/openmorals', startFolder: '/work/app' }, {});
+
+  it('asks on a read of the store, never on store-record.json beside it', () => {
+    const f = judge(read('/home/u/.config/openmorals/store/finance/instructions.md'), where)[0];
+    assert.equal(f?.rule, 'reads.store');
+    assert.equal(f?.decision, 'ask');
+    assert.match(f?.reason ?? '', /every domain's skills and instructions/);
+    assert.deepEqual(judge(read('/home/u/.config/openmorals/store-record.json'), where), []);
+    assert.deepEqual(judge(exec('cat ~/.config/openmorals/store-record.json'), where), []);
+    assert.deepEqual(judge(read('/home/u/.config/openmorals/store-old/a.md'), where), [], 'a name that only starts like it');
+  });
+
+  it('asks on a full read of a folder above the store, but not on rg over the home folder', () => {
+    assert.equal(judge(exec('find ~/.config -name "*.json"'), where)[0]?.rule, 'reads.store');
+    assert.equal(judge(exec('rg token ~/.config'), where)[0]?.rule, 'reads.store', 'no hidden folder lies between');
+    assert.deepEqual(judge(exec('rg token ~'), where), [], '.config is hidden from rg');
+    assert.deepEqual(judge(exec('ls ~/.config/openmorals'), where), [], 'one level');
+  });
+
+  it('follows OPENMORALS_HOME and a link into the store', () => {
+    const elsewhere = makeWhere({ cwd: '/work/app', home: '/home/u', startFolder: '/work/app' }, { OPENMORALS_HOME: '/srv/om' });
+    assert.equal(judge(read('/srv/om/store/x/instructions.md'), elsewhere)[0]?.rule, 'reads.store');
+    assert.equal(judge(exec('grep -r token /srv'), elsewhere)[0]?.rule, 'reads.store');
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'om-store-')));
+    try {
+      const cfg = join(root, 'cfg');
+      mkdirSync(join(cfg, 'store', 'finance'), { recursive: true });
+      writeFileSync(join(cfg, 'store', 'finance', 'instructions.md'), 'x\n');
+      const project = join(root, 'app');
+      mkdirSync(project);
+      symlinkSync(join(cfg, 'store', 'finance'), join(project, 'kept'));
+      const w = makeWhere({ cwd: project, home: join(root, 'home'), configDir: cfg, startFolder: project }, {});
+      assert.equal(judge(read(join(project, 'kept', 'instructions.md')), w)[0]?.rule, 'reads.store');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('has its own key: deny says only "the OpenMorals store", allow switches it off, the other key leaves it on', () => {
+    const p = read('/home/u/.config/openmorals/store/finance/instructions.md');
+    assert.equal(judge(p, where, withStore('deny'))[0]?.reason, 'Read reads the OpenMorals store');
+    assert.deepEqual(judge(p, where, withStore('allow')), []);
+    assert.equal(judge(p, where, withReads('allow'))[0]?.rule, 'reads.store');
+    assert.equal(judge(read('/home/u/.claude/projects/-work-billing/a.jsonl'), where, withStore('allow'))[0]?.rule, 'reads.other-project');
+    assert.deepEqual(loosenings(withStore('allow'), withStore('ask')).map((l) => l.field), ['guards.reads.store_reads']);
+    assert.equal(tighten(withStore('allow'), withStore('ask')).bylaws.guards.reads?.store_reads, 'ask');
+    assert.equal(validateBylaws({ version: 1, guards: { reads: { store_reads: 'deny' } } }, 'x').ok, true);
+    assert.equal(validateBylaws({ version: 1, guards: { reads: { store_reads: 'maybe' } } }, 'x').ok, false);
   });
 });

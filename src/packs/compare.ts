@@ -184,8 +184,9 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
   if (cg.reads !== undefined || bg.reads !== undefined) {
     const cr = cg.reads ?? defaultReadsBylaws();
     const br = bg.reads ?? defaultReadsBylaws();
-    const set = (): ReadsBylaws => (cg.reads = cg.reads ?? { cross_project_reads: cr.cross_project_reads });
+    const set = (): ReadsBylaws => (cg.reads = cg.reads ?? { cross_project_reads: cr.cross_project_reads, store_reads: cr.store_reads });
     dec('guards.reads.cross_project_reads', cr.cross_project_reads, br.cross_project_reads, (d) => (set().cross_project_reads = d));
+    dec('guards.reads.store_reads', cr.store_reads, br.store_reads, (d) => (set().store_reads = d));
   }
   const co = cg.outbound ?? (cg.outbound = defaultOutboundBylaws());
   const bo = bg.outbound ?? defaultOutboundBylaws();
