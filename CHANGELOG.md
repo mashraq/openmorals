@@ -2,7 +2,9 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.75.0 (2026-12-16)
+
+The guards now read a relative path from the folder the command runs in after a `cd` or a program's own folder option, and read the script a command runs for what it writes.
 
 ### The folder a command runs in, and the scripts it runs
 - **A relative path after a `cd` is read from where the `cd` went, for every guard.** Before, `cd ~/.config/openmorals/orders && cat rec.json >> approvals.jsonl`, and the same shape into the audit log, the store or the sessions folder, was judged from the session's folder and allowed. The command parser now follows the folder through a line once, for every guard: `cd`, `chdir`, `pushd`/`popd`, `Set-Location`, each read from the one before; a subshell's `cd`, a substitution's and one inside `sh -c` stay inside it, `eval "cd X"` moves the line; a `HOME` or `CDPATH` the line sets is followed; and a program's own option moves it alone (`git -C`, `make -C`, `npm --prefix`, `pnpm -C`, `yarn`/`bun --cwd`, `env -C`, `sudo -D`; more than 8 in one command make the folder unknown). A `cd` may fail, so the folders before it are judged too. In a protected folder, a word a writing command is given (`cp`, `mv`, `touch`, `tee`, `Set-Content` and the like) is read as a file there even when it is not there yet, so `cd ~/.config/openmorals/orders && cp forged.json new-order.json` and `cd ~/.config/openmorals && touch stop.json` ask. The self-protect, reads, learn, mcp-add, delete, document and replace guards and the record refusals read it; before, each followed `cd` its own way and none followed subshells, `env -C` or `sudo -D`, so `(cd X && a); b` no longer judges `b` from X.
