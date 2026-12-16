@@ -1,4 +1,4 @@
-import { validateBylaws } from '../bylaws.js';
+import { cloneBylaws, sealBylaws, validateBylaws } from '../bylaws.js';
 import { decideCall } from '../adapters/claude-code.js';
 import { classifyRow, rowOutcome, rowWrong } from '../diffclass/score.js';
 import { BUILTIN_GUARDS } from '../engine.js';
@@ -201,8 +201,11 @@ export function scoreCases(cases: EvalCases, opts: ScoreOptions = {}): ScoreResu
   const guards = opts.guards ?? BUILTIN_GUARDS;
   const reps = opts.repetitions ?? EVAL_REPETITIONS;
   if (!Number.isInteger(reps) || reps < 0) return { ok: false, error: 'repetitions must be a whole number' };
-  const base: BylawsLoad = opts.bylaws ?? validateBylaws(null, '<defaults>');
-  if (!base.ok) return { ok: false, error: `the bylaws ${base.source} are invalid: ${base.error}` };
+  const given: BylawsLoad = opts.bylaws ?? validateBylaws(null, '<defaults>');
+  if (!given.ok) return { ok: false, error: `the bylaws ${given.source} are invalid: ${given.error}` };
+  // A sealed copy of the policy, and each row's own policy sealed once it is read: decide() then judges row after row, and
+  // every repetition, with no copy per action. The caller's own object is left as it was given.
+  const base: BylawsLoad = { ...given, bylaws: sealBylaws(cloneBylaws(given.bylaws)) };
   const files = opts.guard === undefined ? cases.guardFiles : cases.guardFiles.filter((f) => f.guard === opts.guard);
   const inbound = opts.guard === undefined || opts.guard === 'inbound' ? cases.inbound : [];
   const dc = opts.guard === undefined || opts.guard === 'diff-class' ? cases.diffClass : [];
@@ -248,6 +251,7 @@ export function scoreCases(cases: EvalCases, opts: ScoreOptions = {}): ScoreResu
       const c = f.cases[i] as Case;
       const load = caseBylaws(c, `${f.file}[${i}]`, base);
       if (!load.ok) return { ok: false, error: `${f.file}[${i}] has invalid bylaws: ${load.error}` };
+      sealBylaws(load.bylaws);
       const t = tally(f.guard);
       t.files.add(f.file);
       t.rows++;
