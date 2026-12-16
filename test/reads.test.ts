@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { DEFAULT_BYLAWS, validateBylaws } from '../src/bylaws.js';
 import { makeWhere, type Where } from '../src/guard.js';
-import { defaultReadsBylaws, readsGuard } from '../src/guards/reads.js';
+import { braces, defaultReadsBylaws, readsGuard } from '../src/guards/reads.js';
 import { claudeKeyOf } from '../src/hosts/claude-key.js';
 import { loosenings, tighten } from '../src/packs/compare.js';
 import { parseCommand } from '../src/shell.js';
@@ -169,5 +169,73 @@ describe('reads guard: the OpenMorals store', () => {
     assert.equal(tighten(withStore('allow'), withStore('ask')).bylaws.guards.reads?.store_reads, 'ask');
     assert.equal(validateBylaws({ version: 1, guards: { reads: { store_reads: 'deny' } } }, 'x').ok, true);
     assert.equal(validateBylaws({ version: 1, guards: { reads: { store_reads: 'maybe' } } }, 'x').ok, false);
+  });
+});
+
+describe('reads guard: links, patterns, braces and variables (review fixes)', () => {
+  it('spends the link budget only on paths, and asks once it runs out', () => {
+    const t = tempHome();
+    try {
+      symlinkSync(join(t.home, '.claude', 'projects'), join(t.project, 'ctx'));
+      const where = makeWhere({ cwd: t.project, home: t.home, startFolder: t.project }, {});
+      const words = Array.from({ length: 300 }, (_, i) => `w${i}`).join(' ');
+      assert.equal(judge(exec(`cat ${words} ctx/-home-u-finance/memory/MEMORY.md`), where)[0]?.rule, 'reads.other-project', 'bare words do not spend it');
+      const paths = Array.from({ length: 600 }, (_, i) => `d/${i}`).join(' ');
+      const f = judge(exec(`cat ${paths} ctx/-home-u-finance/memory/MEMORY.md`), where)[0];
+      assert.equal(f?.decision, 'ask');
+      assert.match(f?.reason ?? '', /more paths than are checked for links/);
+      assert.equal(judge(exec(`cat ${paths} ctx/-home-u-finance/memory/MEMORY.md`), where, withReads('deny'))[0]?.decision, 'ask', 'never a refusal for what was not looked at');
+      assert.deepEqual(judge(exec(`cat ${words} src/a.ts`), where), [], 'many words and no link');
+    } finally {
+      t.done();
+    }
+  });
+
+  it('resolves the folder before a pattern, and a match that is a link', () => {
+    const t = tempHome();
+    try {
+      symlinkSync(join(t.home, '.claude', 'projects'), join(t.project, 'ctx'));
+      mkdirSync(join(t.project, 'docs'));
+      writeFileSync(join(t.project, 'docs', 'README.md'), 'x\n');
+      const where = makeWhere({ cwd: t.project, home: t.home, startFolder: t.project }, {});
+      assert.equal(judge(exec('cat ctx/*/memory/*'), where)[0]?.rule, 'reads.other-project');
+      assert.equal(judge(exec('cat */-home-u-finance/memory/MEMORY.md'), where)[0]?.rule, 'reads.other-project');
+      assert.deepEqual(judge(exec('cat */README.md'), where), []);
+    } finally {
+      t.done();
+    }
+  });
+
+  it('walks the folder of a search that follows links, and leaves one that does not alone', () => {
+    const t = tempHome();
+    try {
+      mkdirSync(join(t.project, 'deep', 'er'), { recursive: true });
+      symlinkSync(join(t.home, '.claude', 'projects', '-home-u-finance'), join(t.project, 'deep', 'er', 'x'));
+      const where = makeWhere({ cwd: t.project, home: t.home, startFolder: t.project }, {});
+      for (const c of ['grep -R token .', 'rg -L token', 'find -L . -name "*.md"', 'cp -rL . /tmp/out', 'tar -h -czf /tmp/a.tgz .', `grep -R token ${t.project}`]) {
+        const f = judge(exec(c), where)[0];
+        assert.equal(f?.rule, 'reads.other-project', c);
+        assert.match(f?.reason ?? '', /a link it follows/, c);
+      }
+      for (const c of ['grep -r token .', 'rg token', 'find . -name "*.md"', 'cp -r . /tmp/out', 'tar -czf /tmp/a.tgz .', 'grep -R token src']) assert.deepEqual(judge(exec(c), where), [], c);
+    } finally {
+      t.done();
+    }
+  });
+
+  it('expands braces, reads a sequence as a pattern, and leaves a JSON text alone', () => {
+    assert.deepEqual(braces('~/.claude/{projects,x}/a'), ['~/.claude/projects/a', '~/.claude/x/a']);
+    assert.deepEqual(braces('a{b,{c,d}}e'), ['abe', 'ace', 'ade']);
+    assert.deepEqual(braces('-work-{a..z}pp'), ['-work-*pp']);
+    assert.deepEqual(braces('{"a":"x/y","b":1}'), ['{"a":"x/y","b":1}']);
+    assert.deepEqual(braces('{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}'), ['***********'.slice(0, 7)], 'past the bound every group is a pattern');
+  });
+
+  it('reads $CLAUDE_CONFIG_DIR and an exported variable', () => {
+    const where = makeWhere({ cwd: '/work/app', home: '/home/u', startFolder: '/work/app' }, { CLAUDE_CONFIG_DIR: '/cfg' });
+    assert.equal(where.vars['claude_config_dir'], '/cfg');
+    assert.equal(judge(exec('cat $CLAUDE_CONFIG_DIR/history.jsonl'), where)[0]?.rule, 'reads.other-project');
+    assert.deepEqual(judge(exec('cat $CLAUDE_CONFIG_DIR/settings.json'), where), []);
+    assert.deepEqual(parseCommand('export D=/x; cat $D/y').commands.map((c) => [c.name, ...c.args]), [['export', 'D=/x'], ['cat', '/x/y']]);
   });
 });

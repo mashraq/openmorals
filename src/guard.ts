@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, openSync, readSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, opendirSync, openSync, readSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { configDir } from './paths.js';
@@ -96,6 +96,47 @@ export interface Where {
   claudeEnv?: Readonly<Record<string, string>>;
   /** The reads guard: what is at `<folder>/.git` (one lstat), to find the repository whose memory a session loads. */
   gitEntry?: (folder: string) => GitEntry;
+  /** The reads guard: whether an absolute path is itself a symbolic link (one lstat; a missing path is not). */
+  isLink?: (p: string) => boolean;
+  /**
+   * The reads guard: up to `max` entries of a folder, each a link, a folder or something else (one opendir, never
+   * follows a link); null when it is not a folder or cannot be read. More than `max` entries: `max + 1` are returned.
+   */
+  listDir?: (p: string, max: number) => DirEntry[] | null;
+}
+
+/** One entry of a folder, as `Where.listDir` gives it. */
+export interface DirEntry {
+  name: string;
+  kind: 'link' | 'dir' | 'other';
+}
+
+/** Whether a path is itself a symbolic link, by one lstat. */
+export function isLinkAt(p: string): boolean {
+  return statOf(p) === 'link';
+}
+
+/** Up to `max + 1` entries of a folder, by opendir; null when it cannot be read as a folder. */
+export function listDirAt(p: string, max: number): DirEntry[] | null {
+  let dir;
+  try {
+    dir = opendirSync(p);
+  } catch {
+    return null;
+  }
+  const out: DirEntry[] = [];
+  try {
+    for (let e = dir.readSync(); e !== null && out.length <= max; e = dir.readSync()) out.push({ name: e.name, kind: e.isSymbolicLink() ? 'link' : e.isDirectory() ? 'dir' : 'other' });
+  } catch {
+    // what was read so far
+  } finally {
+    try {
+      dir.closeSync();
+    } catch {
+      // already closed
+    }
+  }
+  return out;
 }
 
 /** What `Where.tail` found: as `FileProbe`, or the text of the file's last bytes; `cut` when the start was not read (the first, partial line is dropped). */
@@ -292,7 +333,13 @@ export function makeWhere(over: Partial<Where> = {}, env: NodeJS.ProcessEnv = pr
   const envHome = env === process.env ? undefined : platform === 'win32' ? (nonEmpty(env['USERPROFILE']) ?? nonEmpty(env['HOME'])) : nonEmpty(env['HOME']);
   const home = over.home ?? envHome ?? homedir();
   const cfg = over.configDir ?? configDir(env, platform, home);
+  const claudeEnv: Record<string, string> = { ...(over.claudeEnv ?? {}) };
+  if (over.claudeEnv === undefined) for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME']) if (nonEmpty(env[k]) !== undefined) claudeEnv[k] = env[k] as string;
   const vars: Record<string, string> = { home, userprofile: nonEmpty(env['USERPROFILE']) ?? home, openmorals_home: cfg };
+  // `$CLAUDE_CONFIG_DIR` in a command names Claude Code's config folder when the hook's environment sets it.
+  const claudeConfig = nonEmpty(claudeEnv['CLAUDE_CONFIG_DIR']);
+  if (claudeConfig !== undefined) vars['claude_config_dir'] = claudeConfig;
+
   vars['xdg_config_home'] = nonEmpty(env['XDG_CONFIG_HOME']) ?? join(home, '.config');
   vars['appdata'] = nonEmpty(env['APPDATA']) ?? join(home, 'AppData', 'Roaming');
   const localAppData = nonEmpty(env['LOCALAPPDATA']);
@@ -304,10 +351,10 @@ export function makeWhere(over: Partial<Where> = {}, env: NodeJS.ProcessEnv = pr
   if (over.order !== undefined) out.order = over.order;
   if (over.transcriptPath !== undefined) out.transcriptPath = over.transcriptPath;
   if (over.startFolder !== undefined) out.startFolder = over.startFolder;
-  const claudeEnv: Record<string, string> = { ...(over.claudeEnv ?? {}) };
-  if (over.claudeEnv === undefined) for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME']) if (nonEmpty(env[k]) !== undefined) claudeEnv[k] = env[k] as string;
   out.claudeEnv = claudeEnv;
   out.gitEntry = over.gitEntry ?? gitEntryAt;
+  out.isLink = over.isLink ?? (over.realpath === undefined ? isLinkAt : () => false);
+  out.listDir = over.listDir ?? (over.realpath === undefined ? listDirAt : () => null);
   // A caller that fakes the disk (`readFile`) and gives no tail reader gets none: the hold then reads through `readFile`.
   const tail = over.tail ?? (over.readFile === undefined ? tailFile : undefined);
   if (tail !== undefined) out.tail = tail;

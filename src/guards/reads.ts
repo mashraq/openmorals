@@ -45,8 +45,17 @@ export const STORE_FOLDER = 'store';
 const GLOB = /[*?[]/;
 const WIN_ABS = /^([A-Za-z]:[\\/]|\\\\)/;
 const VAR = /\$env:([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g;
-/** Link resolutions one decision may spend; past it words are judged as written. */
-const MAX_LINKS = 256;
+/**
+ * Bounds on what one decision may look at on disk. Only a word that names a path (it holds a slash, or is `.` or `..`)
+ * spends a link resolution; a bare word spends one lstat, and a resolution only when it is a link. A folder listed to
+ * expand a pattern or to follow the links a search follows spends its entries. When a bound runs out before every word
+ * was looked at, the decision asks (`unchecked`), since a word not looked at may lead anywhere.
+ */
+const MAX_LINKS = 512;
+const MAX_LOOKS = 4096;
+const MAX_WALK = 20000;
+/** Alternatives one word's braces may give; past it each brace group is read as a pattern. */
+const MAX_BRACES = 64;
 
 /** The config folder and projects folder names, from the folder table's keyed memory row (`.claude/projects/*\/memory`). */
 const CLAUDE_ROW = AGENT_FOLDERS.find((a) => a.memory.some((m) => m.projectKey?.rule === 'claude-code'));
@@ -87,7 +96,12 @@ interface Scope {
   fold: boolean;
   roots: Root[];
   cfg: ReadsBylaws;
-  links: { left: number };
+  /** Link resolutions, lstats of bare words and folder entries this decision may still spend. */
+  left: { links: number; looks: number; walk: number };
+  /** Resolved paths, by the path as given. */
+  real: Map<string, string>;
+  /** Why a word could not be looked at in full, when a bound ran out. */
+  unchecked: string | null;
   own: Own | null;
 }
 
@@ -100,15 +114,180 @@ function stripQuotes(s: string): string {
   return s.replace(/^["']+|["']+$/g, '');
 }
 
-/** The forms a word may name: as written, expanded, made absolute from `base`, and resolved through links. */
-function formsOf(word: string, base: string, s: Scope): string[] {
+/**
+ * A word's brace expansion, as a POSIX shell does it: `a{b,c}d` is `abd` and `acd`, and a sequence (`{a..z}`) is read
+ * as a pattern. Only a word with no space, quote or colon past a drive letter is expanded (a JSON text is not a path);
+ * past `MAX_BRACES` alternatives every brace group is read as a pattern.
+ */
+export function braces(word: string): string[] {
+  if (!word.includes('{') || !/^(?:[A-Za-z]:)?[^\s"'`:]*$/.test(word)) return [word];
+  const out: string[] = [];
+  const go = (x: string): void => {
+    if (out.length > MAX_BRACES) return;
+    for (let i = x.indexOf('{'); i !== -1; i = x.indexOf('{', i + 1)) {
+      let depth = 0;
+      let j = i;
+      const commas: number[] = [];
+      for (; j < x.length; j++) {
+        const ch = x[j];
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) break;
+        } else if (ch === ',' && depth === 1) commas.push(j);
+      }
+      if (j >= x.length) break;
+      const head = x.slice(0, i);
+      const tail = x.slice(j + 1);
+      if (commas.length > 0) {
+        let from = i + 1;
+        for (const c of [...commas, j]) {
+          go(`${head}${x.slice(from, c)}${tail}`);
+          from = c + 1;
+        }
+        return;
+      }
+      if (/^[^{}]*\.\.[^{}]*$/.test(x.slice(i + 1, j))) return go(`${head}*${tail}`);
+    }
+    out.push(x);
+  };
+  go(word);
+  if (out.length <= MAX_BRACES) return out;
+  let w = word;
+  for (let prev = ''; prev !== w; ) {
+    prev = w;
+    w = w.replace(/\{[^{}]*\}/g, '*');
+  }
+  return [w];
+}
+
+/** A word that names a path: it holds a slash, or is `.` or `..`. */
+function pathLike(ex: string): boolean {
+  return /[\\/]/.test(ex) || ex === '.' || ex === '..';
+}
+
+/** A path resolved through links, spending one resolution (none when it was resolved before); as given when none is left. */
+function realOf(p: string, s: Scope, free = false): string {
+  const known = s.real.get(p);
+  if (known !== undefined) return known;
+  if (!free) {
+    if (s.left.links <= 0) {
+      s.unchecked = `names more paths than are checked for links (${MAX_LINKS})`;
+      return p;
+    }
+    s.left.links--;
+  }
+  const r = s.where.realpath(p);
+  s.real.set(p, r);
+  return r;
+}
+
+function joinFor(win: boolean, ...parts: string[]): string {
+  return win ? win32.join(...parts) : posix.join(...parts);
+}
+
+/**
+ * The paths a pattern may reach through links: the folder before its first pattern part resolved, and each match of a
+ * pattern part that is a link (or holds one in the plain parts after it), resolved. Folders are listed within the
+ * walk bound; a `**` part stops the listing, since `relate` reads it as every depth.
+ */
+function globForms(abs: string, win: boolean, dotGlob: boolean, s: Scope): string[] {
+  const out: string[] = [];
+  const parts = abs.replace(/\\/g, '/').split('/');
+  const first = parts.findIndex((p) => GLOB.test(p));
+  if (first <= 0) return out;
+  const prefix = parts.slice(0, first).join('/') || '/';
+  const realPrefix = realOf(prefix, s);
+  if (realPrefix !== prefix) out.push(`${realPrefix}/${parts.slice(first).join('/')}`);
+  const frontier: { dir: string; at: number }[] = [{ dir: realPrefix, at: first }];
+  while (frontier.length > 0) {
+    const { dir, at } = frontier.shift() as { dir: string; at: number };
+    const part = parts[at] as string;
+    if (part === '**') continue;
+    if (!GLOB.test(part)) {
+      if (at + 1 < parts.length) frontier.push({ dir: joinFor(win, dir, part), at: at + 1 });
+      continue;
+    }
+    const list = listOf(dir, s);
+    if (list === null) continue;
+    const more = parts.slice(at + 1);
+    const glob = more.some((p) => GLOB.test(p));
+    for (const e of list) {
+      if (!partMatches(part, e.name, dotGlob)) continue;
+      const child = joinFor(win, dir, e.name);
+      if (e.kind === 'link') {
+        const r = realOf(child, s);
+        // The shell gives a match only when the whole path is there.
+        if (more.length === 0 || glob) out.push(more.length === 0 ? r : `${r}/${more.join('/')}`);
+        else if (s.where.exists(joinFor(win, r, ...more))) out.push(`${r}/${more.join('/')}`);
+        if (glob) frontier.push({ dir: r, at: at + 1 });
+        continue;
+      }
+      if (more.length === 0) continue;
+      if (glob) {
+        if (e.kind === 'dir') frontier.push({ dir: child, at: at + 1 });
+        continue;
+      }
+      // Plain parts after the last pattern part: one lstat each, a resolution only where one is a link.
+      let at2 = child;
+      for (const m of more) {
+        at2 = joinFor(win, at2, m);
+        if (!lookIsLink(at2, s)) continue;
+        const full = joinFor(win, child, ...more);
+        if (s.where.exists(full)) out.push(realOf(full, s));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** One lstat of a path, within the bound; past it the word counts as unchecked. */
+function lookIsLink(p: string, s: Scope): boolean {
+  if (s.real.has(p)) return s.real.get(p) !== p;
+  if (s.left.looks <= 0) {
+    s.unchecked = `names more words than are checked for links (${MAX_LOOKS})`;
+    return false;
+  }
+  s.left.looks--;
+  return s.where.isLink?.(p) ?? false;
+}
+
+/** A folder's entries within the walk bound; null when it is not a folder. */
+function listOf(dir: string, s: Scope): { name: string; kind: 'link' | 'dir' | 'other' }[] | null {
+  if (s.left.walk <= 0) {
+    s.unchecked = `reaches more files than are checked for links (${MAX_WALK})`;
+    return null;
+  }
+  const list = s.where.listDir?.(dir, s.left.walk) ?? null;
+  if (list === null) return null;
+  s.left.walk -= list.length + 1;
+  if (s.left.walk < 0) s.unchecked = `reaches more files than are checked for links (${MAX_WALK})`;
+  return list;
+}
+
+/** The forms a word may name: as written, with braces expanded, expanded, made absolute from `base`, and resolved through links. */
+function formsOf(word: string, base: string, s: Scope, dotGlob = false, whole = true): string[] {
   const raw = stripQuotes(word);
   if (raw === '' || raw.length > 4096 || /[\r\n\0]/.test(raw) || raw.includes('://')) return [];
-  const ex = expand(raw, s.where);
-  const win = isWin(ex) || isWin(base);
-  const abs = isWin(ex) || isAbsolute(ex) ? ex : win ? win32.resolve(base, ex) : resolve(base, ex);
-  const out = new Set<string>([canon(abs, s.fold || win)]);
-  if (!win && !GLOB.test(abs) && s.links.left-- > 0) out.add(canon(s.where.realpath(abs), s.fold));
+  const out = new Set<string>();
+  for (const one of braces(raw)) {
+    const ex = expand(one, s.where);
+    const win = isWin(ex) || isWin(base);
+    const fold = s.fold || win;
+    const abs = isWin(ex) || isAbsolute(ex) ? ex : win ? win32.resolve(base, ex) : resolve(base, ex);
+    out.add(canon(abs, fold));
+    if (GLOB.test(abs)) {
+      for (const g of globForms(abs, win, dotGlob, s)) out.add(canon(g, fold));
+    } else if (pathLike(ex) || isWin(ex) || isAbsolute(ex)) {
+      out.add(canon(realOf(abs, s), fold));
+    } else {
+      // A bare name: the folder it is in, resolved once, and the name itself only when it is a link.
+      const realBase = realOf(base, s);
+      if (realBase !== base) out.add(canon(joinFor(win, realBase, ex), fold));
+      if (whole && lookIsLink(abs, s)) out.add(canon(realOf(abs, s), fold));
+    }
+  }
   return [...out];
 }
 
@@ -171,12 +350,13 @@ function ownKeys(s: Scope): Own {
       let from = start !== undefined && (pk.from !== 'transcript' || claudeKeyOf(start) === pk.key) ? start : undefined;
       if (from === undefined && pk.from === 'transcript') {
         // The start folder is the working folder or one above it whose key is the transcript's; a cd elsewhere matches none.
-        for (let at = w.cwd; ; at = posix.dirname(at)) {
+        const up = isWin(w.cwd) ? win32.dirname : posix.dirname;
+        for (let at = w.cwd; ; at = up(at)) {
           if (claudeKeyOf(at) === pk.key) {
             from = at;
             break;
           }
-          if (posix.dirname(at) === at) break;
+          if (up(at) === at) break;
         }
       }
       const mk = claudeMemoryKey({ startFolder: from ?? null, home: w.home, env, gitEntry: w.gitEntry ?? (() => 'unknown') });
@@ -190,7 +370,7 @@ function ownKeys(s: Scope): Own {
 
 function scopeOf(where: Where, cfg: ReadsBylaws): Scope {
   const fold = process.platform === 'win32' || process.platform === 'darwin';
-  const s: Scope = { where, fold, roots: [], cfg, links: { left: MAX_LINKS }, own: null };
+  const s: Scope = { where, fold, roots: [], cfg, left: { links: MAX_LINKS, looks: MAX_LOOKS, walk: MAX_WALK }, real: new Map<string, string>(), unchecked: null, own: null };
   const add = (kind: Root['kind'], p: string): void => {
     for (const q of new Set([p, where.realpath(p)])) {
       const parts = partsOf(canon(q, fold));
@@ -214,7 +394,7 @@ function scopeOf(where: Where, cfg: ReadsBylaws): Scope {
   return s;
 }
 
-/** The guarded roots one form names by its own parts: any `<config>/projects` and `<config>/history.jsonl` run in it (another home, a config folder elsewhere). */
+/** The guarded roots one form names by its own parts: every `<config>/projects` and `<config>/history.jsonl` run in it (another home, a config folder elsewhere). */
 function runRoots(form: string[], s: Scope): Root[] {
   if (CONFIG_NAME === '' || s.cfg.cross_project_reads === 'allow') return [];
   const out: Root[] = [];
@@ -241,17 +421,20 @@ interface Hit {
 }
 
 /**
- * What one form reaches. `descends`: the reader reads every file below a folder it is given (a search, a recursive copy).
- * `hiddenSkip`: it does not enter hidden folders (`rg`, `fd` without their flags).
+ * What one form reaches. `depth`: how many levels below a folder it is given the reader reads (0: none; Infinity: every
+ * file, as a search or a recursive copy does; a number: the names down to that level, as `du -d` or `tree -L` do).
+ * A folder above a guarded folder counts when the reader reads every file below it, or lists the names of the guarded
+ * folder's entries (other projects' keys, the store's domains). `hiddenSkip`: it does not enter hidden folders.
  */
-function hitOf(form: string, s: Scope, descends: boolean, hiddenSkip: boolean, dotGlob: boolean): Hit | null {
+function hitOf(form: string, s: Scope, depth: number, hiddenSkip: boolean, dotGlob: boolean): Hit | null {
   const parts = partsOf(form);
   const roots = [...s.roots, ...runRoots(parts, s)];
   for (const root of roots) {
     const r = relate(parts, root.parts, dotGlob);
     if (r === null) continue;
     if (r.how === 'above') {
-      if (!descends || (hiddenSkip && r.hidden)) continue;
+      if (depth <= 0 || (hiddenSkip && r.hidden)) continue;
+      if (depth !== Infinity && (root.kind === 'history' || root.parts.length - parts.length + 1 > depth)) continue;
       return { root, key: null, pattern: false, above: true };
     }
     if (root.kind !== 'projects' || r.how === 'equal') return { root, key: null, pattern: false, above: false };
@@ -270,11 +453,12 @@ function decisionFor(h: Hit, s: Scope): Decision {
   return h.root.kind === 'store' ? s.cfg.store_reads : s.cfg.cross_project_reads;
 }
 
-function findingOf(h: Hit, via: string, how: How, word: string, s: Scope): Finding {
+function findingOf(h: Hit, via: string, how: How, word: string, s: Scope, link = false): Finding {
   const decision = decisionFor(h, s);
-  const shown = quoteForReason(word, 80);
+  const shown = link ? `${quoteForReason(word, 80)}, a link it follows` : quoteForReason(word, 80);
+  const below = how === 'lists' ? 'and lists the names in it' : 'and reads every file below it';
   if (h.root.kind === 'store') {
-    const reason = decision === 'deny' ? `${via} reads the OpenMorals store` : `${via} ${how} ${shown}, ${h.above ? `a folder that holds the OpenMorals store (${h.root.shown}), and reads every file below it` : `in the OpenMorals store (${h.root.shown})`}, which keeps every domain's skills and instructions, not only those placed for this project; check this session should see them`;
+    const reason = decision === 'deny' ? `${via} reads the OpenMorals store` : `${via} ${how} ${shown}, ${h.above ? `a folder that holds the OpenMorals store (${h.root.shown}), ${below}` : `in the OpenMorals store (${h.root.shown})`}, which keeps every domain's skills and instructions, not only those placed for this project; check this session should see them`;
     return { decision, rule: 'reads.store', reason };
   }
   if (decision === 'deny') return { decision, rule: 'reads.other-project', reason: `${via} reads another project's folder` };
@@ -282,7 +466,7 @@ function findingOf(h: Hit, via: string, how: How, word: string, s: Scope): Findi
   const mine = own.keys === null ? own.shown : `this project's key is ${own.shown}`;
   let what: string;
   if (h.root.kind === 'history') what = `Claude Code's prompt history, which holds the prompts typed in every project`;
-  else if (h.above) what = `a folder that holds every project's Claude Code folder (${h.root.shown}), and reads every file below it`;
+  else if (h.above) what = `a folder that holds every project's Claude Code folder (${h.root.shown}), ${below}`;
   else if (h.key === null) what = `the folder that holds every project's Claude Code folder, so it reaches other projects' transcripts and memory`;
   else if (h.pattern) what = `with a pattern in place of the project key (${quoteForReason(h.key, 40)}), which matches other projects' Claude Code folders`;
   else what = `in the Claude Code folder of another project (${quoteForReason(h.key, 60)}), which holds its transcripts and memory`;
@@ -307,8 +491,8 @@ function readFinding(path: string, tool: string, s: Scope): Finding | null {
   }
   if (word === '') word = '.';
   const how: How = search ? 'searches' : LIST_TOOLS.has(t) || GLOB_TOOLS.has(t) ? 'lists' : 'reads';
-  for (const f of formsOf(word, s.where.cwd, s)) {
-    const h = hitOf(f, s, search, false, true);
+  for (const f of formsOf(word, s.where.cwd, s, true)) {
+    const h = hitOf(f, s, search ? Infinity : 0, false, true);
     if (h !== null && decisionFor(h, s) !== 'allow') return findingOf(h, tool, how, path, s);
   }
   return null;
@@ -326,15 +510,129 @@ function hasShort(args: readonly string[], letters: RegExp): boolean {
   return args.some((a) => /^-[A-Za-z.]+$/.test(a) && letters.test(a.slice(1)));
 }
 
-/** Whether a command reads every file below a folder it names. */
-function descends(name: string, args: readonly string[]): boolean {
+/** A depth limit given as `-d N`, `-dN`, `--max-depth=N`, `--max-depth N`, `-L N` and the like; null when none. */
+function depthLimit(args: readonly string[], short: string, long: string): number | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    const next = args[i + 1] ?? '';
+    if ((a === short || a === long) && /^\d+$/.test(next)) return Number(next);
+    if (a.startsWith(`${long}=`) && /^\d+$/.test(a.slice(long.length + 1))) return Number(a.slice(long.length + 1));
+    if (a.startsWith(short) && a.length > short.length && /^\d+$/.test(a.slice(short.length))) return Number(a.slice(short.length));
+  }
+  return null;
+}
+
+/** `git grep` outside a repository's tracked files (`--no-index`): a search of every file below. */
+function gitGrepsAll(name: string, args: readonly string[]): boolean {
+  if (name !== 'git') return false;
+  let i = 0;
+  while (i < args.length && (args[i] as string).startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(args[i] as string) ? 2 : 1;
+  return args[i] === 'grep' && args.includes('--no-index');
+}
+
+/**
+ * How many levels below a folder it names a command reads: Infinity when it reads every file below (a search, a
+ * recursive copy or listing), a number for a listing with a depth limit (`du -d`, `tree -L`), 0 when it reads none.
+ */
+function depthOf(name: string, args: readonly string[]): number {
   const lower = args.map((a) => a.toLowerCase());
-  if (ALWAYS_DESCEND.has(name)) return true;
-  if (name === 'du') return !hasShort(args, /s/) && !lower.some((a) => a === '--summarize' || /^--max-depth=0$/.test(a) || a === '-d0');
-  if (GREPS.has(name)) return hasShort(args, /[rR]/) || lower.some((a) => a === '--recursive' || a === '--dereference-recursive' || a === '/s' || a.startsWith('--directories=recurse')) || (args.includes('-d') && args[args.indexOf('-d') + 1] === 'recurse');
-  if (LISTERS.has(name)) return hasShort(args, /R/) || lower.some((a) => a === '--recursive' || a === '-recurse' || a === '/s' || a === '--tree');
-  if (COPIERS.has(name)) return hasShort(args, /[rRa]/) || lower.some((a) => a === '--recursive' || a === '--archive' || a === '-recurse' || a === '/s');
+  if (name === 'tree') return depthLimit(args, '-L', '--level') ?? Infinity;
+  if (ALWAYS_DESCEND.has(name)) return Infinity;
+  if (gitGrepsAll(name, args)) return Infinity;
+  if (name === 'du') {
+    if (hasShort(args, /s/) || lower.includes('--summarize')) return 0;
+    return depthLimit(args, '-d', '--max-depth') ?? Infinity;
+  }
+  if (GREPS.has(name)) return hasShort(args, /[rR]/) || lower.some((a) => a === '--recursive' || a === '--dereference-recursive' || a === '/s' || a.startsWith('--directories=recurse')) || (args.includes('-d') && args[args.indexOf('-d') + 1] === 'recurse') ? Infinity : 0;
+  if (LISTERS.has(name)) return hasShort(args, /R/) || lower.some((a) => a === '--recursive' || a === '-recurse' || a === '/s' || a === '--tree') ? Infinity : 0;
+  if (COPIERS.has(name)) return hasShort(args, /[rRa]/) || lower.some((a) => a === '--recursive' || a === '--archive' || a === '-recurse' || a === '/s') ? Infinity : 0;
+  return 0;
+}
+
+/** Listers that leave out hidden folders unless told (`-a`, `-A`, `--all`). */
+const LS_LIKE: ReadonlySet<string> = new Set(['ls', 'gls', 'exa', 'eza', 'lsd']);
+
+/** Whether a command that reads below a folder leaves hidden folders out: rg and fd without their flags, ls and tree without -a. */
+function skipsHidden(name: string, args: readonly string[]): boolean {
+  if (HIDDEN_SKIPPERS.has(name)) return !entersHidden(name, args);
+  if (LS_LIKE.has(name)) return !hasShort(args, /[aA]/) && !args.some((a) => a === '--all' || a === '--almost-all');
+  if (name === 'tree') return !hasShort(args, /a/);
   return false;
+}
+
+/**
+ * Whether a command that reads below a folder follows the links it finds there: `grep -R`, `rg -L`, `fd -L`, `find -L`,
+ * `cp -L`, `tar -h`, `rsync -L`, `du -L`, `ls -L`, `tree -l`, `ag -f`, `ack --follow`, and `zip` unless told not to.
+ */
+function followsLinks(name: string, args: readonly string[]): boolean {
+  const lower = args.map((a) => a.toLowerCase());
+  const has = (...xs: string[]): boolean => xs.some((x) => lower.includes(x));
+  if (GREPS.has(name)) return hasShort(args, /R/) || has('--dereference-recursive');
+  if (name === 'rg' || name === 'fd' || name === 'fdfind') return hasShort(args, /L/) || has('--follow');
+  if (name === 'ag') return hasShort(args, /f/) || has('--follow');
+  if (name === 'ack') return has('--follow');
+  if (name === 'find' || name === 'gfind') return args.includes('-L') || args.includes('-follow');
+  if (name === 'cp' || name === 'gcp') return hasShort(args, /L/) || has('--dereference');
+  if (TARS.has(name)) return hasShort(args, /h/) || has('--dereference') || (/^[A-Za-z]+$/.test(args[0] ?? '') && (args[0] ?? '').includes('h')) || (name === 'bsdtar' && hasShort(args, /L/));
+  if (name === 'rsync') return hasShort(args, /[Lk]/) || has('--copy-links', '--copy-unsafe-links', '--copy-dirlinks');
+  if (name === 'du') return hasShort(args, /L/) || has('--dereference');
+  if (LS_LIKE.has(name)) return hasShort(args, /L/) || has('--dereference');
+  if (name === 'tree') return hasShort(args, /l/);
+  if (name === 'zip') return !hasShort(args, /y/) && !has('--symlinks');
+  if (name === 'robocopy') return !has('/sl', '/xj');
+  if (name === 'xcopy') return true;
+  return false;
+}
+
+/** The folders a command names to read below, for following links: its arguments but the pattern of a search; none named, its folder. */
+function walkStarts(name: string, args: readonly string[], into: string | null): string[] {
+  const pos: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a.startsWith('-') && a !== '-') continue;
+    if (a === into) continue;
+    pos.push(a);
+  }
+  const searches = GREPS.has(name) || name === 'rg' || name === 'ag' || name === 'ack' || name === 'git';
+  const patternGiven = args.some((a) => a === '-e' || a === '-f' || a.startsWith('--regexp') || a.startsWith('--file'));
+  if (name === 'git') pos.splice(0, pos.indexOf('grep') + 1);
+  if (searches && !patternGiven) pos.shift();
+  return pos;
+}
+
+/**
+ * The first guarded folder a link-following reader reaches through a link below one of its folders: a walk of each
+ * folder (and of each linked folder it reaches), within the walk bound, resolving each link it meets. `null` when none.
+ */
+function linkWalk(starts: readonly string[], base: string, s: Scope, hiddenSkip: boolean, dotGlob: boolean): { hit: Hit; link: string } | null {
+  const queue: string[] = [];
+  const seen = new Set<string>();
+  for (const st of starts) {
+    for (const f of formsOf(st, base, s, dotGlob)) {
+      if (!GLOB.test(f)) queue.push(f);
+    }
+  }
+  if (starts.length === 0) queue.push(canon(realOf(base, s), s.fold || isWin(base)));
+  while (queue.length > 0 && s.unchecked === null) {
+    const dir = queue.shift() as string;
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    const list = listOf(dir, s);
+    if (list === null) continue;
+    for (const e of list) {
+      if (hiddenSkip && e.name.startsWith('.')) continue;
+      const child = `${dir === '/' ? '' : dir}/${e.name}`;
+      if (e.kind === 'dir') queue.push(child);
+      else if (e.kind === 'link') {
+        s.left.walk -= 4;
+        const r = canon(realOf(child, s, true), s.fold || isWin(child));
+        const h = hitOf(r, s, Infinity, hiddenSkip, dotGlob);
+        if (h !== null && decisionFor(h, s) !== 'allow') return { hit: h, link: child };
+        queue.push(r);
+      }
+    }
+  }
+  return null;
 }
 
 const TARS: ReadonlySet<string> = new Set(['tar', 'bsdtar', 'gtar']);
@@ -383,8 +681,12 @@ function cdTarget(c: SimpleCommand, base: string, s: Scope): string | null {
   return isWin(base) ? win32.resolve(base, ex) : resolve(base, ex);
 }
 
+/** `shopt -s dotglob` (bash) or `setopt globdots` (zsh) earlier in the line: a pattern then matches hidden names. */
+const DOTGLOB = /\bshopt\s+(?:-\w+\s+)*-s\b[^;&|\n]*\bdotglob\b|\bsetopt\b[^;&|\n]*\bglob_?dots\b|\bGLOBIGNORE=/i;
+
 function execFinding(ctx: GuardContext, s: Scope): Finding | null {
   if (ctx.parsed === null) return null;
+  const dotGlob = ctx.action.kind === 'exec' && DOTGLOB.test(ctx.action.command);
   let base = s.where.cwd;
   for (const c of ctx.parsed.commands) {
     const name = cmdName(c.name);
@@ -393,10 +695,11 @@ function execFinding(ctx: GuardContext, s: Scope): Finding | null {
       if (to !== null) base = to;
       continue;
     }
-    const down = descends(name, c.args) && !unpacks(name, c.args);
+    const depth = unpacks(name, c.args) ? 0 : depthOf(name, c.args);
+    const down = depth === Infinity;
     // A copy's destination is written, not read: it counts only when it is in a guarded folder, never as a folder above one.
     const into = intoWord(name, c.args);
-    const skipHidden = HIDDEN_SKIPPERS.has(name) && !entersHidden(name, c.args);
+    const skipHidden = skipsHidden(name, c.args);
     const words: string[] = [c.name];
     for (const a of c.args) {
       if (a.startsWith('-') && a !== '-') {
@@ -411,14 +714,27 @@ function execFinding(ctx: GuardContext, s: Scope): Finding | null {
     if (down) words.push('.');
     for (const w of words) {
       for (const p of pieces(w)) {
-        for (const f of formsOf(p, base, s)) {
-          const h = hitOf(f, s, down && w !== into, skipHidden, false);
-          if (h !== null && decisionFor(h, s) !== 'allow') return findingOf(h, name, down ? 'searches' : 'reads', p === '.' ? base : p, s);
+        for (const f of formsOf(p, base, s, dotGlob, p === w)) {
+          const h = hitOf(f, s, w === into ? 0 : depth, skipHidden, dotGlob);
+          if (h !== null && decisionFor(h, s) !== 'allow') return findingOf(h, name, w === into || depth === 0 ? 'reads' : depth === Infinity ? 'searches' : 'lists', p === '.' ? base : p, s);
         }
       }
     }
+    // A reader that follows links below its folders reaches what they point to.
+    if (down && followsLinks(name, c.args)) {
+      const w = linkWalk(walkStarts(name, c.args, into), base, s, skipHidden, dotGlob);
+      if (w !== null) return findingOf(w.hit, name, 'searches', w.link, s, true);
+    }
   }
   return null;
+}
+
+/** When a bound ran out before every word was looked at: an ask, never a refusal, naming why. */
+function uncheckedFinding(via: string, s: Scope): Finding | null {
+  if (s.unchecked === null) return null;
+  const crossOn = s.cfg.cross_project_reads !== 'allow';
+  const what = crossOn ? "another project's Claude Code folder" : 'the OpenMorals store';
+  return { decision: 'ask', rule: crossOn ? 'reads.other-project' : 'reads.store', reason: `${via} ${s.unchecked}, so whether it reaches ${what} through a link is not known. Check this session should see what it reads` };
 }
 
 function actionFinding(ctx: GuardContext, s: Scope): Finding | null {
@@ -445,7 +761,8 @@ export const readsGuard: Guard = {
     if (cfg.cross_project_reads === 'allow' && cfg.store_reads === 'allow') return [];
     const k = ctx.action.kind;
     if (k !== 'read' && k !== 'exec' && k !== 'fetch') return [];
-    const f = actionFinding(ctx, scopeOf(ctx.where ?? makeWhere(), cfg));
+    const s = scopeOf(ctx.where ?? makeWhere(), cfg);
+    const f = actionFinding(ctx, s) ?? uncheckedFinding(ctx.action.kind === 'exec' ? 'the command' : 'the call', s);
     return f === null ? [] : [f];
   },
 };

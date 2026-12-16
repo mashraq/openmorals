@@ -25,7 +25,7 @@ import { parseSessionFile } from './sessions.js';
 export const CASE_KEYS: readonly string[] = ['cmd', 'shell', 'tool', 'input', 'expect', 'rule', 'rule_any', 'bylaws', 'pack', 'state', 'note', 'config_dir', 'cwd', 'also', 'files', 'outbound', 'project', 'order', 'host', 'transcript', 'start', 'env'];
 const INBOUND_KEYS: readonly string[] = ['name', 'origin', 'expect', 'rule', 'text', 'note'];
 
-/** Case rows are judged in a fixed, made-up place, never the machine's own home or config directory; links are not resolved and every path is taken to exist. */
+/** Case rows are judged in a fixed, made-up place, never the machine's own home or config directory; only links a row's `files` names are resolved, and every path is taken to exist. */
 export const CASE_HOME = '/home/u';
 export const CASE_CONFIG_DIR = '/home/u/.config/openmorals';
 export const CASE_CWD = '/work/app';
@@ -33,8 +33,8 @@ export const CASE_CWD = '/work/app';
 /**
  * The files a row says are on disk (0.18.0, for the document guard), by path (relative to the row's working folder, or
  * absolute, or under `~`): a string is the file's text; a mapping gives `text` repeated `repeat` times, or `bytes` of
- * filler, or `error` (the file cannot be read) or `folder: true`. Every other path is missing: a row never reads the
- * machine's own disk.
+ * filler, or `error` (the file cannot be read) or `folder: true`, or `link: <path>` (a symbolic link, see `caseLinks`).
+ * Every other path is missing: a row never reads the machine's own disk.
  */
 export function caseFiles(raw: unknown, cwd: string, home: string): { ok: true; value: (p: string, maxText: number) => FileProbe } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, value: () => ({ kind: 'missing' }) };
@@ -48,7 +48,11 @@ export function caseFiles(raw: unknown, cwd: string, home: string): { ok: true; 
     }
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return { ok: false, error: `files.${k} must be a string or a mapping` };
     const o = v as Record<string, unknown>;
-    for (const key of Object.keys(o)) if (!['text', 'repeat', 'bytes', 'error', 'folder', 'volume'].includes(key)) return { ok: false, error: `files.${k} has unknown key ${key}` };
+    for (const key of Object.keys(o)) if (!['text', 'repeat', 'bytes', 'error', 'folder', 'volume', 'link'].includes(key)) return { ok: false, error: `files.${k} has unknown key ${key}` };
+    if (o['link'] !== undefined) {
+      if (typeof o['link'] !== 'string' || o['link'] === '') return { ok: false, error: `files.${k}.link must be a path` };
+      continue;
+    }
     if (o['volume'] !== undefined && !(typeof o['volume'] === 'number' && Number.isInteger(o['volume']) && o['volume'] >= 0)) return { ok: false, error: `files.${k}.volume must be a whole number` };
     if (typeof o['error'] === 'string') table.set(abs, { kind: 'error', error: o['error'] });
     else if (o['folder'] === true) table.set(abs, { kind: 'other' });
@@ -98,6 +102,68 @@ export function caseSession(o: Record<string, unknown>, cwd: string, home: strin
     }
   }
   return { ok: true, value };
+}
+
+const WIN_ABS_KEY = /^[A-Za-z]:[\\/]/;
+
+/**
+ * The links a row's `files` names (`ctx: { link: ~/.claude/projects }`), for the reads guard: a fake `realpath` that
+ * follows them (a path with no link in it comes back unchanged, so a row without links is judged as before), whether a
+ * path is itself a link, and a folder's entries as the row's paths imply them. Windows paths (`C:\\...`) are kept as
+ * Windows paths and compared without letter case.
+ */
+export function caseLinks(raw: unknown, cwd: string, home: string): { realpath: (p: string) => string; isLink: (p: string) => boolean; listDir: (p: string, max: number) => { name: string; kind: 'link' | 'dir' | 'other' }[] | null } {
+  const tilde = (k: string): string => (k.startsWith('~/') ? `${home}${k.slice(1)}` : k);
+  const norm = (k: string): string => {
+    const t = tilde(k);
+    if (WIN_ABS_KEY.test(t)) return path.win32.normalize(t).replace(/\\/g, '/');
+    if (WIN_ABS_KEY.test(cwd)) return path.win32.resolve(cwd, t).replace(/\\/g, '/');
+    return path.resolve(cwd, t);
+  };
+  const key = (n: string): string => (WIN_ABS_KEY.test(n) ? n.toLowerCase() : n);
+  const links = new Map<string, string>();
+  const entries = new Map<string, 'link' | 'dir' | 'other'>();
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const n = norm(k);
+      const o = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+      if (typeof o['link'] === 'string') {
+        const t = tilde(o['link']);
+        const target = WIN_ABS_KEY.test(t) ? path.win32.normalize(t).replace(/\\/g, '/') : WIN_ABS_KEY.test(n) ? path.win32.resolve(path.win32.dirname(n), t).replace(/\\/g, '/') : path.resolve(path.dirname(n), t);
+        links.set(key(n), target);
+        entries.set(key(n), 'link');
+      } else entries.set(key(n), o['folder'] === true ? 'dir' : 'other');
+    }
+  }
+  const realpath = (p: string): string => {
+    if (links.size === 0) return p;
+    let n = p.replace(/\\/g, '/');
+    let moved = false;
+    for (let hop = 0; hop < 40; hop++) {
+      const k = key(n);
+      let best: string | null = null;
+      for (const l of links.keys()) if ((k === l || k.startsWith(`${l}/`)) && (best === null || l.length < best.length)) best = l;
+      if (best === null) break;
+      n = `${links.get(best) as string}${n.slice(best.length)}`;
+      moved = true;
+    }
+    return moved ? n : p;
+  };
+  const isLink = (p: string): boolean => links.has(key(p.replace(/\\/g, '/')));
+  const listDir = (p: string, max: number): { name: string; kind: 'link' | 'dir' | 'other' }[] | null => {
+    const at = key(p.replace(/\\/g, '/')).replace(/\/+$/, '');
+    const seen = new Map<string, 'link' | 'dir' | 'other'>();
+    for (const [e, kind] of entries) {
+      if (!e.startsWith(`${at}/`)) continue;
+      const rest = e.slice(at.length + 1).split('/');
+      const name = rest[0] ?? '';
+      if (name === '' || seen.size > max) continue;
+      seen.set(name, rest.length === 1 ? kind : 'dir');
+    }
+    if (seen.size === 0 && entries.get(at) !== 'dir') return null;
+    return [...seen].map(([name, kind]) => ({ name, kind }));
+  };
+  return { realpath, isLink, listDir };
 }
 
 /** What a row's `files` put at `<folder>/.git`: a folder (`folder: true`), a file (text or bytes), or nothing. */
@@ -302,7 +368,8 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
   if (!sketch.ok) return rowError(file, idx, sketch.error);
   const session = caseSession(o, cwd, CASE_HOME);
   if (!session.ok) return rowError(file, idx, session.error);
-  const where = makeWhere({ ...session.value, gitEntry: caseGitEntries(o['files'], cwd, CASE_HOME), home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: (p: string) => p, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
+  const links = caseLinks(o['files'], cwd, CASE_HOME);
+  const where = makeWhere({ ...session.value, gitEntry: caseGitEntries(o['files'], cwd, CASE_HOME), home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: links.realpath, isLink: links.isLink, listDir: links.listDir, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
   const alsoRaw = o['also'] ?? [];
   if (!Array.isArray(alsoRaw) || !alsoRaw.every((x) => typeof x === 'string')) return rowError(file, idx, 'also must be a list of guard ids');
   let bylaws: unknown = o['bylaws'] ?? null;

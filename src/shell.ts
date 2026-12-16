@@ -806,6 +806,9 @@ export function readFromLine(c: SimpleCommand): boolean {
   return LINE_ITSELF.has(c) && c.via.every((v) => ARGV_WRAPPERS.has(v) || v.startsWith('xargs -I '));
 }
 
+/** Builtins that set a variable from `NAME=value` words, as a plain assignment does. */
+const DECLARES: ReadonlySet<string> = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+
 function decodePowerShellBase64(b64: string): string | null {
   if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return null;
   const text = Buffer.from(b64, 'base64').toString('utf16le');
@@ -846,6 +849,11 @@ function handleStage(
       break;
     }
     const name = cmdName(first);
+    // `export D=...` and the like set the variable too; the command itself is kept, as before.
+    if (shell === 'posix' && DECLARES.has(name)) for (const w of words.slice(1)) {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(w);
+      if (m !== null) ctx.vars.set(m[1] ?? '', m[2] ?? '');
+    }
     if (RESERVED.has(name) && shell === 'posix') {
       words = words.slice(1);
       continue;
