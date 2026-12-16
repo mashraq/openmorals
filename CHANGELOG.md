@@ -2,7 +2,9 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.73.0 (2026-12-16)
+
+A new guard asks before an agent adds an MCP server or a plugin, or writes a host's MCP file, and scans a local source within bounds; `openmorals loads --machine` lists which agents on this machine run without the OpenMorals hook; a here-document is read as text when a program only reads it.
 
 ### Asks before an agent adds an MCP server or a plugin
 - **A new guard, `mcp-add`, on by default.** An agent's command that adds an MCP server or a plugin asks (`mcp-add.command`): `claude mcp add`, `add-json` and `add-from-claude-desktop`, `claude plugin install`, `enable` and `marketplace add`; `gemini mcp add` and `enable`, `gemini extensions install`, `link` and `enable`; `copilot mcp add` and `enable`, `copilot plugin install` and `marketplace add`; `codex mcp add`; `opencode mcp add` and `opencode plugin add`. Only commands the host's own page names are listed, each with the page and its date in the folder table: the day the page was read or, for Copilot, Codex and opencode (`copy: true`), the date of a stored copy of the page, since those sites could not be fetched directly. Run directly, by path, through `env`, `sudo` or `bash -c`, or through `npx`, `bunx`, `pnpm dlx` and the like. Listing, showing, removing, signing in and disabling are not asked about, nor is the host's own `-h` or `--help` given before the server's command; the word `help` is a name, and a `-h` after the server's command is the server's. After the host's prompt option (`claude -p`, `gemini -p`, `copilot -p`) the words are a prompt and do not ask.
