@@ -126,7 +126,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 980,
+    "benign": 1035,
     "rows": [
       {
         "file": "health-data.cases.yaml",

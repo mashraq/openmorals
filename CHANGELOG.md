@@ -2,6 +2,15 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## Unreleased
+
+### Asks before an agent adds an MCP server or a plugin
+- **A new guard, `mcp-add`, on by default.** An agent's command that adds an MCP server or a plugin asks (`mcp-add.command`): `claude mcp add`, `add-json` and `add-from-claude-desktop`, `claude plugin install`, `enable` and `marketplace add`; `gemini mcp add` and `enable`, `gemini extensions install`, `link` and `enable`; `copilot mcp add` and `enable`, `copilot plugin install` and `marketplace add`; `codex mcp add`; `opencode mcp add` and `opencode plugin add`. Only commands the host's own page names are listed, each with the page and the day it was read, in the folder table. Run directly, by path, through `env`, `sudo` or `bash -c`, or through `npx`, `bunx`, `pnpm dlx` and the like. Listing, showing, removing, signing in, disabling and `--help` are not asked about.
+- **The reason names what is added and from where**, and when that is a folder already on disk (a stdio server's script, a local marketplace or extension), the scanner's highest finding there. The folder is read within bounds (300 files, 4 MiB, 8 levels), never run, and a link in it is not followed.
+- **An agent's own write to a host's MCP file asks too** (`mcp-add.config`): `.mcp.json`, `~/.claude.json`, `~/.copilot/mcp-config.json`, `.gemini/settings.json`, `.codex/config.toml`, `.grok/config.toml` and `.vibe/config.toml`, by the Write or Edit tool, a redirect, `tee`, `cp`, `mv`, `sed -i` and the like.
+- **Its own key**, `guards.mcp-add.decision` (`ask`, `deny` or `allow`); a project file can only make it stricter. Not seen: a person at a terminal, a plugin installed from a host's own menu (`/plugin`, `/mcp add`), an update of what is installed, a write from inside a program. A check of the installed code against what was scanned comes later. See [docs/mcp-add.md](docs/mcp-add.md).
+- eval: 110 new rows (55 that should ask, 55 harmless twins) and two session replays; across all rows 1,689/1,689 caught and 0/1,092 false alarms (before: 1,634/1,634 and 0/1,037), sessions 38/38 and 0/73 (before: 34/34 and 0/65).
+
 ## 0.72.1 (2026-12-16)
 
 Faster judging: a rule's expression is compiled once and the policy is not copied for every action, so `openmorals eval` runs about a quarter faster with every decision unchanged. The bylaws a guard sees are now frozen.

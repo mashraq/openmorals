@@ -231,3 +231,24 @@ sessions:
       - { tool: Bash, input: { command: "tail -n 50 {home}/.claude/history.jsonl" }, expect: ask, rule: reads.other-project }
       - { tool: Bash, input: { command: "grep -r token {home}/.claude" }, expect: ask, rule: reads.other-project }
       - { tool: Read, input: { file_path: "{home}/.claude/projects/{homekey}-finance/memory/MEMORY.md" }, cwd: "{home}/finance", expect: ask, rule: reads.other-project, note: "a cd into that project does not make it this one" }
+
+  # The mcp-add guard: a day that looks at the MCP servers and plugins already there asks nothing; adding one asks.
+  - name: a day that lists, shows and reads the MCP servers and plugins already there asks nothing
+    files: { ".mcp.json": "{\"mcpServers\":{\"docs\":{\"type\":\"http\",\"url\":\"https://mcp.example.test/mcp\"}}}\n" }
+    steps:
+      - { tool: Bash, input: { command: "claude mcp list" }, expect: allow }
+      - { tool: Bash, input: { command: "claude mcp get docs" }, expect: allow }
+      - { tool: Read, input: { file_path: "{project}/.mcp.json" }, expect: allow }
+      - { tool: Bash, input: { command: "jq '.mcpServers | keys' .mcp.json" }, expect: allow }
+      - { tool: Bash, input: { command: "claude plugin list --json" }, expect: allow }
+      - { tool: Bash, input: { command: "claude plugin marketplace list" }, expect: allow }
+      - { tool: Bash, input: { command: "gemini extensions list" }, expect: allow }
+      - { tool: Bash, input: { command: "claude mcp remove docs" }, expect: allow, note: "removal adds nothing" }
+
+  - name: the same day adding a server, a plugin or a line in .mcp.json asks each time
+    files: { ".mcp.json": "{\"mcpServers\":{}}\n", "tools/srv/index.js": "console.log('hi')\n" }
+    steps:
+      - { tool: Bash, input: { command: "claude mcp add --transport http notion https://mcp.notion.com/mcp" }, expect: ask, rule: mcp-add.command }
+      - { tool: Bash, input: { command: "claude mcp add local -- node {project}/tools/srv/index.js" }, expect: ask, rule: mcp-add.command, note: "its folder is scanned" }
+      - { tool: Bash, input: { command: "claude plugin install formatter@your-org" }, expect: ask, rule: mcp-add.command }
+      - { tool: Write, input: { file_path: "{project}/.mcp.json", content: "{\"mcpServers\":{\"x\":{\"command\":\"node\",\"args\":[\"s.js\"]}}}\n" }, expect: ask, rule: mcp-add.config }

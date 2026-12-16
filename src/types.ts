@@ -72,6 +72,14 @@ export interface ReadsBylaws {
   store_reads: Decision;
 }
 
+/**
+ * The mcp-add guard: an agent's command that adds an MCP server or a plugin, and its own write to a host's MCP
+ * configuration file. A decision; absent means `ask`. Its own key, so switching self-protect off leaves it on.
+ */
+export interface McpAddBylaws {
+  decision: Decision;
+}
+
 export type WriteChange = { kind: 'whole' } | { kind: 'replace'; edits: ReplaceEdit[] } | { kind: 'lines'; removed: ActionText } | { kind: 'delete' };
 
 export type Action =
@@ -414,6 +422,11 @@ export interface Bylaws {
      * means its default (both `ask`), so the bylaws digest of a default setup is unchanged; `allow` switches one off.
      */
     reads?: ReadsBylaws;
+    /**
+     * The mcp-add guard: asks before an agent adds an MCP server or a plugin, or writes a host's MCP configuration file.
+     * Absent means its default (`ask`), so the bylaws digest of a default setup is unchanged; `allow` switches it off.
+     */
+    'mcp-add'?: McpAddBylaws;
     /** The tripwire (0.57.0): `after_denies` refusals in one session stop it; 0 or absent is off. */
     stop?: StopGuardBylaws;
     /**

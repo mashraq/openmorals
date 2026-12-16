@@ -18,6 +18,7 @@ import type { Bylaws, BylawsLoad, DataClass, Decision, LearnBylaws, Limit, Merge
 import { DATA_CLASSES, MERGE_CLASSES, isDecision } from './types.js';
 import { defaultLearnBylaws } from './guards/learn.js';
 import { defaultReadsBylaws } from './guards/reads.js';
+import { defaultMcpAddBylaws } from './guards/mcp-add.js';
 import { defaultSpawns } from './tokens/agents.js';
 
 export const BYLAWS_FILENAMES = ['openmorals.yaml', 'openmorals.yml'] as const;
@@ -204,6 +205,16 @@ guards:
   #   own reads and searches, nothing else.
   #   cross_project_reads: ask
   #   store_reads: ask
+
+  # mcp-add:
+  #   On by default, so it is not written out here. An agent's command that
+  #   adds an MCP server or a plugin (claude mcp add, claude plugin install,
+  #   gemini extensions install, copilot mcp add and the others the host's own
+  #   page names), and its own write to a file a host reads MCP servers from
+  #   (.mcp.json, ~/.claude.json), asks; the reason names what is added and
+  #   from where. It takes ask, deny or allow; a project file can only make it
+  #   stricter. A person at a terminal and a host's own menu are not seen.
+  #   decision: ask
 
   # unknown-tools:
   #   On by default with decision ask, so it is not written out here. On Claude
@@ -790,6 +801,13 @@ function readReads(o: Obj, b: Bylaws, base: Bylaws['guards']['reads'] | undefine
   if (o['cross_project_reads'] !== undefined || o['store_reads'] !== undefined) b.guards.reads = out;
 }
 
+function readMcpAdd(o: Obj, b: Bylaws, base: Bylaws['guards']['mcp-add'] | undefined, e: Errors): void {
+  const p = '.guards.mcp-add';
+  checkKeys(o, ['decision'], p, e);
+  const d = base ?? defaultMcpAddBylaws();
+  if (o['decision'] !== undefined) b.guards['mcp-add'] = { decision: readDecision(o, 'decision', p, d.decision, e) };
+}
+
 function readStopGuard(o: Obj, b: Bylaws, e: Errors): void {
   const p = '.guards.stop';
   checkKeys(o, ['after_denies'], p, e);
@@ -1046,7 +1064,7 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   const b = cloneBylaws(base);
   const g = section(raw, 'guards', '', e);
   if (g !== null) {
-    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'reads', 'unknown-tools', 'stop'], '.guards', e);
+    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'reads', 'mcp-add', 'unknown-tools', 'stop'], '.guards', e);
     const ds = section(g, 'destructive', '.guards', e);
     if (ds !== null) {
       checkKeys(ds, ['decision', 'allow_targets'], '.guards.destructive', e);
@@ -1145,6 +1163,8 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   if (ln !== null) readLearn(ln, b, d.learn, e);
   const rd = g !== null ? section(g, 'reads', '.guards', e) : null;
   if (rd !== null) readReads(rd, b, d.reads, e);
+  const ma = g !== null ? section(g, 'mcp-add', '.guards', e) : null;
+  if (ma !== null) readMcpAdd(ma, b, d['mcp-add'], e);
   const st = g !== null ? section(g, 'stop', '.guards', e) : null;
   if (st !== null) readStopGuard(st, b, e);
   const ut = g !== null ? section(g, 'unknown-tools', '.guards', e) : null;

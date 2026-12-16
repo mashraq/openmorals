@@ -90,7 +90,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 988,
+    "benign": 1043,
     "rows": [
       {
         "file": "document.cases.yaml",

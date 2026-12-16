@@ -4,6 +4,7 @@ import { matchesAllowTarget } from '../guards/destructive.js';
 import { defaultDocumentBylaws } from '../guards/document.js';
 import { defaultLearnBylaws } from '../guards/learn.js';
 import { defaultReadsBylaws } from '../guards/reads.js';
+import { defaultMcpAddBylaws } from '../guards/mcp-add.js';
 import { defaultDataClass, defaultOutboundBylaws } from '../outbound/guard.js';
 import type { Bylaws, Decision, LearnBylaws, Limit, Loosening, ReadsBylaws } from '../types.js';
 import { DATA_CLASSES, decisionRank, replaceRank, steerRank } from '../types.js';
@@ -187,6 +188,12 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
     const set = (): ReadsBylaws => (cg.reads = cg.reads ?? { cross_project_reads: cr.cross_project_reads, store_reads: cr.store_reads });
     dec('guards.reads.cross_project_reads', cr.cross_project_reads, br.cross_project_reads, (d) => (set().cross_project_reads = d));
     dec('guards.reads.store_reads', cr.store_reads, br.store_reads, (d) => (set().store_reads = d));
+  }
+  // The mcp-add guard: its own key, so a project file can tighten it, never loosen it.
+  if (cg['mcp-add'] !== undefined || bg['mcp-add'] !== undefined) {
+    const cm = cg['mcp-add'] ?? defaultMcpAddBylaws();
+    const bm = bg['mcp-add'] ?? defaultMcpAddBylaws();
+    dec('guards.mcp-add.decision', cm.decision, bm.decision, (d) => (cg['mcp-add'] = { decision: d }));
   }
   const co = cg.outbound ?? (cg.outbound = defaultOutboundBylaws());
   const bo = bg.outbound ?? defaultOutboundBylaws();

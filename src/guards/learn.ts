@@ -334,7 +334,7 @@ function codeTokens(code: string): string[] {
  * The paths one shell command writes, besides redirects. Only destinations count: `cp CLAUDE.md /tmp/b.md` reads
  * CLAUDE.md and writes /tmp/b.md.
  */
-function writtenWords(c: SimpleCommand): string[] {
+export function writtenWords(c: SimpleCommand): string[] {
   const name = cmdName(c.name);
   const args = splitArgs(c.args);
   if (ALL_WORDS.has(name)) return positional(args);
