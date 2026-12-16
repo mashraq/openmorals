@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 /**
  * This project's Claude Code project key: the folder name under `<config>/projects/` where Claude Code keeps a
@@ -102,8 +102,9 @@ export function claudeProjectKey(input: { transcriptPath?: string | null; startF
     if (!isAbsolute(t)) return { ok: false, why: 'the transcript path is not a full path', ...place };
     const parent = dirname(t);
     const rel = relative(place.projects, parent);
-    const key = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? (rel.split(sep)[0] ?? '') : parent === place.projects ? '' : basename(parent);
-    if (!safeName(key)) return { ok: false, why: 'the transcript is not inside a project folder', ...place };
+    // Only a transcript inside the projects folder names a key: a parent folder elsewhere could carry any name.
+    const key = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? (rel.split(sep)[0] ?? '') : '';
+    if (!safeName(key)) return { ok: false, why: 'the transcript is not inside a project folder of the Claude Code config folder', ...place };
     return { ok: true, key, from: 'transcript', ...place };
   }
   const pinned = pinnedName(env);

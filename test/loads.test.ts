@@ -35,7 +35,7 @@ function dirs(): { project: string; home: string } {
   return { project: tempDir('loads-project'), home: tempDir('loads-home') };
 }
 
-/** This project's Claude Code memory folder below the home folder (item 0: only this one is listed). */
+/** This project's Claude Code memory folder below the home folder (since 0.70.1 only this one is listed). */
 function ownMemory(project: string): string {
   return `.claude/projects/${claudeKeyOf(project) ?? 'no-key'}/memory`;
 }
