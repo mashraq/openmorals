@@ -26,7 +26,7 @@ Each rule in the pack's order: its decision, the rows that must ask or refuse an
 
 ## Cost on other files
 
-Laid over each benign row of the other case files as a project file, the pack asks or refuses on 0 of the 924 benign rows.
+Laid over each benign row of the other case files as a project file, the pack asks or refuses on 0 of the 953 benign rows.
 
 ## Not measured
 

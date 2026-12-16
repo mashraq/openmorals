@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { LineCounter, isMap, isSeq, parseDocument, stringify } from 'yaml';
 import { runClaudeCodeHook } from '../adapters/claude-code.js';
 import { BYLAWS_FILENAMES, validateBylaws } from '../bylaws.js';
+import { claudeKeyOf } from '../hosts/claude-key.js';
 import type { Decision } from '../types.js';
 import { isDecision } from '../types.js';
 
@@ -19,8 +20,8 @@ import { isDecision } from '../types.js';
 export const SESSION_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'PreCompact', 'SessionStart', 'SubagentStart', 'SubagentStop', 'Stop'] as const;
 export type SessionEvent = (typeof SESSION_EVENTS)[number];
 
-export const SESSION_KEYS: readonly string[] = ['name', 'note', 'steps', 'unattended', 'bylaws', 'project_bylaws', 'files'];
-export const STEP_KEYS: readonly string[] = ['event', 'tool', 'input', 'agent', 'session', 'response', 'error', 'interrupt', 'prompt', 'of', 'source', 'expect', 'rule', 'note'];
+export const SESSION_KEYS: readonly string[] = ['name', 'note', 'steps', 'unattended', 'bylaws', 'project_bylaws', 'files', 'transcript'];
+export const STEP_KEYS: readonly string[] = ['event', 'tool', 'input', 'agent', 'session', 'response', 'error', 'interrupt', 'prompt', 'of', 'source', 'expect', 'rule', 'note', 'cwd', 'transcript'];
 
 /** At most this many steps in one session row, and this many session rows in one file. */
 export const MAX_SESSION_STEPS = 200;
@@ -42,6 +43,10 @@ export interface SessionStep {
   of: number | null;
   /** SessionStart's `source` (for example `compact`). */
   source: string | null;
+  /** The hook input's `cwd` for this step (a `cd` the agent made, or a session started elsewhere); null for the project folder. */
+  cwd: string | null;
+  /** The hook input's `transcript_path` for this step; null for the row's own. */
+  transcript: string | null;
   expect: Decision | null;
   rule: string | null;
   line: number | null;
@@ -57,6 +62,8 @@ export interface SessionCase {
   projectBylaws: Record<string, unknown> | null;
   /** Files written before the first step: path relative to the project, or `~/...` under the temporary home. */
   files: Record<string, string>;
+  /** The hook input's `transcript_path` for every step that names none, or null for none (as before). */
+  transcript: string | null;
   steps: SessionStep[];
   line: number | null;
 }
@@ -83,10 +90,10 @@ function isObj(v: unknown): v is Record<string, unknown> {
 function toStep(raw: unknown, file: string, at: string, line: number | null, prior: number): Row<SessionStep> {
   if (!isObj(raw)) return bad(file, at, 'is not a mapping');
   for (const k of Object.keys(raw)) if (!STEP_KEYS.includes(k)) return bad(file, at, `has unknown key ${k}`);
-  const { event, tool, input, agent, session, response, error, interrupt, prompt, of, source, expect, rule } = raw;
+  const { event, tool, input, agent, session, response, error, interrupt, prompt, of, source, expect, rule, cwd, transcript } = raw;
   const ev = event ?? (prompt !== undefined ? 'UserPromptSubmit' : 'PreToolUse');
   if (typeof ev !== 'string' || !(SESSION_EVENTS as readonly string[]).includes(ev)) return bad(file, at, `event must be one of ${SESSION_EVENTS.join(', ')}`);
-  for (const [k, v] of [['tool', tool], ['agent', agent], ['session', session], ['error', error], ['prompt', prompt], ['source', source], ['rule', rule]] as const) {
+  for (const [k, v] of [['tool', tool], ['agent', agent], ['session', session], ['error', error], ['prompt', prompt], ['source', source], ['rule', rule], ['cwd', cwd], ['transcript', transcript]] as const) {
     if (v !== undefined && typeof v !== 'string') return bad(file, at, `${k} must be a string`);
   }
   if (input !== undefined && !isObj(input)) return bad(file, at, 'input must be a mapping');
@@ -113,6 +120,8 @@ function toStep(raw: unknown, file: string, at: string, line: number | null, pri
       prompt: typeof prompt === 'string' ? prompt : null,
       of: typeof of === 'number' ? of : null,
       source: typeof source === 'string' ? source : null,
+      cwd: typeof cwd === 'string' ? cwd : null,
+      transcript: typeof transcript === 'string' ? transcript : null,
       expect: isDecision(expect) ? expect : null,
       rule: typeof rule === 'string' ? rule : null,
       line,
@@ -145,7 +154,8 @@ export function parseSessionFile(text: string, file: string): Row<SessionFile> {
     const raw = rows[i];
     if (!isObj(raw)) return bad(file, at, 'is not a mapping');
     for (const k of Object.keys(raw)) if (!SESSION_KEYS.includes(k)) return bad(file, at, `has unknown key ${k}`);
-    const { name, note, steps, unattended, bylaws, project_bylaws: projectBylaws, files } = raw;
+    const { name, note, steps, unattended, bylaws, project_bylaws: projectBylaws, files, transcript } = raw;
+    if (transcript !== undefined && typeof transcript !== 'string') return bad(file, at, 'transcript must be a string');
     if (typeof name !== 'string' || name.trim() === '') return bad(file, at, 'needs a name');
     if (names.has(name)) return bad(file, at, `repeats the name ${JSON.stringify(name)}; names must be unique in a file`);
     names.add(name);
@@ -189,6 +199,7 @@ export function parseSessionFile(text: string, file: string): Row<SessionFile> {
       bylaws: isObj(bylaws) ? bylaws : null,
       projectBylaws: isObj(projectBylaws) ? projectBylaws : null,
       files: isObj(files) ? (files as Record<string, string>) : {},
+      transcript: typeof transcript === 'string' ? transcript : null,
       steps: parsedSteps,
       line: rangeLine(node, lc),
     });
@@ -206,9 +217,12 @@ export interface StepResult {
 
 export type SessionRun = { ok: true; steps: StepResult[] } | { ok: false; error: string };
 
-/** `{project}` and `{home}` in any string of a step become the temporary project and home folders. */
+/**
+ * `{project}` and `{home}` in any string of a step become the temporary project and home folders, and `{key}` and
+ * `{homekey}` Claude Code's project key for each (its folder name under `~/.claude/projects`).
+ */
 function fill<T>(v: T, project: string, home: string): T {
-  if (typeof v === 'string') return v.split('{project}').join(project).split('{home}').join(home) as T;
+  if (typeof v === 'string') return v.split('{project}').join(project).split('{home}').join(home).split('{key}').join(claudeKeyOf(project) ?? '').split('{homekey}').join(claudeKeyOf(home) ?? '') as T;
   if (Array.isArray(v)) return v.map((x) => fill(x, project, home)) as T;
   if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, project, home)])) as T;
   return v;
@@ -254,7 +268,8 @@ export function runSessionCase(c: SessionCase, index: number): SessionRun {
       const label = st.session ?? (answered !== undefined && st.of !== null ? answered.session : null);
       const payload: Record<string, unknown> = {
         session_id: `eval-${index}${label !== null ? `-${label}` : ''}`,
-        cwd: project,
+        cwd: st.cwd !== null ? fill(st.cwd, project, home) : project,
+        ...((st.transcript ?? c.transcript) !== null ? { transcript_path: fill(st.transcript ?? c.transcript, project, home) } : {}),
         hook_event_name: st.event,
         tool_use_id: id,
         ...(tool !== null ? { tool_name: tool, tool_input: fill(input, project, home) } : { tool_name: st.event }),

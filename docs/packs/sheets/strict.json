@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 931,
+    "benign": 960,
     "rows": [
       {
         "file": "budget.cases.yaml",

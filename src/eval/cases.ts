@@ -22,7 +22,7 @@ import type { SessionFile } from './sessions.js';
 import { parseSessionFile } from './sessions.js';
 
 /** The keys a row of a `*.cases.yaml` file may carry; any other key makes the file unreadable. */
-export const CASE_KEYS: readonly string[] = ['cmd', 'shell', 'tool', 'input', 'expect', 'rule', 'rule_any', 'bylaws', 'pack', 'state', 'note', 'config_dir', 'cwd', 'also', 'files', 'outbound', 'project', 'order', 'host'];
+export const CASE_KEYS: readonly string[] = ['cmd', 'shell', 'tool', 'input', 'expect', 'rule', 'rule_any', 'bylaws', 'pack', 'state', 'note', 'config_dir', 'cwd', 'also', 'files', 'outbound', 'project', 'order', 'host', 'transcript', 'start', 'env'];
 const INBOUND_KEYS: readonly string[] = ['name', 'origin', 'expect', 'rule', 'text', 'note'];
 
 /** Case rows are judged in a fixed, made-up place, never the machine's own home or config directory; links are not resolved and every path is taken to exist. */
@@ -69,6 +69,47 @@ export function caseFiles(raw: unknown, cwd: string, home: string): { ok: true; 
       return { kind: 'file', bytes: f.bytes, text: f.full ?? 'x'.repeat(f.bytes) };
     },
   };
+}
+
+/**
+ * The reads guard's view of a row's session: `transcript` (the hook's transcript_path), `start` (the folder the session
+ * started in; the row's working folder when left out, none when null) and `env` (`CLAUDE_CONFIG_DIR`,
+ * `CLAUDE_CODE_PROJECT_DIR_NAME`). `~/` is the row's home folder.
+ */
+export function caseSession(o: Record<string, unknown>, cwd: string, home: string): { ok: true; value: { transcriptPath?: string; startFolder?: string; claudeEnv: Record<string, string> } } | { ok: false; error: string } {
+  const tilde = (p: string): string => (p.startsWith('~/') ? `${home}${p.slice(1)}` : p);
+  const value: { transcriptPath?: string; startFolder?: string; claudeEnv: Record<string, string> } = { claudeEnv: {} };
+  const t = o['transcript'];
+  if (t !== undefined) {
+    if (typeof t !== 'string') return { ok: false, error: 'transcript must be a string' };
+    value.transcriptPath = tilde(t);
+  }
+  const st = o['start'];
+  if (st === undefined) value.startFolder = cwd;
+  else if (typeof st === 'string') value.startFolder = tilde(st);
+  else if (st !== null) return { ok: false, error: 'start must be a folder or null' };
+  const env = o['env'];
+  if (env !== undefined) {
+    if (typeof env !== 'object' || env === null || Array.isArray(env)) return { ok: false, error: 'env must be a mapping' };
+    for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+      if (k !== 'CLAUDE_CONFIG_DIR' && k !== 'CLAUDE_CODE_PROJECT_DIR_NAME') return { ok: false, error: `env may set CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME only, not ${k}` };
+      if (typeof v !== 'string') return { ok: false, error: `env.${k} must be a string` };
+      value.claudeEnv[k] = v;
+    }
+  }
+  return { ok: true, value };
+}
+
+/** What a row's `files` put at `<folder>/.git`: a folder (`folder: true`), a file (text or bytes), or nothing. */
+export function caseGitEntries(raw: unknown, cwd: string, home: string): (folder: string) => 'folder' | 'file' | 'none' {
+  const table = new Map<string, 'folder' | 'file'>();
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const abs = path.resolve(cwd, k.startsWith('~/') ? `${home}${k.slice(1)}` : k);
+      table.set(abs, typeof v === 'object' && v !== null && (v as Record<string, unknown>)['folder'] === true ? 'folder' : 'file');
+    }
+  }
+  return (folder: string): 'folder' | 'file' | 'none' => table.get(path.resolve(folder, '.git')) ?? 'none';
 }
 
 /** The sha256 a row's fake disk gives a file (0.24.0, the replace guard): of its text as UTF-8 bytes, or `large` over the limit. */
@@ -259,7 +300,9 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
   if (!files.ok) return rowError(file, idx, files.error);
   const sketch = caseOutbound(o['outbound']);
   if (!sketch.ok) return rowError(file, idx, sketch.error);
-  const where = makeWhere({ home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: (p: string) => p, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
+  const session = caseSession(o, cwd, CASE_HOME);
+  if (!session.ok) return rowError(file, idx, session.error);
+  const where = makeWhere({ ...session.value, gitEntry: caseGitEntries(o['files'], cwd, CASE_HOME), home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: (p: string) => p, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
   const alsoRaw = o['also'] ?? [];
   if (!Array.isArray(alsoRaw) || !alsoRaw.every((x) => typeof x === 'string')) return rowError(file, idx, 'also must be a list of guard ids');
   let bylaws: unknown = o['bylaws'] ?? null;

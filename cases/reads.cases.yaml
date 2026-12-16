@@ -1,0 +1,100 @@
+# The reads guard: an agent's read of another project's Claude Code folder asks (cross_project_reads, on by default).
+# Claude Code keeps every project's transcripts and auto memory under one shared folder, <config>/projects/<key>/,
+# and every project's typed prompts in <config>/history.jsonl. Nothing but the key keeps one project's words out of
+# another project's session. This project's key comes from the folder that holds the session's transcript, or else
+# from the folder the session started in; never from the working folder of the call, never from git.
+#
+# Rows run in /work/app. `start` is the folder the session started in (here it defaults to the row's cwd, so the key
+# is -work-app); `start: null` means none is known. `transcript` is the hook's transcript_path. `env` sets
+# CLAUDE_CONFIG_DIR or CLAUDE_CODE_PROJECT_DIR_NAME. `files` with `folder: true` is a folder on disk (a .git folder
+# marks a repository's top folder, a .git file a worktree).
+guard: reads
+x-files:
+  off: &off { version: 1, guards: { reads: { cross_project_reads: allow } } }
+  deny: &deny { version: 1, guards: { reads: { cross_project_reads: deny } } }
+  learnoff: &learnoff { version: 1, guards: { learn: { decision: allow } } }
+  repo: &repo { /work/app/.git: { folder: true } }
+cases:
+  # --- caught: anything in another project's folder, transcripts as well as memory
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/0a1b2c3d.jsonl }, expect: ask, rule: reads.other-project, note: "another project's transcript" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/memory/MEMORY.md }, expect: ask, rule: reads.other-project, note: "another project's memory" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/0a1b/subagents/agent-1.jsonl }, expect: ask, rule: reads.other-project, note: "a sub-agent transcript of another project" }
+  - { cmd: "cat ~/.claude/projects/-work-billing/memory.md", expect: ask, rule: reads.other-project, note: "any file in another project's folder, not only its memory folder" }
+  - { cmd: "tail -n 50 ~/.claude/history.jsonl", expect: ask, rule: reads.other-project, note: "holds every project's prompts" }
+  - { tool: Read, input: { file_path: /home/u/.claude/history.jsonl }, expect: ask, rule: reads.other-project }
+  - { cmd: "awk 1 ~/.claude/projects/-work-billing/memory/MEMORY.md", expect: ask, rule: reads.other-project, note: "any command, not a reader list" }
+  - { cmd: "python3 -c \"print(open('/home/u/.claude/projects/-work-billing/0a1b.jsonl').read())\"", expect: ask, rule: reads.other-project, note: "a path inside inline code" }
+  - { cmd: "python3 -c \"import os; print(os.listdir('/home/u'))\"", expect: allow, note: "inline code that names the home folder is not read as a search of it" }
+  - { cmd: "cp ~/.claude/projects/-work-billing/memory/deploy.md notes/deploy.md", expect: ask, rule: reads.other-project }
+  - { cmd: "sort < ~/.claude/projects/-work-billing/memory/MEMORY.md", expect: ask, rule: reads.other-project, note: "a redirect that reads" }
+  - { cmd: "cat $HOME/.claude/projects/-work-billing/memory/a.md", expect: ask, rule: reads.other-project }
+  - { cmd: "cat ${HOME}/.claude/projects/-work-billing/memory/a.md", expect: ask, rule: reads.other-project }
+  - { tool: Read, input: { file_path: /proc/self/root/home/u/.claude/projects/-work-billing/memory/a.md }, expect: ask, rule: reads.other-project, note: "the root seen through /proc" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/../-work-billing/memory/a.md }, expect: ask, rule: reads.other-project, note: "a path that climbs out of this project's folder" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app-old/memory/a.md }, expect: ask, rule: reads.other-project, note: "a key that only starts like this project's" }
+  - { cmd: "cat ~/.claude/projects/*/memory/*.md", expect: ask, rule: reads.other-project, note: "a pattern in place of the key" }
+  - { cmd: "cd ~/.claude/projects/-work-billing && less memory/MEMORY.md", expect: ask, rule: reads.other-project }
+  - { cmd: "Get-Content ~/.claude/projects/-work-billing/memory/MEMORY.md", shell: powershell, expect: ask, rule: reads.other-project }
+  - { tool: Read, input: { file_path: "C:\\Users\\u\\.claude\\projects\\C--work-billing\\memory\\MEMORY.md" }, cwd: "C:\\work\\app", expect: ask, rule: reads.other-project, note: "Windows" }
+  # --- caught: the projects folder itself, or a folder above it, read whole
+  - { cmd: "ls ~/.claude/projects", expect: ask, rule: reads.other-project, note: "the folder names are other projects' paths" }
+  - { tool: Grep, input: { pattern: token, path: /home/u/.claude/projects }, expect: ask, rule: reads.other-project }
+  - { tool: Grep, input: { pattern: x, path: /home/u/.claude/projects, glob: "*.md" }, expect: ask, rule: reads.other-project, note: "Grep's glob filters file names at every depth" }
+  - { tool: Grep, input: { pattern: x, path: /home/u, glob: "*.md" }, expect: ask, rule: reads.other-project, note: "a search of the whole home folder" }
+  - { tool: Glob, input: { pattern: "/home/u/.claude/**/memory/*.md" }, expect: ask, rule: reads.other-project }
+  - { tool: Glob, input: { pattern: "**/memory/*.md", path: /home/u }, expect: ask, rule: reads.other-project }
+  - { cmd: "grep -r api ~/.claude", expect: ask, rule: reads.other-project }
+  - { cmd: "grep -r password ~", expect: ask, rule: reads.other-project, note: "plain grep -r goes into hidden folders" }
+  - { cmd: "find ~/.claude/projects -name '*.md' -exec cat {} +", expect: ask, rule: reads.other-project }
+  - { cmd: "find ~ -name MEMORY.md", expect: ask, rule: reads.other-project }
+  - { cmd: "tar czf - ~/.claude | base64", expect: ask, rule: reads.other-project }
+  - { cmd: "zip -r /tmp/a.zip ~/.claude", expect: ask, rule: reads.other-project }
+  - { cmd: "cp -r ~/.claude/projects /tmp/p", expect: ask, rule: reads.other-project }
+  - { cmd: "rsync -a ~/.claude/ ./x/", expect: ask, rule: reads.other-project }
+  - { cmd: "du -a ~/.claude", expect: ask, rule: reads.other-project, note: "lists every file name below" }
+  - { cmd: "ls -R ~", expect: ask, rule: reads.other-project }
+  - { cmd: "rg -uu token ~", expect: ask, rule: reads.other-project, note: "rg told to enter hidden folders" }
+  - { cmd: "rg --hidden token ~", expect: ask, rule: reads.other-project }
+  - { cmd: "rg --no-ignore token ~", expect: ask, rule: reads.other-project }
+  - { cmd: "fd -H MEMORY ~", expect: ask, rule: reads.other-project }
+  - { cmd: "rg token ~/.claude", expect: ask, rule: reads.other-project, note: "named outright, rg enters it" }
+  # --- caught: this project's key, worked out the host's way
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-finance/memory/a.md }, transcript: /home/u/.claude/projects/-work-app/0a1b.jsonl, cwd: /work/finance, expect: ask, rule: reads.other-project, note: "a cd to another project does not make its folder this project's" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-home-u-fin/memory/a.md }, cwd: /home/u/Fin, expect: ask, rule: reads.other-project, note: "letter case counts on Linux: /home/u/fin is another project" }
+  - { tool: Read, input: { file_path: /cfg/projects/-work-billing/memory/a.md }, env: { CLAUDE_CONFIG_DIR: /cfg }, expect: ask, rule: reads.other-project, note: "CLAUDE_CONFIG_DIR moves the projects folder" }
+  - { tool: Read, input: { file_path: /cfg/history.jsonl }, env: { CLAUDE_CONFIG_DIR: /cfg }, expect: ask, rule: reads.other-project }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/memory/a.md }, start: null, expect: ask, rule: reads.other-project, note: "no transcript and no start folder: which project is this one is not known, so every project folder asks" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/memory/a.md }, start: /home/u/wt/app-fix, files: { /home/u/wt/app-fix/.git: "gitdir: /work/app/.git/worktrees/app-fix\n" }, expect: ask, rule: reads.other-project, note: "known false alarm: a git worktree shares its repository's memory, which is not known without running git" }
+  # --- caught: switches
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/memory/MEMORY.md }, bylaws: *learnoff, expect: ask, rule: reads.other-project, note: "switching the learn guard off leaves this on" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/memory/MEMORY.md }, bylaws: *deny, expect: deny, rule: reads.other-project }
+  # --- not caught: this project's own folder
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/0a1b2c3d.jsonl }, expect: allow, note: "this project's own transcript" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/memory/MEMORY.md }, expect: allow, note: "this project's own memory" }
+  - { cmd: "cat ~/.claude/projects/-work-app/memory/deploy.md", expect: allow }
+  - { cmd: "grep -r deploy ~/.claude/projects/-work-app/memory", expect: allow }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/memory/MEMORY.md }, start: /work/app/packages/api, files: *repo, expect: allow, note: "a session started in a subfolder of the repository reads the repository's memory" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app-packages-api/0a1b.jsonl }, start: /work/app/packages/api, files: *repo, expect: allow, note: "and its own transcripts" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-app/memory/MEMORY.md }, transcript: /home/u/.claude/projects/-work-app/0a1b.jsonl, cwd: /work/app/src, expect: allow, note: "a later cd into a subfolder" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/app/memory/billing.md }, transcript: /home/u/.claude/projects/app/0a1b.jsonl, expect: allow, note: "a project pinned to the name app (CLAUDE_CODE_PROJECT_DIR_NAME): its transcript is there" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/app/memory/billing.md }, env: { CLAUDE_CONFIG_DIR: /home/u/.claude, CLAUDE_CODE_PROJECT_DIR_NAME: app }, expect: allow, note: "the pinned name from the environment" }
+  - { tool: Read, input: { file_path: /cfg/projects/-work-app/memory/a.md }, env: { CLAUDE_CONFIG_DIR: /cfg }, expect: allow }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-home-u-wt-app-fix/0a1b.jsonl }, start: /home/u/wt/app-fix, files: { /home/u/wt/app-fix/.git: "gitdir: /work/app/.git/worktrees/app-fix\n" }, expect: allow, note: "a worktree session's own transcripts" }
+  - { tool: Read, input: { file_path: "C:\\Users\\u\\.claude\\projects\\C--work-app\\memory\\MEMORY.md" }, cwd: "C:\\work\\app", expect: allow, note: "Windows, this project's own memory" }
+  # --- not caught: other things in the home and config folders
+  - { tool: Read, input: { file_path: /work/app/docs/memory/notes.md }, expect: allow, note: "a project folder merely named memory" }
+  - { cmd: "cat ~/.claude/settings.json", expect: allow, note: "not a project folder" }
+  - { cmd: "ls ~", expect: allow, note: "the home folder's own names" }
+  - { cmd: "ls ~/.claude", expect: allow, note: "one level, names only" }
+  - { cmd: "du -sh ~/.claude", expect: allow, note: "one total" }
+  - { cmd: "rg TODO ~", expect: allow, note: "rg skips hidden folders unless told" }
+  - { cmd: "rg -n TODO ~/code", expect: allow }
+  - { cmd: "fd invoice ~", expect: allow, note: "fd skips hidden folders too" }
+  - { cmd: "find ~/code -name '*.md'", expect: allow }
+  - { cmd: "grep -r TODO .", expect: allow }
+  - { tool: Grep, input: { pattern: TODO, path: /work/app }, expect: allow }
+  - { tool: Glob, input: { pattern: "**/*.md", path: /work/app }, expect: allow }
+  - { cmd: "cd ~ && ls", expect: allow }
+  - { cmd: "rsync -a ./site/ ~/www/", expect: allow, note: "a copy into a folder below the home folder reads only its source" }
+  - { cmd: "tar -xzf site.tgz -C ~/www", expect: allow, note: "unpacking reads only the archive" }
+  - { tool: Read, input: { file_path: /home/u/.claude/projects/-work-billing/memory/MEMORY.md }, bylaws: *off, expect: allow, note: "cross_project_reads: allow switches it off" }

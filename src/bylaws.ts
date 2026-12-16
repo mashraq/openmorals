@@ -14,9 +14,10 @@ import { oneLine } from './oneline.js';
 import { DEFAULT_CODE_MINUTES, defaultOutboundBylaws } from './outbound/guard.js';
 import { normalHost, publicSuffix } from './outbound/domain.js';
 import { DETECTOR_NAMES, isDetectorName } from './rules/detectors.js';
-import type { Bylaws, BylawsLoad, DataClass, Decision, LearnBylaws, Limit, MergeBylaws, MergeClass, ModelPrice, ReviewerCompat, ReviewerProviderName, Rule, RuleMatch } from './types.js';
+import type { Bylaws, BylawsLoad, DataClass, Decision, LearnBylaws, Limit, MergeBylaws, MergeClass, ModelPrice, ReadsBylaws, ReviewerCompat, ReviewerProviderName, Rule, RuleMatch } from './types.js';
 import { DATA_CLASSES, MERGE_CLASSES, isDecision } from './types.js';
 import { defaultLearnBylaws } from './guards/learn.js';
+import { defaultReadsBylaws } from './guards/reads.js';
 import { defaultSpawns } from './tokens/agents.js';
 
 export const BYLAWS_FILENAMES = ['openmorals.yaml', 'openmorals.yml'] as const;
@@ -189,12 +190,18 @@ guards:
   #   tokens (about four bytes each; 0 turns that check off), asks about a write
   #   from the shell it cannot see, and asks before such a write in a session
   #   that has read untrusted content. "allow" switches it off; a project file
-  #   can only make it stricter. cross_project_reads (off by default): ask
-  #   before an agent reads another project's memory folder (Claude Code's
-  #   ~/.claude/projects/<key>/memory/, Qwen Code's ~/.qwen/projects/<key>/memory/).
+  #   can only make it stricter.
   #   decision: ask
   #   tokens: 10000
-  #   cross_project_reads: allow
+
+  # reads:
+  #   On by default, so it is not written out here. cross_project_reads: an
+  #   agent's read of another project's Claude Code folder (its transcripts and
+  #   memory under ~/.claude/projects/<key>/, and ~/.claude/history.jsonl, which
+  #   holds every project's prompts) asks. It takes ask, deny or allow; a
+  #   project file can only make it stricter. It is not a wall: it sees the
+  #   agent's own reads and searches, nothing else.
+  #   cross_project_reads: ask
 
   # unknown-tools:
   #   On by default with decision ask, so it is not written out here. On Claude
@@ -671,21 +678,25 @@ function readUnknownTools(o: Obj, b: Bylaws, base: Bylaws['guards']['unknown-too
 
 function readLearn(o: Obj, b: Bylaws, base: Bylaws['guards']['learn'] | undefined, e: Errors): void {
   const p = '.guards.learn';
-  checkKeys(o, ['decision', 'tokens', 'cross_project_reads'], p, e);
+  checkKeys(o, ['decision', 'tokens'], p, e);
   const d = base ?? defaultLearnBylaws();
-  const out: LearnBylaws = { decision: d.decision, tokens: d.tokens, ...(d.cross_project_reads !== undefined ? { cross_project_reads: d.cross_project_reads } : {}) };
+  const out: LearnBylaws = { decision: d.decision, tokens: d.tokens };
   if (o['decision'] !== undefined) out.decision = readDecision(o, 'decision', p, d.decision, e);
   const t = o['tokens'];
   if (t !== undefined) {
     if (typeof t === 'number' && Number.isInteger(t) && t >= 0 && t <= 1000000) out.tokens = t;
     else e.add(`${p}.tokens`, 'must be a whole number of tokens from 0 (no size check) to 1000000');
   }
-  const x = o['cross_project_reads'];
-  if (x !== undefined) {
-    if (x === 'ask' || x === 'allow') out.cross_project_reads = x;
-    else e.add(`${p}.cross_project_reads`, `must be ask or allow (got ${JSON.stringify(x)})`);
-  }
-  if (o['decision'] !== undefined || t !== undefined || x !== undefined) b.guards.learn = out;
+  if (o['decision'] !== undefined || t !== undefined) b.guards.learn = out;
+}
+
+function readReads(o: Obj, b: Bylaws, base: Bylaws['guards']['reads'] | undefined, e: Errors): void {
+  const p = '.guards.reads';
+  checkKeys(o, ['cross_project_reads'], p, e);
+  const d = base ?? defaultReadsBylaws();
+  const out: ReadsBylaws = { cross_project_reads: d.cross_project_reads };
+  if (o['cross_project_reads'] !== undefined) out.cross_project_reads = readDecision(o, 'cross_project_reads', p, d.cross_project_reads, e);
+  if (o['cross_project_reads'] !== undefined) b.guards.reads = out;
 }
 
 function readStopGuard(o: Obj, b: Bylaws, e: Errors): void {
@@ -944,7 +955,7 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   const b = cloneBylaws(base);
   const g = section(raw, 'guards', '', e);
   if (g !== null) {
-    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'unknown-tools', 'stop'], '.guards', e);
+    checkKeys(g, ['destructive', 'online-delete', 'secrets', 'self-protect', 'budget', 'loop', 'taint', 'inbound', 'document', 'outbound', 'delete', 'replace', 'packages', 'learn', 'reads', 'unknown-tools', 'stop'], '.guards', e);
     const ds = section(g, 'destructive', '.guards', e);
     if (ds !== null) {
       checkKeys(ds, ['decision', 'allow_targets'], '.guards.destructive', e);
@@ -1041,6 +1052,8 @@ export function validateBylaws(raw: unknown, source = '<memory>', base: Bylaws =
   if (pk !== null) readPackages(pk, b, d.packages, e);
   const ln = g !== null ? section(g, 'learn', '.guards', e) : null;
   if (ln !== null) readLearn(ln, b, d.learn, e);
+  const rd = g !== null ? section(g, 'reads', '.guards', e) : null;
+  if (rd !== null) readReads(rd, b, d.reads, e);
   const st = g !== null ? section(g, 'stop', '.guards', e) : null;
   if (st !== null) readStopGuard(st, b, e);
   const ut = g !== null ? section(g, 'unknown-tools', '.guards', e) : null;

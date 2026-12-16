@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 /**
@@ -147,4 +148,16 @@ export function claudeMemoryKey(input: { startFolder?: string | null; home: stri
   const key = claudeKeyOf(keyFolder);
   if (key === null) return { ok: false, why: `the key of ${keyFolder} would be longer than ${CLAUDE_KEY_RULE.maxLength} characters, and Claude Code then adds a hash its pages do not specify`, ...place };
   return { ok: true, key, from: repo === null ? 'start-folder' : 'repository', repo, folder: memoryOf(key), ...place };
+}
+
+/** What is at `<folder>/.git`, by one lstat (never git, never a read of the file): the `gitEntry` probe for the real disk. A link there is `unknown`. */
+export function gitEntryAt(folder: string): GitEntry {
+  try {
+    const st = lstatSync(join(folder, '.git'), { throwIfNoEntry: false });
+    if (st === undefined) return 'none';
+    return st.isDirectory() ? 'folder' : st.isFile() ? 'file' : 'unknown';
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'none' : 'unknown';
+  }
 }

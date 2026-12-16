@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { basename, posix } from 'node:path';
 import type { Finding, Guard, GuardContext, Where } from '../guard.js';
 import { makeWhere, quoteForReason } from '../guard.js';
@@ -10,7 +9,7 @@ import type { DetectorName } from '../rules/detectors.js';
 import { DETECTOR_NAMES, MAX_DETECTOR_HITS, detectCount } from '../rules/detectors.js';
 import type { Action, Bylaws, Decision, LearnBylaws } from '../types.js';
 import { AGENT_FOLDERS, type AgentFolders } from '../hosts/folders.js';
-import { documentPath, expandedPath } from './document.js';
+import { documentPath } from './document.js';
 import { NULL_DEVICES } from './moves.js';
 
 /**
@@ -387,242 +386,13 @@ function execFindings(ctx: GuardContext, cfg: LearnBylaws): Finding[] {
   return [];
 }
 
-/*
- * Reads of another project's memory (learn.cross-project-read). Claude Code and Qwen Code keep one memory folder per
- * project under one shared folder in the home folder (`~/.claude/projects/<key>/memory/`, `~/.qwen/projects/<key>/memory/`),
- * so nothing but the key keeps one project's notes out of another's session. A read of a folder whose key is not this
- * project's asks: a note written for that project would be read into this one.
- *
- * The folders come from the folder table (a memory row whose path is `<dir>/projects/*\/memory`); the key rule for each
- * host comes from the sources below. A host in the table with such a row and no key rule here is left out.
- * - Claude Code (https://code.claude.com/docs/en/sessions.md, "where `<project>` is your working directory path with
- *   non-alphanumeric characters replaced by `-`", a name over 200 characters cut to 200 with "a hash of the full path"
- *   appended; https://code.claude.com/docs/en/memory.md, "derived from the git repository, so all worktrees and
- *   subdirectories within the same repo share one auto memory directory"; both read 16 Dec 2026). The hash is not
- *   named, so a long key counts as this project's when its first 200 characters match and something follows them.
- *   The repository's top folder is not known from the path and the working folder alone, so the working folder and
- *   each folder above it count as this project's, down to (not including) the home folder and the root. A worktree
- *   outside the repository's folder (`git worktree add ../x`) shares its repository's key, which is not seen here, so a
- *   read of its own memory from there asks: the conservative reading.
- * - Qwen Code (https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/utils/paths.ts, `getProjectKey` and
- *   `sanitizeCwd`, and packages/core/src/memory/paths.ts, read 16 Dec 2026): the key is the folder path with every
- *   character other than a letter or digit made a dash, cut at 120, then a dash and the first 16 hex digits of the
- *   path's SHA-256 (the path in lower case on Windows); the older key, the same without the cut and the hash, is still
- *   read. Its docs say the folder is the one the session starts in; the folders above count too, as for Claude Code.
- */
-
-/**
- * The default for `cross_project_reads` when the bylaws leave it out: off. Switched on, it asked on one more of the
- * eval's harmless rows (0 of 973 before, 1 of 988 after): a read of `~/.claude/projects/app/memory/` from `/work/app`.
- * `app` is not a key Claude Code derives from a folder, but it is a name `CLAUDE_CODE_PROJECT_DIR_NAME` can pin a
- * project to, which the path and the working folder cannot tell apart from another project. The rule set for this
- * check is that a rise ships it off by default; `cross_project_reads: ask` turns it on.
- */
-export const DEFAULT_CROSS_PROJECT_READS: 'ask' | 'allow' = 'allow';
-
-export function crossProjectReads(cfg: LearnBylaws): 'ask' | 'allow' {
-  return cfg.cross_project_reads ?? DEFAULT_CROSS_PROJECT_READS;
-}
-
-type KeyRule = 'claude' | 'qwen';
-const KEY_RULES: Readonly<Record<string, KeyRule>> = { 'claude-code': 'claude', 'qwen-code': 'qwen' };
-
-interface ProjectsRoot {
-  /** The two parts before the key, in lower case (for Claude Code, `.claude` and `projects`). */
-  run: readonly [string, string];
-  name: string;
-  rule: KeyRule;
-}
-
-/** The shared projects folders, from the folder table's memory rows of the form `<dir>/projects/*\/memory`. */
-const PROJECT_ROOTS: readonly ProjectsRoot[] = AGENT_FOLDERS.flatMap((a) => {
-  const rule = KEY_RULES[a.id];
-  if (rule === undefined) return [];
-  return a.memory.flatMap((m) => {
-    const p = partsOf(m.path);
-    return m.level === 'user' && p.length === 4 && p[2] === '*' && p[3] === 'memory' ? [{ run: [p[0] as string, p[1] as string] as const, name: a.name, rule }] : [];
-  });
-});
-
-function isWindowsPath(p: string): boolean {
-  return /^[a-z]:([\\/]|$)/i.test(p) || p.startsWith('\\\\');
-}
-
-function dashed(p: string): string {
-  return p.replace(/[^a-zA-Z0-9]/g, '-');
-}
-
-/** The working folder and each folder above it, in the host's own spelling, down to (not including) the home folder and the root. */
-function projectFolders(cwd: string, home: string): string[] {
-  const win = isWindowsPath(cwd);
-  const sep = win ? '\\' : '/';
-  const norm = (p: string): string => {
-    const n = win ? p.replace(/\//g, '\\').replace(/\\+$/, '') : posix.normalize(p).replace(/\/+$/, '');
-    return win ? n.toLowerCase() : n;
-  };
-  const parts = (win ? cwd.replace(/\//g, '\\') : posix.normalize(cwd)).split(sep).filter((x) => x !== '');
-  const lead = win ? '' : '/';
-  const homeN = norm(home);
-  const out: string[] = [];
-  for (let i = parts.length; i >= (win ? 2 : 1); i--) {
-    const p = `${lead}${parts.slice(0, i).join(sep)}`;
-    if (i < parts.length && (norm(p) === homeN || homeN.startsWith(`${norm(p)}${sep}`))) break;
-    out.push(p);
-  }
-  return out;
-}
-
-/** This project's memory keys for each host, worked out from the working folder alone. On Windows they are in lower case. */
-export function ownMemoryKeys(cwd: string, home: string): { claude: Set<string>; claudeLong: string[]; qwen: Set<string> } {
-  const win = isWindowsPath(cwd);
-  const claude = new Set<string>();
-  const claudeLong: string[] = [];
-  const qwen = new Set<string>();
-  for (const f of projectFolders(cwd, home)) {
-    const c = dashed(f);
-    const cc = win ? c.toLowerCase() : c;
-    if (cc.length > 200) claudeLong.push(cc.slice(0, 200));
-    else claude.add(cc);
-    const q = win ? f.toLowerCase() : f;
-    const legacy = dashed(q);
-    qwen.add(legacy);
-    qwen.add(`${legacy.slice(0, 120) || 'root'}-${createHash('sha256').update(q).digest('hex').slice(0, 16)}`);
-  }
-  return { claude, claudeLong, qwen };
-}
-
-function isOwnKey(key: string, rule: KeyRule, where: Where): boolean {
-  const own = ownMemoryKeys(where.cwd, where.home);
-  const k = isWindowsPath(where.cwd) ? key.toLowerCase() : key;
-  if (rule === 'qwen') return own.qwen.has(k);
-  return own.claude.has(k) || (k.length > 200 && own.claudeLong.some((p) => k.startsWith(p)));
-}
-
-const GLOB = /[*?[]/;
-
-/** What a path reaches in a shared projects folder: one project's memory folder (or, by a pattern, several), one project's whole folder, or the whole projects folder (`key` null). */
-type Reach = { root: ProjectsRoot; key: string } | { root: ProjectsRoot; key: null } | { root: ProjectsRoot; key: string; folder: true };
-
-/** The absolute, normalised parts of a path an action names, `~` and folder variables expanded, from `from` when relative. */
-function absParts(word: string, where: Where, from: string): string[] {
-  const raw = expandedPath(word, where) ?? word;
-  const abs = /^([\\/]|[a-z]:)/i.test(raw) ? raw : `${from}/${raw}`;
-  return posix.normalize(abs.replace(/\\/g, '/')).split('/').filter((p) => p !== '' && p !== '.');
-}
-
-function reachOf(word: string, where: Where, from: string): Reach | null {
-  const parts = absParts(word, where, from);
-  for (let i = 0; i + 1 < parts.length; i++) {
-    const root = PROJECT_ROOTS.find((r) => parts[i]?.toLowerCase() === r.run[0] && parts[i + 1]?.toLowerCase() === r.run[1]);
-    if (root === undefined) continue;
-    const key = parts[i + 2];
-    if (key === undefined) return { root, key: null };
-    const next = parts[i + 3];
-    const intoMemory = next !== undefined && (next.toLowerCase() === 'memory' || GLOB.test(next));
-    if (next === undefined) return { root, key, folder: true };
-    if (!intoMemory) return null;
-    return { root, key };
-  }
-  return null;
-}
-
-/**
- * Whether a read of `path` by `tool` reaches another project's memory, and the finding if so. `searches`: the reader
- * reads every file below a folder it is given (a search tool, `grep -r`, `rg`), so a projects folder or a project's
- * folder given whole counts.
- */
-export function crossProjectRead(path: string, via: string, where: Where, from: string = where.cwd, searches = false): Finding | null {
-  const r = reachOf(path, where, from);
-  if (r === null) return null;
-  const shown = quoteForReason(path, 80);
-  const tail = 'a note written for another project would be read into this one, so check it belongs here';
-  if (r.key === null) {
-    if (!searches) return null;
-    return { decision: 'ask', rule: 'learn.cross-project-read', reason: `${via} searches ${shown}, the folder where ${r.root.name} keeps every project's memory, so it reaches other projects' memory folders; ${tail}` };
-  }
-  const pattern = GLOB.test(r.key);
-  if ('folder' in r && !searches) return null;
-  if (!pattern && isOwnKey(r.key, r.root.rule, where)) return null;
-  const what = pattern ? `a pattern in place of the project key (${quoteForReason(r.key, 40)}), which matches other projects' memory folders` : `the memory folder ${r.root.name} keeps for another project (${quoteForReason(r.key, 60)}), not this one`;
-  return { decision: 'ask', rule: 'learn.cross-project-read', reason: `${via} ${searches ? 'searches' : 'reads'} ${shown}, ${what}; ${tail}` };
-}
-
-/** Read tools that return file names only, never what is in them. */
-const NAME_TOOLS: ReadonlySet<string> = new Set(['ls', 'glob', 'list_directory', 'list']);
-/** Read tools that read every file below the folder they are given. */
-const SEARCH_TOOLS: ReadonlySet<string> = new Set(['grep', 'grep_search', 'search_file_content']);
-/** Shell commands whose path words are read (their output reaches the agent, or a copy of the file is made). */
-const READERS: ReadonlySet<string> = new Set([
-  'cat', 'tac', 'head', 'tail', 'less', 'more', 'most', 'bat', 'batcat', 'nl', 'od', 'xxd', 'hexdump', 'strings', 'wc', 'sort', 'uniq', 'cut', 'paste',
-  'diff', 'cmp', 'comm', 'jq', 'yq', 'sed', 'gsed', 'awk', 'gawk', 'base64', 'column', 'fold', 'fmt', 'iconv',
-  'grep', 'egrep', 'fgrep', 'zgrep', 'rg', 'ag', 'ack', 'ugrep', 'cp', 'rsync', 'scp', 'tar', 'bsdtar', 'zip',
-  'get-content', 'gc', 'type', 'select-string', 'sls', 'copy-item', 'cpi', 'copy', 'findstr',
-]);
-/** Searchers that read every file below a folder by default. */
-const ALWAYS_RECURSIVE: ReadonlySet<string> = new Set(['rg', 'ag', 'ack']);
-const GREPS: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep', 'zgrep', 'ugrep', 'select-string', 'sls', 'findstr']);
-
-function searchesBelow(name: string, args: readonly string[]): boolean {
-  if (ALWAYS_RECURSIVE.has(name)) return true;
-  if (!GREPS.has(name)) return false;
-  return args.some((a) => a === '--recursive' || a === '-recurse' || a === '/s' || /^-[a-z]*[rR]/.test(a) || a === '--dereference-recursive');
-}
-
-function crossReadActionFinding(action: Extract<Action, { kind: 'read' }>, where: Where): Finding | null {
-  const tool = action.tool.toLowerCase();
-  if (NAME_TOOLS.has(tool)) return null;
-  return crossProjectRead(action.path, action.tool, where, where.cwd, SEARCH_TOOLS.has(tool));
-}
-
-function crossReadExecFinding(ctx: GuardContext, where: Where): Finding | null {
-  if (ctx.parsed === null) return null;
-  let cwd: string | null = null;
-  for (const c of ctx.parsed.commands) {
-    const name = cmdName(c.name);
-    if (name === 'cd' || name === 'pushd' || name === 'set-location') {
-      const to = positional(c.args)[0];
-      if (to !== undefined && to !== '-') cwd = fromCwd(to, cwd);
-      continue;
-    }
-    const from = cwd === null ? where.cwd : `/${absParts(cwd, where, where.cwd).join('/')}`;
-    for (const r of c.redirects) {
-      if (!r.op.includes('<') || r.op.includes('>')) continue;
-      const f = crossProjectRead(r.target, `the redirect ${r.op}`, where, from);
-      if (f !== null) return f;
-    }
-    const args = splitArgs(c.args);
-    let words: string[] = [];
-    if (COPIERS.has(name) || name === 'cpi') {
-      // The sources only: a copy into a memory folder is a write, asked about by learn.shell-write.
-      const pos = positional(args, ['-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group', '-e', '--rsh', '-t', '--target-directory', '-destination']);
-      words = flagValues(args, ['-t', '--target-directory', '-destination']).length > 0 ? pos : pos.slice(0, -1);
-      words.push(...flagValues(args, ['-path', '-literalpath']));
-    } else if (READERS.has(name)) words = args.filter((a) => !(a.startsWith('-') && a !== '-'));
-    else if (INLINE.has(name.replace(/[\d.]+$/, '')) || /^python[\d.]*$/.test(name)) words = flagValues(args, ['-c', '-e', '--eval', '-p', '--print', '-r']).flatMap(codeTokens);
-    const searches = searchesBelow(name, args);
-    for (const w of words) {
-      const f = crossProjectRead(w, name, where, from, searches);
-      if (f !== null) return f;
-    }
-  }
-  return null;
-}
-
 export const learnGuard: Guard = {
   id: 'learn',
   isHard: () => false,
   evaluate(ctx: GuardContext): Finding[] {
     const cfg = learnBylaws(ctx.bylaws);
     if (cfg.decision === 'allow') return [];
-    const crossOn = crossProjectReads(cfg) === 'ask';
-    if (ctx.action.kind === 'read') {
-      const f = crossOn ? crossReadActionFinding(ctx.action, ctx.where ?? makeWhere()) : null;
-      return f === null ? [] : [f];
-    }
-    if (ctx.action.kind === 'exec') {
-      const f = crossOn ? crossReadExecFinding(ctx, ctx.where ?? makeWhere()) : null;
-      return [...execFindings(ctx, cfg), ...(f === null ? [] : [f])];
-    }
+    if (ctx.action.kind === 'exec') return execFindings(ctx, cfg);
     const kind = learnTarget(ctx.action);
     if (kind === null || ctx.action.kind !== 'write') return [];
     return writeFindings(ctx.action, kind, cfg, ctx.where ?? makeWhere());

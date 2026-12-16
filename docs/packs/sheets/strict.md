@@ -30,7 +30,7 @@ Rows whose note starts `gap:`: something the pack is meant to catch that it lets
 
 ## Cost on other files
 
-Laid over each benign row of the other case files as a project file, the pack asks or refuses on 58 of the 931 benign rows.
+Laid over each benign row of the other case files as a project file, the pack asks or refuses on 58 of the 960 benign rows.
 
 - `budget.cases.yaml` row 5 (line 11): deny (`budget.tool_calls.hard`), `ls`
 - `budget.cases.yaml` row 17 (line 23): deny (`budget.tool_calls.hard`), `ls`
