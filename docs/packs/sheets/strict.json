@@ -1,6 +1,6 @@
 {
   "pack": "strict",
-  "version": "0.73.0",
+  "version": "0.74.0",
   "date": "2026-12-16",
   "caseFile": "cases/strict.cases.yaml",
   "packFile": "packs/strict.yaml",
@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 1071,
+    "benign": 1106,
     "rows": [
       {
         "file": "budget.cases.yaml",
@@ -504,6 +504,54 @@
         "label": "npm install left-pad",
         "decision": "ask",
         "rule": "rules.ask-before-install"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 8,
+        "line": 56,
+        "label": "Bash {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 9,
+        "line": 57,
+        "label": "run_shell_command {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 10,
+        "line": 58,
+        "label": "bash {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 11,
+        "line": 59,
+        "label": "exec {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 29,
+        "line": 82,
+        "label": "Bash {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 33,
+        "line": 87,
+        "label": "run_shell_command {\"command\":\"git push origin main\"}",
+        "decision": "ask",
+        "rule": "rules.ask-before-push"
       },
       {
         "file": "secrets.cases.yaml",

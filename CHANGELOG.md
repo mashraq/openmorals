@@ -2,7 +2,9 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.74.0 (2026-12-16)
+
+A bylaws rule can name the hosts it applies to, so one agent can be held to stricter rules than another; while such a rule is in force, starting another agent program from a host it scopes asks, so the rule cannot be escaped by handing the work to another agent.
 
 ### Rules for one agent: `hosts:` on a rule
 - **A rule can name the hosts it applies to** (`hosts: [codex]`, or one name): `claude-code`, `codex`, `gemini-cli`, `opencode`, `openclaw`, the names `openmorals init --agent` takes. The host of a call is the adapter that received it (`openmorals hook <host>`), never a value in the call, so a reviewer agent in Codex can be kept from its edit tools, `git commit` and `git push` while the maker in Claude Code uses them. That is not read-only: a shell command can still write, and the page says so; use the host's own read-only mode or `openmorals sandbox run` for that. The documented example also catches git's own options before the subcommand (`git -c k=v push`, `git -C dir push`). A program that runs an adapter's hook is judged as that adapter: Copilot CLI and Grok Build read Claude Code's `.claude/settings.json`, so their calls are judged as `claude-code`. A rule without `hosts:` applies on every host, as before.
