@@ -515,8 +515,96 @@ function readPrices(v: unknown, e: Errors): Record<string, ModelPrice> {
   return out;
 }
 
-export function compileRuleRegex(source: string): RegExp {
-  return new RegExp(source, 'i');
+/**
+ * Bylaws that can no longer change: the object and everything under it frozen, and known to be so. `decide()`
+ * judges a sealed object as it is; any other object it copies and seals for that one decision, so a caller may still
+ * change its own bylaws between decisions and the next one sees the change. Only objects sealed here count: a frozen top
+ * over a mutable inside is not sealed.
+ */
+const SEALED = new WeakSet<object>();
+
+function deepFreeze(v: unknown, seen: Set<object>): void {
+  if (typeof v !== 'object' || v === null || seen.has(v)) return;
+  seen.add(v);
+  for (const k of Reflect.ownKeys(v)) deepFreeze((v as Record<string | symbol, unknown>)[k], seen);
+  Object.freeze(v);
+}
+
+/** Freezes `b` and everything under it, in place, and marks it sealed; returns `b`. A later write to it throws. */
+export function sealBylaws(b: Bylaws): Bylaws {
+  if (SEALED.has(b)) return b;
+  deepFreeze(b, new Set());
+  SEALED.add(b);
+  return b;
+}
+
+export function isSealedBylaws(b: Bylaws): boolean {
+  return SEALED.has(b);
+}
+
+/** Most compiled rule expressions kept at once; the least recently used goes first. */
+export const RULE_REGEX_CACHE_MAX = 512;
+
+interface KeptRegex {
+  re: RegExp;
+  source: string;
+  flags: string;
+}
+
+/** Kept expressions by flags, then by source: the rule's own source string is the key, so its hash is computed once. */
+const RULE_REGEXES = new Map<string, Map<string, KeptRegex>>();
+let keptRegexes = 0;
+
+export function ruleRegexCacheSize(): number {
+  return keptRegexes;
+}
+
+/** Drops the least recently used expression, from `prefer` when it holds one. */
+function dropOldestRegex(prefer: Map<string, KeptRegex>): void {
+  for (const m of [prefer, ...RULE_REGEXES.values()]) {
+    const oldest = m.keys().next();
+    if (oldest.done === true) continue;
+    m.delete(oldest.value);
+    keptRegexes--;
+    return;
+  }
+}
+
+function refuseCompile(): never {
+  throw new TypeError('a rule expression from compileRuleRegex is shared and cannot be recompiled');
+}
+
+/**
+ * A rule's `tool`, `command` or `path` expression, compiled (case-insensitive by default), compiled once per source and
+ * flags and kept. A RegExp without `g` or `y` keeps no state between searches (`test` and `exec` neither read nor write
+ * `lastIndex`), so one object is safe to share. The kept one is frozen (no `lastIndex` can be set), its own `compile`
+ * throws, and on every reuse its source and flags are checked, so a caller that recompiles it through
+ * `RegExp.prototype.compile` gets a new one and cannot change what a rule matches. With `g` or `y` the RegExp carries
+ * its place in `lastIndex`, so each call gets a new one and none is kept.
+ */
+export function compileRuleRegex(source: string, flags = 'i'): RegExp {
+  if (flags.includes('g') || flags.includes('y')) return new RegExp(source, flags);
+  let byFlags = RULE_REGEXES.get(flags);
+  const hit = byFlags?.get(source);
+  if (hit !== undefined && byFlags !== undefined) {
+    byFlags.delete(source);
+    if (hit.re.source === hit.source && hit.re.flags === hit.flags) {
+      byFlags.set(source, hit);
+      return hit.re;
+    }
+    keptRegexes--;
+  }
+  const re = new RegExp(source, flags);
+  Object.defineProperty(re, 'compile', { value: refuseCompile, writable: false, enumerable: false, configurable: false });
+  Object.freeze(re);
+  if (byFlags === undefined) {
+    byFlags = new Map();
+    RULE_REGEXES.set(flags, byFlags);
+  }
+  if (keptRegexes >= RULE_REGEX_CACHE_MAX) dropOldestRegex(byFlags);
+  byFlags.set(source, { re, source: re.source, flags: re.flags });
+  keptRegexes++;
+  return re;
 }
 
 export const MATCH_KEYS: readonly string[] = ['tool', 'command', 'path', 'content', 'detector', 'network'];

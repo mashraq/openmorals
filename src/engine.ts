@@ -1,4 +1,4 @@
-import { cloneBylaws, compileRuleRegex, effectiveBylaws, looseningNote } from './bylaws.js';
+import { cloneBylaws, compileRuleRegex, effectiveBylaws, isSealedBylaws, looseningNote, sealBylaws } from './bylaws.js';
 import type { Finding, Guard, GuardContext, Where } from './guard.js';
 import { makeWhere, normalizePath } from './guard.js';
 import { budgetGuard } from './guards/budget.js';
@@ -311,7 +311,10 @@ export function maskAction(action: Action, mask: readonly DetectorName[]): Actio
 export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: SessionState, guards: readonly Guard[] = BUILTIN_GUARDS, where: Partial<Where> = {}): Verdict {
   try {
     const load = toLoad(bylawsIn);
-    const bylaws = cloneBylaws(effectiveBylaws(load));
+    // A sealed policy (one `openmorals eval` judges row after row) is used as it is; any other is copied and sealed for
+    // this decision alone, so the caller's own object is never frozen or remembered. Either way a guard cannot write it.
+    const given = effectiveBylaws(load);
+    const bylaws = isSealedBylaws(given) ? given : sealBylaws(cloneBylaws(given));
     const findings: Finding[] = [];
     let parsed: ParsedCommand | null = null;
     if (action.kind === 'exec') {
@@ -327,7 +330,10 @@ export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: Ses
       try {
         for (const f of g.evaluate(ctx)) if (f.decision !== 'allow') findings.push(f);
       } catch (err: unknown) {
-        findings.push({ decision: g.isHard(bylaws) ? 'deny' : 'ask', rule: `${g.id}.error`, reason: `the ${g.id} guard failed (${errText(err)}), so it fails closed` });
+        // isHard may itself throw (a guard that writes defaults into the frozen bylaws): then it counts as hard.
+        let hard = true;
+        try { hard = g.isHard(bylaws); } catch { /* fail closed: hard */ }
+        findings.push({ decision: hard ? 'deny' : 'ask', rule: `${g.id}.error`, reason: `the ${g.id} guard failed (${errText(err)}), so it fails closed` });
       }
     }
     const meter = newRuleMeter();
