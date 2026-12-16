@@ -116,6 +116,12 @@ export interface AccountSkills {
   seeThem: string;
   /** The agent's own config folder: the variable that moves it, and where it is otherwise (relative to the home folder). */
   configDir: { env: string; home: string };
+  /**
+   * Where the agent keeps the copies it downloaded, relative to its config folder: `folder` holds one `<name>/SKILL.md`
+   * per skill (listed by name and size, never opened), `trash` is where an off value in the user or managed settings
+   * moves them. Absent when the pages read do not say.
+   */
+  downloaded?: { folder: string; trash: string };
   /** The settings key and the value that turns it off. */
   key: string;
   off: boolean;
@@ -250,7 +256,15 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
         { level: 'project', path: '.claude/settings.json', honoured: false },
       ],
       notRead: 'managed settings and files passed with --settings',
-      cannotCheck: 'whether Claude Code here signs in with a claude.ai account (it does not copy them with only an API key, on Amazon Bedrock or another provider, or in bare mode), and which version it is',
+      // The skills page, "Where synced skills load" (read 16 Dec 2026), lists the sessions that do not sync; "among others"
+      // because the list has grown at each read.
+      cannotCheck:
+        'whether Claude Code here signs in with a claude.ai account and fetches feature flags (among others, it does not copy them with only an API key, with ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or apiKeyHelper set, with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set, with telemetry off and ANTHROPIC_BASE_URL at a host other than Anthropic\'s, through a Claude apps gateway, on Amazon Bedrock or another provider, in bare mode, with --safe-mode, or with --setting-sources without user), whether your organisation has turned off the "Plugins and skills" setting on claude.ai, and which version it is',
+      // The skills page and the settings reference: downloads go to ~/.claude/skills/synced/; a false in user or managed
+      // settings moves them to ~/.claude/skills/.trash/. The pages do not say whether this follows CLAUDE_CONFIG_DIR;
+      // the variable's row says settings, history and plugins move with it, and plugins sync to plugins/synced/ beside
+      // it, so it is read below the config folder like the settings.
+      downloaded: { folder: 'skills/synced', trash: 'skills/.trash' },
       usedWhen: ['.claude.json'],
       since: 'Claude Code v2.1.273',
       sources: ['https://code.claude.com/docs/en/settings.md', 'https://code.claude.com/docs/en/settings-reference.md', 'https://code.claude.com/docs/en/skills.md', 'https://support.claude.com/en/articles/12512180-use-skills-in-claude.md'],
@@ -865,6 +879,10 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
       for (const f of a.accountSkills.files) relative(a.id, 'account skills setting', f.path);
       if (!a.accountSkills.files.some((f) => f.honoured)) out.push(`${a.id}: account skills: no settings file it is honoured in`);
       for (const u of a.accountSkills.usedWhen) relative(a.id, 'account skills sign', u);
+      if (a.accountSkills.downloaded !== undefined) {
+        relative(a.id, 'account skills downloaded folder', a.accountSkills.downloaded.folder);
+        relative(a.id, 'account skills trash folder', a.accountSkills.downloaded.trash);
+      }
     }
     for (const n of a.learnNames) if (n === '' || n.includes('/')) out.push(`${a.id}: instruction name ${JSON.stringify(n)} is not a file name`);
     if (own !== undefined && (own.includes('/') || !own.startsWith('.'))) out.push(`${a.id}: own folder ${JSON.stringify(own)} is not one dot folder`);

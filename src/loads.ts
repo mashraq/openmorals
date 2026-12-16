@@ -202,6 +202,14 @@ export interface LoadsAccountSetting {
  * `unknown`: a file it takes it from is a link, could not be read or holds another value, or the config folder could
  * not be found.
  */
+/** A copy the agent already downloaded from the account: its name and the size of its `SKILL.md`, never opened. */
+export interface LoadsDownloadedSkill {
+  name: string;
+  /** The size of its SKILL.md; null for a link. */
+  bytes: number | null;
+  /** Where a link points (not followed); null otherwise. */
+  link: string | null;
+}
 export interface LoadsAccountSkills {
   agent: string;
   /** The agent's name. */
@@ -220,6 +228,18 @@ export interface LoadsAccountSkills {
   /** The agent's config folder as shown (`~/.claude`, or the full path `CLAUDE_CONFIG_DIR` gives); null when it could not be found. */
   configDir: string | null;
   files: LoadsAccountSetting[];
+  /** Where downloaded copies are kept, as shown (`~/.claude/skills/synced`); null when the config folder could not be found or the table does not say. */
+  downloadedFolder: string | null;
+  /** Where an off value in the user (or managed) settings moves them, as shown; null as for `downloadedFolder`. */
+  trashFolder: string | null;
+  /**
+   * The copies found there, by name, sorted, each a `<name>/SKILL.md` (stat only, never opened); `[]` when the folder is
+   * not there or holds none. Null when it could not be listed: no config folder, a link on the way, or unreadable.
+   * What the last sync left, not what the next session gets.
+   */
+  downloaded: LoadsDownloadedSkill[] | null;
+  /** Why `downloaded` is null, when it is because of a link or a read error; null otherwise. */
+  downloadedWhy: string | null;
   notRead: string;
   cannotCheck: string;
   since: string;
@@ -870,6 +890,50 @@ function accountFile(s: Scan, base: string, label: (rel: string) => string, rel:
 }
 
 /**
+ * The copies in the downloaded folder: `rel` below `base`, each part looked at with lstat so a link is never followed,
+ * each entry's `SKILL.md` looked at with lstat only (never opened), at most `entriesPerFolder` entries.
+ */
+function downloadedIn(s: Scan, base: string, label: (rel: string) => string, rel: string): { list: LoadsDownloadedSkill[] | null; why: string | null } {
+  const parts = rel.split('/');
+  for (let i = 0; i < parts.length; i++) {
+    const sub = parts.slice(0, i + 1);
+    const st = s.disk.stat(join(base, ...sub));
+    if (!st.ok) {
+      if (st.missing) return { list: [], why: null };
+      s.unreadable.add(`${label(sub.join('/'))}: ${st.error}`);
+      return { list: null, why: `${label(sub.join('/'))} could not be read (${st.error})` };
+    }
+    if (st.kind === 'link') return { list: null, why: `${label(sub.join('/'))} is a link, not followed` };
+    if (st.kind !== 'folder') return { list: [], why: null };
+  }
+  const at = join(base, ...parts);
+  const r = s.disk.list(at);
+  if (!r.ok) {
+    if (r.missing) return { list: [], why: null };
+    s.unreadable.add(`${label(rel)}: ${r.error}`);
+    return { list: null, why: `${label(rel)} could not be read (${r.error})` };
+  }
+  const entries = [...r.entries].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+  if (entries.length > s.limits.entriesPerFolder) s.cut.add(label(rel));
+  const list: LoadsDownloadedSkill[] = [];
+  for (const e of entries.slice(0, s.limits.entriesPerFolder)) {
+    if (e.kind === 'link') {
+      list.push({ name: e.name, bytes: null, link: s.disk.link(join(at, e.name)) ?? '(unreadable link)' });
+      continue;
+    }
+    if (e.kind !== 'folder') continue;
+    const st = s.disk.stat(join(at, e.name, 'SKILL.md'));
+    if (!st.ok) {
+      if (!st.missing) s.unreadable.add(`${label(`${rel}/${e.name}/SKILL.md`)}: ${st.error}`);
+      continue;
+    }
+    if (st.kind === 'file') list.push({ name: e.name, bytes: st.bytes, link: null });
+    else if (st.kind === 'link') list.push({ name: e.name, bytes: null, link: s.disk.link(join(at, e.name, 'SKILL.md')) ?? '(unreadable link)' });
+  }
+  return { list, why: null };
+}
+
+/**
  * What the agent's settings say about skills copied in from the person's account (read, never written). The config
  * folder is where the table's variable puts it (`CLAUDE_CONFIG_DIR`, an absolute path), else the table's folder in the
  * home. Off only when a file the agent takes the key from sets the off value, which no other file overrides (Claude
@@ -901,13 +965,32 @@ function accountSkillsOf(s: Scan, a: AgentFolders): LoadsAccountSkills | null {
       files.push(accountFile(s, parent, (r) => join(parent, ...r.split('/')), name === '' ? f.path : `${name}/${f.path}`, t.key, f));
     }
   }
+  // The copies already downloaded, below the same config folder as the settings (the pages name ~/.claude/skills/synced
+  // and do not say whether CLAUDE_CONFIG_DIR moves it; it moves the settings and the synced plugins, so it is followed).
+  let downloadedFolder: string | null = null;
+  let trashFolder: string | null = null;
+  let downloaded: { list: LoadsDownloadedSkill[] | null; why: string | null } = { list: null, why: null };
+  const dl = t.downloaded;
+  if (dl !== undefined && !(place.moved && !place.absolute)) {
+    if (!place.moved) {
+      downloadedFolder = shown('user', `${t.configDir.home}/${dl.folder}`);
+      trashFolder = shown('user', `${t.configDir.home}/${dl.trash}`);
+      downloaded = downloadedIn(s, s.base.user, (r) => shown('user', r), `${t.configDir.home}/${dl.folder}`);
+    } else {
+      const parent = dirname(place.config);
+      const name = basename(place.config);
+      downloadedFolder = join(place.config, ...dl.folder.split('/'));
+      trashFolder = join(place.config, ...dl.trash.split('/'));
+      downloaded = downloadedIn(s, parent, (r) => join(parent, ...r.split('/')), name === '' ? dl.folder : `${name}/${dl.folder}`);
+    }
+  }
   const off = String(t.off);
   const honoured = files.filter((f) => f.file.honoured);
   const stopped = honoured.find((f) => f.file.found === off);
   const unsure = [...(noConfig === null ? [] : [noConfig]), ...honoured.flatMap((f) => (f.why === null ? [] : [f.why]))];
   const state: LoadsAccountSkills['state'] = stopped !== undefined ? 'off' : unsure.length > 0 ? 'unknown' : 'may';
   const why = stopped !== undefined ? `${t.key} is ${off} in ${stopped.file.path}` : unsure.length > 0 ? unsure.join('; ') : `no settings file read here sets ${t.key} to ${off}`;
-  return { agent: a.id, name: a.name, what: t.what, where: t.where, when: t.when, includes: t.includes, seeThem: t.seeThem, state, why, key: t.key, off: t.off, configDir, files: files.map((f) => f.file), notRead: t.notRead, cannotCheck: t.cannotCheck, since: t.since, sources: t.sources, read: t.read };
+  return { agent: a.id, name: a.name, what: t.what, where: t.where, when: t.when, includes: t.includes, seeThem: t.seeThem, state, why, key: t.key, off: t.off, configDir, files: files.map((f) => f.file), downloadedFolder, trashFolder, downloaded: downloaded.list, downloadedWhy: downloaded.why, notRead: t.notRead, cannotCheck: t.cannotCheck, since: t.since, sources: t.sources, read: t.read };
 }
 
 function sizeOf(instructions: readonly LoadsInstruction[], skills: readonly LoadsSkill[]): LoadsSize {
@@ -1051,18 +1134,30 @@ function mcpLines(m: LoadsMcp, out: string[]): void {
   }
 }
 
-/** The lines for skills copied in from the person's account: whether they may load, whose they are, what stops it, what was read and what was not. */
+/** Copies named in the text report before the rest is left to `--json`. */
+const DOWNLOADED_SHOWN = 10;
+
+/**
+ * Two lines for skills copied in from the person's account: whether they may load and any copies already downloaded,
+ * then where the off value stops it. What was read and what cannot be checked are in `--json` and docs/loads.md.
+ */
 function accountLines(x: LoadsAccountSkills, out: string[]): void {
   const off = String(x.off);
-  out.push(`  ${x.what} (copied in from your account): ${x.agent}`);
-  if (x.state === 'may') out.push(`    They may load in ${x.where}: ${x.since} and later copies them in ${x.when}, and ${x.why}.`);
-  else out.push(`    Could not tell whether they load in ${x.where}: ${x.why}.`);
-  out.push(`    They include ${x.includes}; loads cannot name them (${x.seeThem}).`);
-  const stops = x.files.filter((f) => f.honoured).map((f) => `${f.path} (${f.level === 'config' ? 'every project' : 'this project only'})`);
-  out.push(`    To stop it, set "${x.key}": ${off} in ${stops.join(' or ')}; loads reads these and never writes them.`);
-  out.push(`    Not checked: ${x.cannotCheck}; ${x.notRead}.`);
-  out.push(`    Settings read: ${x.files.map((f) => `${f.path} (${f.found}${f.honoured ? '' : `; ${x.name} ignores ${off} for this key there`})`).join('; ')}.`);
-  out.push(`    Documentation read ${x.read}: ${x.sources.join(' ')}`);
+  const state = x.state === 'may' ? `${x.what} may load in ${x.where} (${x.since} and later copies them in ${x.when}; ${x.why})` : `could not tell whether ${x.what} load in ${x.where}: ${x.why}`;
+  const list = x.downloaded ?? [];
+  let copies: string;
+  if (list.length > 0) {
+    const named = list.slice(0, DOWNLOADED_SHOWN).map((d) => `${d.name} (${d.link !== null ? 'link, not followed' : d.bytes === null ? 'size unknown' : `${d.bytes} bytes`})`);
+    const more = list.length > DOWNLOADED_SHOWN ? `, and ${list.length - DOWNLOADED_SHOWN} more in --json` : '';
+    copies = `downloaded copies found in ${x.downloadedFolder ?? ''}: ${named.join(', ')}${more} (names and sizes only, never opened; what the last sync left, ${x.seeThem})`;
+  } else copies = `${x.downloadedWhy !== null ? `${x.downloadedWhy}, so ` : ''}loads cannot name them (${x.seeThem})`;
+  out.push(`  ${x.agent}: ${state}; ${copies}.`);
+  const stops = x.files
+    .filter((f) => f.honoured)
+    .map((f) => (f.level === 'config' ? `${f.path} (every project${x.trashFolder !== null ? `; it also moves the downloaded copies to ${x.trashFolder}` : ''})` : `${f.path} (this project only; it stops them loading and leaves the downloaded copies)`));
+  if (x.configDir === null) stops.push('your user settings.json (every project)');
+  const ignored = x.files.filter((f) => !f.honoured && f.found === off).map((f) => `; a ${off} in ${f.path} is ignored for this key`).join('');
+  out.push(`    To stop it, set "${x.key}": ${off} in ${stops.join(' or ')}${ignored}; what was read and what was not checked: --json and docs/loads.md.`);
 }
 
 export function formatLoadsText(r: LoadsReport): string {

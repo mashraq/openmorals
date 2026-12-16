@@ -152,6 +152,9 @@ describe('account skills in the agent folder table', () => {
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'config', path: '/etc/x.json', honoured: true }] } })]).some((p) => /x: account skills setting .*not a relative path/.test(p)));
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, configDir: { env: 'X_CONFIG_DIR', home: '../x' } } })]).some((p) => /x: account skills config folder .*not a relative path/.test(p)));
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, usedWhen: ['../x'] } })]).some((p) => /x: account skills sign .*not a relative path/.test(p)));
+    assert.deepEqual(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: 'skills/synced', trash: 'skills/.trash' } } })]), []);
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: '/x/synced', trash: 'skills/.trash' } } })]).some((p) => /x: account skills downloaded folder .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, downloaded: { folder: 'skills/synced', trash: '../trash' } } })]).some((p) => /x: account skills trash folder .*not a relative path/.test(p)));
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'project', path: '.x/settings.json', honoured: false }] } })]).some((p) => /x: account skills: no settings file it is honoured in/.test(p)));
   });
 
@@ -167,6 +170,8 @@ describe('account skills in the agent folder table', () => {
       { level: 'project', path: '.claude/settings.local.json', honoured: true },
       { level: 'project', path: '.claude/settings.json', honoured: false },
     ]);
+    assert.deepEqual(a.downloaded, { folder: 'skills/synced', trash: 'skills/.trash' });
+    for (const x of [/among others/, /ANTHROPIC_AUTH_TOKEN/, /apiKeyHelper/, /CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC/, /ANTHROPIC_BASE_URL/, /gateway/, /Amazon Bedrock/, /bare mode/, /--safe-mode/, /--setting-sources/, /"Plugins and skills" setting on claude\.ai/]) assert.match(a.cannotCheck, x);
     assert.match(a.since, /v2\.1\.273/);
     assert.ok(a.sources.includes('https://code.claude.com/docs/en/settings.md') && a.sources.includes('https://code.claude.com/docs/en/settings-reference.md') && a.sources.includes('https://code.claude.com/docs/en/skills.md'));
     assert.equal(a.read, '2026-12-16');
