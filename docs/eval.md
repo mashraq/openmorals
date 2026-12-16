@@ -51,6 +51,8 @@ MEASURED on 24 Nov 2026 with `openmorals eval --json`, five runs back to back, o
 
 Ranges are the lowest and highest of the five runs. The time is a decision inside a warm process: 25 timed repetitions of every row after one untimed pass, so each figure comes from rows x 25 samples. It does not include starting a process (about 0.09 s per hook call, [ADR 0004](adr/0004-enforcement-outside-the-model.md)), reading the bylaws, or resolving symbolic links (rows take every path as it is written; the live hook resolves links, which added about 40 µs where it was measured in 0.6.2). Other machines will differ; run it on yours.
 
+**Whole-run time (MEASURED 16 Dec 2026).** On a 4-core Linux machine with Node 22, the whole `openmorals eval` (2,927 rows) took 21.6 s at 0.72.0 and 35.3 s under `--bylaws packs/warehouse.yaml`, whose long rule expressions were compiled again for every action, and the policy copied for each. With each expression compiled once and one frozen copy of the policy per row, the same runs take 15.7 s and 15.1 s (medians of three), and every row is decided the same, by the same rule (`--since` against a score saved before the change). The per-decision times in the tables above were measured before this change.
+
 **What 100% means, and what it does not.** The rows were written with the guards, and `npm test` already fails when any of them does not match. So the shipped score says the guards still do what their tables say, measured the same way on every install. It is not a catch rate on attacks nobody wrote down: a guard cannot be scored on a row that does not exist. To measure that, write rows for the commands your agents run and the ones you fear, and score them with `--cases`.
 
 ## Content-rule rows (0.15.0)
