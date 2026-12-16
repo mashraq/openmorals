@@ -96,16 +96,21 @@ const RUNNER_VALUE = new Set(['-p', '--package', '-c', '--call', '--registry', '
 /** The host's own help options. A bare word `help` is a name, never help. */
 const HELP = new Set(['-h', '--help']);
 
-function programOfPackage(pkg: string): Program | null {
+/** The program a runner's package starts: its last part, with no version, is one of `names` or starts with one and a dash. */
+function programOfPackage(pkg: string, names: readonly string[]): string | null {
   const bare = pkg.replace(/^@[^/]+\//, '').replace(/@[^@/]*$/, '').toLowerCase();
-  return PROGRAMS.find((p) => bare === p.adds.program || bare.startsWith(`${p.adds.program}-`)) ?? null;
+  return names.find((n) => bare === n || bare.startsWith(`${n}-`)) ?? null;
 }
 
-/** The program a command runs and the words after its name: directly, or through a package runner. */
-function programOf(c: SimpleCommand): { p: Program; rest: string[]; shown: string } | null {
+/**
+ * The program a command runs, when it is one of `names`, and the words after its name: run directly (by its base name,
+ * so a path or `.exe` counts), or through a package runner (`npx`, `bunx`, `pnpx`, `npm exec`, `pnpm dlx`, `yarn dlx`,
+ * `bun x`) whose package's last part is the name or starts with it and a dash (`@anthropic-ai/claude-code`). The
+ * wrappers the shell parser takes off (`env`, `sudo`, `bash -c` ...) are already off. Null for any other command.
+ */
+export function programRun(c: SimpleCommand, names: readonly string[]): { program: string; rest: string[]; shown: string } | null {
   const name = cmdName(c.name);
-  const direct = PROGRAMS.find((p) => p.adds.program === name);
-  if (direct !== undefined) return { p: direct, rest: c.args, shown: direct.adds.program };
+  if (names.includes(name)) return { program: name, rest: c.args, shown: name };
   let args = c.args;
   const managed = MANAGERS.get(name);
   if (managed !== undefined) {
@@ -119,10 +124,20 @@ function programOf(c: SimpleCommand): { p: Program; rest: string[]; shown: strin
       if (RUNNER_VALUE.has(a)) i++;
       continue;
     }
-    const p = programOfPackage(a);
-    return p === null ? null : { p, rest: args.slice(i + 1), shown: `${name} ${a}` };
+    const p = programOfPackage(a, names);
+    return p === null ? null : { program: p, rest: args.slice(i + 1), shown: `${name} ${a}` };
   }
   return null;
+}
+
+const PROGRAM_NAMES: readonly string[] = PROGRAMS.map((p) => p.adds.program);
+
+/** The program a command runs and the words after its name: directly, or through a package runner. */
+function programOf(c: SimpleCommand): { p: Program; rest: string[]; shown: string } | null {
+  const run = programRun(c, PROGRAM_NAMES);
+  if (run === null) return null;
+  const p = PROGRAMS.find((x) => x.adds.program === run.program);
+  return p === undefined ? null : { p, rest: run.rest, shown: run.shown };
 }
 
 /**

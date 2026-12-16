@@ -185,12 +185,30 @@ export interface StopGuardBylaws {
   after_denies: number;
 }
 
+/**
+ * The hosts openmorals has an adapter for: the agent programs whose calls reach it through `openmorals hook <host>`. A
+ * rule's `hosts` names some of them; the host of a call is the adapter that received it.
+ */
+export type AdapterHost = 'claude-code' | 'codex' | 'gemini-cli' | 'opencode' | 'openclaw';
+
+export const ADAPTER_HOSTS: readonly AdapterHost[] = Object.freeze(['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw'] as const);
+
+export function isAdapterHost(v: unknown): v is AdapterHost {
+  return typeof v === 'string' && (ADAPTER_HOSTS as readonly string[]).includes(v);
+}
+
 export interface Rule {
   id: string;
   match: RuleMatch;
   decision: RuleDecision;
   reason: string;
   hard: boolean;
+  /**
+   * The hosts this rule applies to: it is judged only on a call that one of them received. Absent: every host. A call
+   * whose host is not known (`openmorals check`, `guardCall`, an eval row without `host`) is judged by every rule, scoped
+   * or not. Never empty; each name is one of `ADAPTER_HOSTS`.
+   */
+  hosts?: AdapterHost[];
   /**
    * `true` (0.57.0, a deny rule only): the tripwire. When this rule refuses a call, the session is stopped as
    * `openmorals stop <session>` would, until a person clears it.

@@ -6,8 +6,8 @@ import { defaultLearnBylaws } from '../guards/learn.js';
 import { defaultReadsBylaws } from '../guards/reads.js';
 import { defaultMcpAddBylaws } from '../guards/mcp-add.js';
 import { defaultDataClass, defaultOutboundBylaws } from '../outbound/guard.js';
-import type { Bylaws, Decision, LearnBylaws, Limit, Loosening, ReadsBylaws } from '../types.js';
-import { DATA_CLASSES, decisionRank, replaceRank, steerRank } from '../types.js';
+import type { AdapterHost, Bylaws, Decision, LearnBylaws, Limit, Loosening, ReadsBylaws } from '../types.js';
+import { ADAPTER_HOSTS, DATA_CLASSES, decisionRank, replaceRank, steerRank } from '../types.js';
 
 export type { Loosening } from '../types.js';
 
@@ -221,8 +221,19 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
     const m = c.rules.find((x) => x.id === r.id);
     if (m === undefined) {
       out.push({ field: `rules.${r.id}`, candidate: '(missing)', baseline: r.decision });
-      if (fix) c.rules.push({ ...r, match: { ...r.match } });
+      if (fix) c.rules.push(copyRule(r));
       continue;
+    }
+    // The hosts a rule applies to (absent: every host): the candidate must still name every host the baseline's rule
+    // applies on, so a narrower list (or a list where the baseline has none) is looser. Fixed by the union, or by
+    // dropping the list when the baseline has none.
+    const lost = hostsLost(m.hosts, r.hosts);
+    if (lost.length > 0) {
+      out.push({ field: `rules.${r.id}.hosts`, candidate: m.hosts === undefined ? '(every host)' : m.hosts.join(', '), baseline: r.hosts === undefined ? '(every host)' : r.hosts.join(', ') });
+      if (fix) {
+        if (r.hosts === undefined) delete m.hosts;
+        else m.hosts = [...(m.hosts ?? []), ...lost];
+      }
     }
     dec(`rules.${r.id}.decision`, m.decision, r.decision, (d) => (m.decision = d === 'deny' ? 'deny' : 'ask'));
     flag(`rules.${r.id}.hard`, m.hard, r.hard, () => (m.hard = true));
@@ -251,6 +262,21 @@ function walk(c: Bylaws, b: Bylaws, fix: boolean): Loosening[] {
   kept('merge.always_review', c.merge?.always_review ?? [], b.merge?.always_review ?? [], (l) => (c.merge = { ...c.merge, review_free: c.merge?.review_free ?? [], always_review: l }));
   kept('merge.boundary_paths', c.merge?.boundary_paths ?? [], b.merge?.boundary_paths ?? [], (l) => (c.merge = { ...c.merge, review_free: c.merge?.review_free ?? [], always_review: c.merge?.always_review ?? [], boundary_paths: l }));
   return out;
+}
+
+/** A rule copied so the copy shares no object with it (its `match` and its `hosts`). */
+function copyRule<R extends Bylaws['rules'][number]>(r: R): R {
+  return { ...r, match: { ...r.match }, ...(r.hosts !== undefined ? { hosts: [...r.hosts] } : {}) };
+}
+
+/**
+ * The hosts a baseline rule applies on that the candidate's copy no longer does: none when the candidate names no hosts
+ * (every host); every host when only the candidate names some, reported as the hosts it leaves out.
+ */
+function hostsLost(candidate: readonly AdapterHost[] | undefined, baseline: readonly AdapterHost[] | undefined): AdapterHost[] {
+  if (candidate === undefined) return [];
+  const base = baseline ?? ADAPTER_HOSTS;
+  return base.filter((h) => !candidate.includes(h));
 }
 
 /**
@@ -324,7 +350,7 @@ export function tighten(candidate: Bylaws, floor: Bylaws): { bylaws: Bylaws; ign
   for (const r of projectRules) {
     if (floor.rules.some((u) => u.id === r.id)) ignored.push({ field: `rules.${r.id}`, candidate: RULE_KEPT_BESIDE, baseline: '(user rule kept as written)' });
   }
-  c.rules = [...floor.rules.map((r) => ({ ...r, match: { ...r.match } })), ...projectRules];
+  c.rules = [...floor.rules.map((r) => copyRule(r)), ...projectRules];
   ignored.push(...walk(c, floor, true));
   return { bylaws: c, ignored };
 }

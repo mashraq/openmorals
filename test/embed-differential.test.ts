@@ -18,8 +18,10 @@ import { REPO_ROOT } from './helpers.js';
 // fresh temporary project, so a row's faked files, session sketch or counts are not applied: this compares the two
 // paths with each other, not with the row's `expect` (cases.test.ts does that).
 //
-// Rows left out, by name: a row with `shell: cmd` (no Claude Code tool runs cmd.exe) and a row with `host: codex` or
-// `host: gemini-cli` (its tool is another host's and is mapped by that host's adapter).
+// Rows left out, by name: a row with `shell: cmd` (no Claude Code tool runs cmd.exe), a row with a `host` other than
+// claude-code (its tool is another host's and is mapped by that host's adapter), and a row whose user or project file
+// has a rule with `hosts` (guardCall has no host, so every rule applies to it: stricter by design; the hook knows it is
+// Claude Code). test/rule-hosts.test.ts checks guardCall on such a rule.
 //
 // One rule name differs and is counted as the same answer: the hook's `adapter.unknown-tool` and guardCall's
 // `embed.unknown-tool` read the same user setting (guards.unknown-tools); the hook asks once per name per session,
@@ -58,6 +60,12 @@ interface Row {
   expect: string;
 }
 
+/** True when a row's raw user or project file has a rule that names `hosts`. */
+function hasHostRule(file: unknown): boolean {
+  const rules = typeof file === 'object' && file !== null ? (file as Record<string, unknown>)['rules'] : undefined;
+  return Array.isArray(rules) && rules.some((r) => typeof r === 'object' && r !== null && (r as Record<string, unknown>)['hosts'] !== undefined);
+}
+
 /** The rows the test runs, and the rows left out with the reason. */
 export function diffRows(): { rows: Row[]; left: { file: string; index: number; why: string }[] } {
   const rows: Row[] = [];
@@ -67,7 +75,8 @@ export function diffRows(): { rows: Row[]; left: { file: string; index: number; 
     assert.equal(doc.cases.length, f.cases.length, `${f.file}: raw rows and loaded rows differ in number`);
     f.cases.forEach((c, i) => {
       const raw = doc.cases[i] ?? {};
-      if (raw['host'] === 'codex' || raw['host'] === 'gemini-cli') return void left.push({ file: f.file, index: i, why: `host: ${String(raw['host'])}` });
+      if (raw['host'] !== undefined && raw['host'] !== 'claude-code') return void left.push({ file: f.file, index: i, why: `host: ${String(raw['host'])}` });
+      if (hasHostRule(c.bylaws) || hasHostRule(c.project)) return void left.push({ file: f.file, index: i, why: 'a rule names hosts' });
       if (raw['shell'] === 'cmd') return void left.push({ file: f.file, index: i, why: 'shell: cmd' });
       let tool: string;
       let input: Record<string, unknown>;

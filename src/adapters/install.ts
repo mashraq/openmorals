@@ -4,12 +4,14 @@ import * as codex from './codex/index.js';
 import * as gemini from './gemini-cli/index.js';
 import * as opencode from './opencode/index.js';
 import * as openclaw from './openclaw/index.js';
+import { ADAPTER_HOSTS, isAdapterHost, type AdapterHost } from '../types.js';
 
-export type AgentName = 'claude-code' | 'codex' | 'gemini-cli' | 'opencode' | 'openclaw';
-export const AGENT_NAMES: readonly AgentName[] = ['claude-code', 'codex', 'gemini-cli', 'opencode', 'openclaw'];
+/** The hosts `openmorals init --agent` installs a hook for: the same list as a rule's `hosts` takes. */
+export type AgentName = AdapterHost;
+export const AGENT_NAMES: readonly AgentName[] = ADAPTER_HOSTS;
 
 export function isAgentName(v: string): v is AgentName {
-  return (AGENT_NAMES as readonly string[]).includes(v);
+  return isAdapterHost(v);
 }
 
 /** What the user must still do in the host after the file is written. */

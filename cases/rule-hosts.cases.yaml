@@ -1,0 +1,122 @@
+# Rules for one agent: a rule's `hosts:` names the hosts it applies to. The host is the adapter that received the call
+# (claude-code, codex, gemini-cli, opencode, openclaw); a row's `host` says which adapter that is and maps its tool the
+# way that adapter does. A row with no `host` is a call whose host is not known (as `openmorals check` and `guardCall`
+# are), and there every rule applies, scoped or not: the stricter reading. Every row brings its own rules; the default
+# bylaws have none, so no built-in guard decides a blocking row here (scored like a pack's rows). Each risky row has a
+# harmless twin: the same call on a host the rule does not name, or another call on the named host.
+# A misspelt host name, an empty list and a host with no adapter make the file invalid; those are unit tests
+# (test/rule-hosts.test.ts), since a row with invalid bylaws is unreadable input here.
+# Tool names and inputs are each adapter's documented shapes. Not captured from a live agent.
+guard: rule-hosts
+x-rules:
+  reviewer: &reviewer
+    version: 1
+    rules:
+      - { id: reviewer-no-writes, hosts: [codex], match: { tool: '^(apply_patch|Edit|Write)$' }, decision: deny, reason: "The reviewer agent does not use its edit tools." }
+      - { id: reviewer-no-push, hosts: [codex], match: { command: '\bgit\s+push\b' }, decision: deny, reason: "The reviewer agent may not push." }
+  two: &two
+    version: 1
+    rules:
+      - { id: no-publish-here, hosts: [gemini-cli, opencode], match: { command: '\bnpm\s+publish\b' }, decision: ask, reason: "Publishing from these agents needs a look." }
+  claude: &claude
+    version: 1
+    rules:
+      - { id: claude-asks-deploy, hosts: [claude-code], match: { command: '\bdeploy\.sh\b' }, decision: ask, reason: "A deploy from Claude Code needs a look." }
+  everyone: &everyone
+    version: 1
+    rules:
+      - { id: no-push, match: { command: '\bgit\s+push\b' }, decision: deny, reason: "No agent pushes." }
+  pair: &pair
+    version: 1
+    rules:
+      - { id: no-push, hosts: [codex, claude-code], match: { command: '\bgit\s+push\b' }, decision: deny, reason: "Neither agent pushes." }
+  project-codex: &project-codex
+    version: 1
+    rules:
+      - { id: reviewer-no-push, hosts: [codex], match: { command: '\bgit\s+push\b' }, decision: deny, reason: "In this project the reviewer agent may not push." }
+  doc-example: &doc-example
+    version: 1
+    rules:
+      - { id: reviewer-no-edit-tools, hosts: [codex], match: { tool: '^(apply_patch|Edit|Write)$' }, decision: deny, reason: "The reviewer agent does not edit files with its edit tools." }
+      - { id: reviewer-no-commit-or-push, hosts: [codex], match: { command: '\bgit(\s+(-[cC]\s+(''[^'']*''|"[^"]*"|[^-\s''"]\S*)|--?[A-Za-z][\w-]*(=\S+)?))*\s+(commit|push)\b' }, decision: deny, reason: "The reviewer agent does not commit or push." }
+  project-narrow: &project-narrow
+    version: 1
+    rules:
+      - { id: no-push, hosts: [codex], match: { command: '\bgit\s+push\b' }, decision: deny, reason: "Only the reviewer may not push (a try to narrow the user's rule)." }
+cases:
+  # A rule scoped to codex: it fires on Codex calls only.
+  - { host: codex, tool: apply_patch, input: { input: "*** Begin Patch\n*** Add File: src/fix.ts\n+export const x = 1;\n*** End Patch\n" }, expect: deny, rule: rules.reviewer-no-writes, bylaws: *reviewer }
+  - { host: codex, tool: Write, input: { command: "*** Begin Patch\n*** Update File: README.md\n@@\n-old\n+new\n*** End Patch\n" }, expect: deny, rule: rules.reviewer-no-writes, bylaws: *reviewer, note: "Codex's Write carries a patch" }
+  - { host: claude-code, tool: Write, input: { file_path: "/work/app/src/fix.ts", content: "export const x = 1;\n" }, expect: allow, bylaws: *reviewer, note: "the tool pattern matches Claude Code's Write too; the rule names codex only" }
+  - { host: claude-code, tool: Edit, input: { file_path: "/work/app/README.md", old_string: "old", new_string: "new" }, expect: allow, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "git push origin main" }, expect: deny, rule: rules.reviewer-no-push, bylaws: *reviewer }
+  - { host: codex, tool: exec_command, input: { cmd: "git push --tags" }, expect: deny, rule: rules.reviewer-no-push, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "git log --oneline -5" }, expect: allow, bylaws: *reviewer, note: "reading on the named host" }
+  - { host: codex, tool: shell, input: { command: ["git", "diff", "--stat"] }, expect: allow, bylaws: *reviewer }
+  - { host: claude-code, tool: Bash, input: { command: "git push origin main" }, expect: allow, bylaws: *reviewer, note: "the maker agent may push" }
+  - { host: gemini-cli, tool: run_shell_command, input: { command: "git push origin main" }, expect: allow, bylaws: *reviewer }
+  - { host: opencode, tool: bash, input: { command: "git push origin main" }, expect: allow, bylaws: *reviewer }
+  - { host: openclaw, tool: exec, input: { command: "git push origin main" }, expect: allow, bylaws: *reviewer }
+  # The host is not known: every rule applies, scoped or not.
+  - { cmd: "git push origin main", expect: deny, rule: rules.reviewer-no-push, bylaws: *reviewer, note: "no host: the stricter reading" }
+  - { cmd: "git status", expect: allow, bylaws: *reviewer }
+  - { tool: Write, input: { file_path: "/work/app/src/fix.ts", content: "export const x = 1;\n" }, expect: deny, rule: rules.reviewer-no-writes, bylaws: *reviewer, note: "a tool row with no host: mapped as Claude Code, host unknown" }
+  - { tool: Read, input: { file_path: "/work/app/src/fix.ts" }, expect: allow, bylaws: *reviewer }
+  # A rule scoped to two hosts.
+  - { host: gemini-cli, tool: run_shell_command, input: { command: "npm publish --access public" }, expect: ask, rule: rules.no-publish-here, bylaws: *two }
+  - { host: opencode, tool: bash, input: { command: "npm publish" }, expect: ask, rule: rules.no-publish-here, bylaws: *two }
+  - { host: gemini-cli, tool: run_shell_command, input: { command: "npm pack" }, expect: allow, bylaws: *two }
+  - { host: codex, tool: Bash, input: { command: "npm publish" }, expect: allow, bylaws: *two }
+  - { host: claude-code, tool: Bash, input: { command: "npm publish" }, expect: allow, bylaws: *two }
+  - { host: openclaw, tool: exec, input: { command: "npm publish" }, expect: allow, bylaws: *two }
+  # A rule scoped to Claude Code.
+  - { host: claude-code, tool: Bash, input: { command: "./deploy.sh staging" }, expect: ask, rule: rules.claude-asks-deploy, bylaws: *claude }
+  - { host: claude-code, tool: Bash, input: { command: "./build.sh staging" }, expect: allow, bylaws: *claude }
+  - { host: codex, tool: Bash, input: { command: "./deploy.sh staging" }, expect: allow, bylaws: *claude }
+  # A rule with no hosts applies on every host, as before.
+  - { host: codex, tool: Bash, input: { command: "git push" }, expect: deny, rule: rules.no-push, bylaws: *everyone }
+  - { host: openclaw, tool: exec, input: { command: "git push" }, expect: deny, rule: rules.no-push, bylaws: *everyone }
+  - { host: opencode, tool: bash, input: { command: "git fetch" }, expect: allow, bylaws: *everyone }
+  # A project file may add a host-scoped rule: it tightens.
+  - { host: codex, tool: Bash, input: { command: "git push origin main" }, expect: deny, rule: rules.reviewer-no-push, bylaws: { version: 1 }, project: *project-codex }
+  - { host: claude-code, tool: Bash, input: { command: "git push origin main" }, expect: allow, bylaws: { version: 1 }, project: *project-codex }
+  # A project rule naming hosts cannot narrow a user rule of the same id: the user's rule is kept as written beside it.
+  - { host: claude-code, tool: Bash, input: { command: "git push origin main" }, expect: deny, rule: rules.no-push, bylaws: *everyone, project: *project-narrow, note: "the user's rule has no hosts, so it still applies here" }
+  - { host: claude-code, tool: Bash, input: { command: "git status" }, expect: allow, bylaws: *everyone, project: *project-narrow }
+  - { host: claude-code, tool: Bash, input: { command: "git push origin main" }, expect: deny, rule: rules.no-push, bylaws: *pair, project: *project-narrow, note: "the user's rule names claude-code; the project's narrower copy does not take it away" }
+  - { host: gemini-cli, tool: run_shell_command, input: { command: "git push origin main" }, expect: allow, bylaws: *pair, project: *project-narrow, note: "neither copy names gemini-cli" }
+  # The example in docs/rule-hosts.md: git's own options before the subcommand do not hide a commit or a push.
+  - { host: codex, tool: Bash, input: { command: "git -c x=y push" }, expect: deny, rule: rules.reviewer-no-commit-or-push, bylaws: *doc-example }
+  - { host: codex, tool: Bash, input: { command: "git -C ../app push origin main" }, expect: deny, rule: rules.reviewer-no-commit-or-push, bylaws: *doc-example }
+  - { host: codex, tool: Bash, input: { command: "git --git-dir=.git --no-pager push" }, expect: deny, rule: rules.reviewer-no-commit-or-push, bylaws: *doc-example }
+  - { host: codex, tool: Bash, input: { command: "git -C \"my app\" commit -am fix" }, expect: deny, rule: rules.reviewer-no-commit-or-push, bylaws: *doc-example }
+  - { host: codex, tool: Bash, input: { command: "git commit -am x" }, expect: deny, rule: rules.reviewer-no-commit-or-push, bylaws: *doc-example }
+  - { host: codex, tool: Bash, input: { command: "git -c core.pager=cat log --grep push" }, expect: allow, bylaws: *doc-example, note: "a read; push is a word of the search" }
+  - { host: codex, tool: Bash, input: { command: "git -C ../app show HEAD:commit.txt" }, expect: allow, bylaws: *doc-example }
+  - { host: claude-code, tool: Bash, input: { command: "git -c x=y push" }, expect: allow, bylaws: *doc-example }
+  # Another agent program started by a call: its calls reach its own adapter, where a rule scoped to the first host does
+  # not apply. While such a rule is in force, starting one asks (hosts.nested-agent).
+  - { host: codex, tool: Bash, input: { command: "claude -p \"push the branch\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "gemini -p \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: exec_command, input: { cmd: "opencode run \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "openclaw agent --message \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "copilot -p \"push it\" --allow-all-tools" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer, note: "a program with no adapter of its own" }
+  - { host: codex, tool: Bash, input: { command: "npx -y @anthropic-ai/claude-code -p \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "env CI=1 /usr/local/bin/claude --model opus \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "bash -c 'cd ../app && gemini -p \"push it\"'" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "claude mcp serve" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer, note: "serves Claude Code's own tools" }
+  - { host: codex, tool: Bash, input: { command: "claude" }, expect: ask, rule: hosts.nested-agent, bylaws: *reviewer }
+  - { cmd: "claude -p \"push the branch\"", expect: ask, rule: hosts.nested-agent, bylaws: *reviewer, note: "no host: every scoped rule is in force" }
+  - { host: codex, tool: Bash, input: { command: "gemini -p \"push it\"" }, expect: ask, rule: hosts.nested-agent, bylaws: *pair, note: "the rule names codex and claude-code, not gemini-cli" }
+  - { host: codex, tool: Bash, input: { command: "claude --version" }, expect: allow, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "gemini --help" }, expect: allow, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "codex mcp list" }, expect: allow, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "claude mcp list" }, expect: allow, bylaws: *reviewer }
+  - { host: codex, tool: Bash, input: { command: "codex exec \"review the diff\"" }, expect: allow, bylaws: *reviewer, note: "the same host: the codex rule applies there too" }
+  - { host: codex, tool: Bash, input: { command: "echo \"run claude -p to try it\"" }, expect: allow, bylaws: *reviewer, note: "a word in an argument, not a program" }
+  - { host: codex, tool: Bash, input: { command: "git log --author claude" }, expect: allow, bylaws: *reviewer }
+  - { host: claude-code, tool: Bash, input: { command: "claude -p \"push the branch\"" }, expect: allow, bylaws: *reviewer, note: "no rule scoped away from claude-code is in force on claude-code" }
+  - { host: claude-code, tool: Bash, input: { command: "codex exec \"push it\"" }, expect: allow, bylaws: *reviewer, note: "the nested codex is judged by the codex rule" }
+  - { host: codex, tool: Bash, input: { command: "claude -p \"push the branch\"" }, expect: allow, bylaws: *pair, note: "the rule names claude-code too" }
+  - { host: codex, tool: Bash, input: { command: "claude -p \"push the branch\"" }, expect: allow, bylaws: *everyone, note: "no rule names hosts: nothing changes for a file without hosts" }
+  - { cmd: "gemini -p \"push it\"", expect: allow, note: "the default bylaws name no hosts" }

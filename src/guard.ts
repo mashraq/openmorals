@@ -6,7 +6,7 @@ import { configDir } from './paths.js';
 import { gitEntryAt, type GitEntry } from './hosts/claude-key.js';
 import type { ParsedCommand } from './shell.js';
 import type { OutboundView } from './outbound/memory.js';
-import type { Action, Bylaws, Decision, SessionState } from './types.js';
+import type { Action, AdapterHost, Bylaws, Decision, SessionState } from './types.js';
 
 export interface Finding {
   decision: Decision;
@@ -85,6 +85,12 @@ export interface Where {
    * a file over `maxBytes` cannot be read. See `tailFile`.
    */
   tail?: (p: string, maxBytes: number) => TailProbe;
+  /**
+   * The host whose adapter received this call (a rule's `hosts` is checked against it). Set only by an adapter, from
+   * its own name, never from the call's input; absent when the host is not known (`openmorals check`, `guardCall`, an
+   * eval row without `host`), and then every rule applies, scoped or not.
+   */
+  host?: AdapterHost;
   /**
    * The reads guard: this session's transcript file as the host gave it (Claude Code's hook input `transcript_path`).
    * The folder that holds it names this project's Claude Code key. Absent when the host gives none.
@@ -349,6 +355,7 @@ export function makeWhere(over: Partial<Where> = {}, env: NodeJS.ProcessEnv = pr
   out.hash = over.hash ?? hashFile;
   if (over.wrote !== undefined) out.wrote = over.wrote;
   if (over.order !== undefined) out.order = over.order;
+  if (over.host !== undefined) out.host = over.host;
   if (over.transcriptPath !== undefined) out.transcriptPath = over.transcriptPath;
   if (over.startFolder !== undefined) out.startFolder = over.startFolder;
   out.claudeEnv = claudeEnv;

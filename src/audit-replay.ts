@@ -12,7 +12,7 @@ import { BUILTIN_GUARDS, decide } from './engine.js';
 import { parseOversightTime } from './oversight.js';
 import { auditLogPath, configDir } from './paths.js';
 import type { Action, Bylaws, BylawsLoad, Decision, ShellKind, Verdict } from './types.js';
-import { EMPTY_STATE, decisionRank } from './types.js';
+import { EMPTY_STATE, decisionRank, isAdapterHost } from './types.js';
 
 export interface ReplayResult {
   exitCode: number;
@@ -181,7 +181,8 @@ function judge(actions: readonly Action[], load: BylawsLoad, where: { cwd: strin
   for (const a of actions) {
     const readings = a.kind === 'exec' && execTools[a.tool] === null ? readingsOf(a, platform) : [a];
     for (const x of readings) {
-      const v = decide(x, load, EMPTY_STATE, BUILTIN_GUARDS, where);
+      // The record's source is the adapter that received the call, so a rule's `hosts` reads as it did then.
+      const v = decide(x, load, EMPTY_STATE, BUILTIN_GUARDS, isAdapterHost(source) ? { ...where, host: source } : where);
       if (best === null || decisionRank(v.decision) > decisionRank(best.decision)) best = v;
     }
   }

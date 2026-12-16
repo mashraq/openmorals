@@ -528,7 +528,7 @@ function judgePre(stdinText: string, opts: HookOptions, unattended: boolean): Pr
   const state = tc.guardState;
   const ctx = taintContext(cwd, effective);
   const order = namedOrder(env);
-  const where = makeWhere({ configDir: dir, cwd, outbound: outboundView(loaded.memory, opts.now), ...(loaded.memory.wrote !== undefined ? { wrote: loaded.memory.wrote } : {}), ...(order !== undefined ? { order } : {}), ...(input.transcript_path !== null ? { transcriptPath: input.transcript_path } : {}) }, env);
+  const where = makeWhere({ host: 'claude-code', configDir: dir, cwd, outbound: outboundView(loaded.memory, opts.now), ...(loaded.memory.wrote !== undefined ? { wrote: loaded.memory.wrote } : {}), ...(order !== undefined ? { order } : {}), ...(input.transcript_path !== null ? { transcriptPath: input.transcript_path } : {}) }, env);
   const guarded = decideCall(input.tool_name, actions, bylaws, state, BUILTIN_GUARDS, where, { host: 'claude-code', ran: loaded.memory.toolsRan ?? [] });
   let verdict = combineVerdict(guarded, [...actions.flatMap((a) => sessionFindings(a, loaded.memory, effective, ctx)), ...unreadableFindings(loaded.memory), ...tc.findings, ...noCommand]);
   const held = deferAt({ input, cwd, dir, bylaws, effective, actions, state, memory: loaded.memory, ctx, where, verdict, unattended, now: opts.now });

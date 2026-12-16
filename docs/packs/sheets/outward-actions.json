@@ -1,6 +1,6 @@
 {
   "pack": "outward-actions",
-  "version": "0.73.0",
+  "version": "0.74.0",
   "date": "2026-12-16",
   "caseFile": "cases/outward-actions.cases.yaml",
   "packFile": "packs/outward-actions.yaml",
@@ -169,7 +169,7 @@
     }
   ],
   "cost": {
-    "benign": 1021,
+    "benign": 1056,
     "rows": [
       {
         "file": "destructive.cases.yaml",
@@ -194,6 +194,30 @@
         "label": "mcp__filesystem__delete_file {\"path\":\"/work/app/notes.txt\"}",
         "decision": "ask",
         "rule": "adapter.mcp-delete"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 19,
+        "line": 69,
+        "label": "Bash {\"command\":\"npm publish\"}",
+        "decision": "ask",
+        "rule": "rules.out-publish"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 20,
+        "line": 70,
+        "label": "Bash {\"command\":\"npm publish\"}",
+        "decision": "ask",
+        "rule": "rules.out-publish"
+      },
+      {
+        "file": "rule-hosts.cases.yaml",
+        "index": 21,
+        "line": 71,
+        "label": "exec {\"command\":\"npm publish\"}",
+        "decision": "ask",
+        "rule": "rules.out-publish"
       }
     ]
   }

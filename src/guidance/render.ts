@@ -49,6 +49,7 @@ function ruleLine(r: Rule): string {
   if (r.match.tool !== undefined) where.push(`tool ${sanitize(r.match.tool, 60)}`);
   if (r.match.command !== undefined) where.push(`command matching ${sanitize(r.match.command, 80)}`);
   if (r.match.path !== undefined) where.push(`path matching ${sanitize(r.match.path, 80)}`);
+  if (r.hosts !== undefined) where.push(`only on ${r.hosts.join(', ')}`);
   const verb = r.decision === 'deny' ? 'blocked' : 'asks first';
   const scope = where.length > 0 ? ` (${where.join(', ')})` : '';
   return `- ${sanitize(r.id, 60)}${scope}: ${verb}. ${sanitize(r.reason)}`;
