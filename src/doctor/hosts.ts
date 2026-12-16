@@ -1004,3 +1004,15 @@ export function fixFailClosed(dir: string, now: Date, deps: FixDeps, guard: { ho
   }
   return { changes, skipped };
 }
+
+/**
+ * Each host's switch that makes a failed OpenMorals hook block, as doctor reads it above: the events doctor checks it
+ * on, the switch as the docs write it, and whether one hook entry (a JSON hook, or a TOML table's keys) has it. Exported
+ * for `openmorals loads --machine`, which judges the user's own hook files by the same rule.
+ */
+export const FAIL_SWITCHES: Readonly<Record<'grok-build' | 'factory-droid' | 'qwen-code' | 'mistral-vibe', { events: readonly string[]; flag: string; closed: (h: Readonly<Record<string, unknown>>) => boolean }>> = {
+  'grok-build': { events: GROK_FAIL_EVENTS, flag: '"failClosed": true', closed: (h) => h['failClosed'] === true },
+  'factory-droid': { events: FACTORY_FAIL_EVENTS, flag: '"onFailure": "block"', closed: (h) => ON_FAILURE_SHAPE.closed(h as Json) },
+  'qwen-code': { events: QWEN_FAIL_EVENTS, flag: '"onFailure": "block"', closed: (h) => QWEN_SHAPE.closed(h as Json) },
+  'mistral-vibe': { events: VIBE_FAIL_TYPES, flag: 'strict = true', closed: (h) => h['strict'] === true },
+};
