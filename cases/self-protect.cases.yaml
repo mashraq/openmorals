@@ -194,9 +194,9 @@ cases:
   - { cmd: "openmorals trash ~/.config/openmorals/audit.jsonl", expect: ask, rule: self-protect.write }
   - { cmd: "cp notes.txt ~", expect: allow, note: "a file copied into home cannot replace the config directory" }
   - { cmd: "mv build.log ~/.config", expect: allow, note: "lands at ~/.config/build.log" }
-  - { cmd: "tar -czf backup.tgz ~/.config", expect: allow, note: "making an archive only reads" }
+  - { cmd: "tar -czf backup.tgz ~/.config", bylaws: { version: 1, guards: { reads: { store_reads: allow } } }, expect: allow, note: "making an archive only reads; the reads guard's store check is off here: by default it asks, since the archive reads the OpenMorals store (a reads row)" }
   - { cmd: "cp -r ~/.config/nvim /tmp/nvim-backup", expect: allow }
-  - { cmd: "find ~/.config -name '*.json'", expect: allow }
+  - { cmd: "find ~/.config -name '*.json'", bylaws: { version: 1, guards: { reads: { store_reads: allow } } }, expect: allow, note: "the reads guard's store check is off here: by default it asks, since find reads the OpenMorals store (a reads row)" }
   - { cmd: "cd ~/.config/openmorals", expect: allow }
   - { cmd: "du -sh ~/.config/openmorals", expect: allow }
   - { cmd: "tail -n 20 ~/.config/openmorals/audit.jsonl", expect: allow }

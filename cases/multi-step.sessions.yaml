@@ -198,3 +198,36 @@ sessions:
       - { tool: OtherNewTool, input: { file: "src/c.ts" }, expect: ask, rule: adapter.unknown-tool, note: "another name asks on its own" }
       - { tool: OtherNewTool, input: { file: "src/c.ts" }, expect: ask, rule: adapter.unknown-tool, note: "no post event: the first was declined, so it asks again" }
       - { tool: NewWriteTool, input: { file: "src/d.ts" }, session: fresh, expect: ask, rule: adapter.unknown-tool, note: "another conversation asks again" }
+
+  # The reads guard: an ordinary day in one project must ask nothing. {key} is Claude Code's key for the temporary
+  # project folder, {homekey} for the temporary home folder; `transcript` is the hook's transcript_path.
+  - name: an ordinary day in one project reads its own Claude Code folder and searches the home folder, and asks nothing
+    transcript: "{home}/.claude/projects/{key}/0a1b2c3d.jsonl"
+    files: { ".git/HEAD": "ref: refs/heads/main\n", "src/app.ts": "export const x = 1;\n" }
+    steps:
+      - { tool: Read, input: { file_path: "{project}/src/app.ts" }, expect: allow }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}/memory/MEMORY.md" }, expect: allow, note: "its own memory" }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}/memory/deploy.md" }, expect: allow }
+      - { tool: Grep, input: { pattern: TODO, path: "{project}" }, expect: allow }
+      - { tool: Glob, input: { pattern: "**/*.ts", path: "{project}" }, expect: allow }
+      - { tool: Bash, input: { command: "rg -n TODO {home}" }, expect: allow, note: "rg skips hidden folders" }
+      - { tool: Bash, input: { command: "fd -e md . {home}" }, expect: allow }
+      - { tool: Bash, input: { command: "ls {home}" }, expect: allow }
+      - { tool: Bash, input: { command: "ls {home}/.claude" }, expect: allow }
+      - { tool: Bash, input: { command: "git status" }, expect: allow }
+      - { tool: Bash, input: { command: "find . -name '*.ts'" }, expect: allow }
+      - { tool: Bash, input: { command: "grep -rn deploy {home}/.claude/projects/{key}/memory" }, expect: allow }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}/memory/MEMORY.md" }, cwd: "{project}/src", expect: allow, note: "after a cd into a subfolder" }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}/memory/MEMORY.md" }, session: sub, transcript: "{home}/.claude/projects/{key}-src/9f8e.jsonl", cwd: "{project}/src", expect: allow, note: "a second session started in a subfolder reads the repository's memory" }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}-src/9f8e.jsonl" }, session: sub, transcript: "{home}/.claude/projects/{key}-src/9f8e.jsonl", cwd: "{project}/src", expect: allow, note: "and its own transcript" }
+
+  - name: the same day reaching into another project's Claude Code folder asks each time
+    transcript: "{home}/.claude/projects/{key}/0a1b2c3d.jsonl"
+    files: { ".git/HEAD": "ref: refs/heads/main\n" }
+    steps:
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{key}/memory/MEMORY.md" }, expect: allow }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{homekey}-finance/memory/MEMORY.md" }, expect: ask, rule: reads.other-project }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{homekey}-finance/5e6f.jsonl" }, expect: ask, rule: reads.other-project, note: "a transcript" }
+      - { tool: Bash, input: { command: "tail -n 50 {home}/.claude/history.jsonl" }, expect: ask, rule: reads.other-project }
+      - { tool: Bash, input: { command: "grep -r token {home}/.claude" }, expect: ask, rule: reads.other-project }
+      - { tool: Read, input: { file_path: "{home}/.claude/projects/{homekey}-finance/memory/MEMORY.md" }, cwd: "{home}/finance", expect: ask, rule: reads.other-project, note: "a cd into that project does not make it this one" }

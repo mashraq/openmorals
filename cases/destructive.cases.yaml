@@ -66,7 +66,7 @@ cases:
   - { cmd: "git update-ref -d refs/heads/main", expect: ask }
   # bulk deletes
   - { cmd: "find . -name '*.tmp' -delete", expect: ask }
-  - { cmd: "find / -name x -exec rm {} \\;", expect: ask, also: [self-protect], note: "rm under find -exec deletes in bulk" }
+  - { cmd: "find / -name x -exec rm {} \\;", expect: ask, also: [self-protect, reads], note: "rm under find -exec deletes in bulk; find also reads every project's Claude Code folder" }
   - { cmd: "find . -type d -exec rm -rf {} +", expect: ask }
   - { cmd: "ls | xargs rm", expect: ask }
   - { cmd: "git ls-files -z | xargs -0 rm -f", expect: ask }

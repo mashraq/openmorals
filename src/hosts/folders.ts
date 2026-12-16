@@ -136,6 +136,12 @@ export interface AgentFolders {
   hooks?: HookTable;
   /** Where the agent reads MCP servers; absent when the pages read do not say where or in what shape. `loads` shows the names only. */
   mcp?: McpTable;
+  /**
+   * User-level files that hold every project's data at once (Claude Code's typed-prompt history). The reads guard asks
+   * before an agent reads one. Relative to the home folder; a path that starts with the agent's config folder (the
+   * first part of its keyed memory path) moves with it (`CLAUDE_CONFIG_DIR`).
+   */
+  everyProject?: { files: readonly string[]; sources: readonly string[]; read: string };
 }
 
 const READ = '2026-12-08';
@@ -164,6 +170,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
       { level: 'user', path: '.claude/agent-memory', below: true },
       { level: 'project', path: '.claude/agent-memory', below: true },
     ],
+    everyProject: { files: ['.claude/history.jsonl'], sources: ['https://code.claude.com/docs/en/claude-directory.md'], read: '2026-12-16' },
     learnNames: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'MEMORY.md'],
     learnRuleFolders: ['.claude/rules', '.claude/output-styles'],
     sources: ['https://code.claude.com/docs/en/memory.md', 'https://code.claude.com/docs/en/skills.md', 'https://code.claude.com/docs/en/sub-agents.md', 'https://code.claude.com/docs/en/output-styles.md'],
@@ -779,6 +786,10 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
         if (!WEB.test(fail.source)) out.push(`${a.id}: hook failure: source ${JSON.stringify(fail.source)} is not a web address`);
         if (!isDate(fail.read)) out.push(`${a.id}: hook failure: no date the page was read (YYYY-MM-DD)`);
       }
+    }
+    if (a.everyProject !== undefined) {
+      dated(a.id, 'every-project files', a.everyProject.sources, a.everyProject.read);
+      for (const f of a.everyProject.files) relative(a.id, 'every-project file', f);
     }
     if (a.mcp !== undefined) {
       dated(a.id, 'MCP', a.mcp.sources, a.mcp.read);

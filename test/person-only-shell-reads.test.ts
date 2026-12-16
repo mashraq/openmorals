@@ -33,8 +33,6 @@ describe('self-protect: a variable is read as its value only where the shell use
     'X=approve; (X=list); openmorals $X D-7KQ2',
     'X=approve; false && X=list; openmorals $X D-7KQ2',
     'X=approve; if false; then X=list; fi; openmorals $X D-7KQ2',
-    'X=list; export X=approve; openmorals $X D-7KQ2',
-    'X=list; declare X=approve; openmorals $X D-7KQ2',
     'X=list; read X <<< approve; openmorals $X D-7KQ2',
     'X=list; printf -v X approve; openmorals $X D-7KQ2',
     'X=approve; X=list; openmorals $X D-7KQ2',
@@ -52,6 +50,16 @@ describe('self-protect: a variable is read as its value only where the shell use
     });
   }
 
+  for (const cmd of ['X=list; export X=approve; openmorals $X D-7KQ2', 'X=list; declare X=approve; openmorals $X D-7KQ2']) {
+    it(`${cmd}: the settled reading keeps the word as written; the line's own reading follows export and declare, and the call is asked about`, () => {
+      assert.deepEqual(openmoralsWords(parseSettled(cmd).commands)[0]?.args[0], '$X');
+      assert.deepEqual(openmoralsWords(parseCommand(cmd).commands)[0]?.args[0], 'approve');
+      const v = verdict(cmd);
+      assert.equal(v.decision, 'ask', v.reason);
+      assert.equal(v.rule, 'self-protect.write');
+    });
+  }
+
   it('one plain assignment earlier in the same sequence is read as its value, and the call is judged by it', () => {
     assert.deepEqual(openmoralsWords(parseSettled('SUB=pending; openmorals $SUB').commands), [{ args: ['pending'], via: [] }]);
     assert.deepEqual(openmoralsWords(parseSettled('SUB=pending; cd app && openmorals $SUB --json').commands), [{ args: ['pending', '--json'], via: [] }]);
@@ -64,8 +72,9 @@ describe('self-protect: a variable is read as its value only where the shell use
     assert.deepEqual(openmoralsWords(parseSettled('echo "$(SUB=pending)"; openmorals $SUB').commands)[0]?.args, ['$SUB']);
   });
 
-  it('parseCommand keeps its reading for the other guards', () => {
-    assert.deepEqual(openmoralsWords(parseCommand('X=list; export X=approve; openmorals $X').commands), [{ args: ['list'], via: [] }]);
+  it('parseCommand keeps its own reading for the other guards, and follows export as the shell does', () => {
+    assert.deepEqual(openmoralsWords(parseCommand('X=list; openmorals $X').commands), [{ args: ['list'], via: [] }]);
+    assert.deepEqual(openmoralsWords(parseCommand('X=list; export X=approve; openmorals $X').commands), [{ args: ['approve'], via: [] }]);
   });
 
   it('PowerShell variables are never read as settled', () => {

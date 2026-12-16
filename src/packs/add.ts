@@ -7,6 +7,7 @@ import { defaultDeleteBylaws } from '../guards/delete.js';
 import { matchesAllowTarget } from '../guards/destructive.js';
 import { defaultDocumentBylaws } from '../guards/document.js';
 import { defaultLearnBylaws } from '../guards/learn.js';
+import { defaultReadsBylaws } from '../guards/reads.js';
 import { defaultOutboundBylaws } from '../outbound/guard.js';
 import { configDir } from '../paths.js';
 import { DEFAULT_FANOUT, defaultSpawns } from '../tokens/agents.js';
@@ -83,6 +84,8 @@ export const MERGE_KINDS: Readonly<Record<string, MergeKind>> = Object.freeze({
   'guards.packages.decision': 'decision',
   'guards.learn.decision': 'decision',
   'guards.learn.tokens': 'cap',
+  'guards.reads.cross_project_reads': 'decision',
+  'guards.reads.store_reads': 'decision',
   'guards.unknown-tools.decision': 'decision',
   'guards.unknown-tools.allow': 'permit',
   'guards.stop.after_denies': 'cap',
@@ -154,6 +157,7 @@ function filled(b: Bylaws): Bylaws {
   g.replace ??= { steer: 'off' };
   g.packages ??= { decision: 'ask' };
   g.learn ??= defaultLearnBylaws();
+  g.reads = { ...defaultReadsBylaws(), ...(g.reads ?? {}) };
   g.stop ??= { after_denies: 0 };
   g['unknown-tools'] = { decision: g['unknown-tools']?.decision ?? 'ask', allow: [...(g['unknown-tools']?.allow ?? [])] };
   c.merge = { review_free: [...(c.merge?.review_free ?? [])], always_review: [...(c.merge?.always_review ?? [])], boundary_paths: [...(c.merge?.boundary_paths ?? [])] };
