@@ -14,8 +14,8 @@ import { REPO_ROOT } from './helpers.js';
 /** The Stable exports. Changing this list is a change to what the package promises before 1.0. */
 export const STABLE: readonly string[] = ['Action', 'Bylaws', 'BylawsLoad', 'Decision', 'SessionState', 'Verdict', 'decide', 'resolveBylaws'];
 
-/** The Preview exports (0.43.0; the folder table and the loads report 0.66.0; the packs add planner 0.68.0; the loads usage text 0.69.0; the Claude Code key helper and runDoctor, 0.70.1): may change in a 0.x minor release, each change with a changelog line. */
-export const PREVIEW: readonly string[] = ['GuardCallAction', 'GuardCallOptions', 'GuardCallRequest', 'guardCall', 'AGENT_FOLDERS', 'AgentFolders', 'LoadsReport', 'formatLoadsText', 'loadsCommand', 'loadsReport', 'PackAddPlan', 'planPackAdd', 'LOADS_USAGE', 'claudeKeyOf', 'claudeProjectKey', 'claudeMemoryKey', 'CLAUDE_KEY_RULE', 'ClaudeProjectKey', 'ClaudeMemoryKey', 'GitEntry', 'runDoctor', 'DoctorReport', 'DoctorCheck'];
+/** The Preview exports (0.43.0; the folder table and the loads report 0.66.0; the packs add planner 0.68.0; the loads usage text 0.69.0; the Claude Code key helper and runDoctor, 0.70.1; the machine report of loads --machine, unreleased): may change in a 0.x minor release, each change with a changelog line. */
+export const PREVIEW: readonly string[] = ['GuardCallAction', 'GuardCallOptions', 'GuardCallRequest', 'guardCall', 'AGENT_FOLDERS', 'AgentFolders', 'LoadsReport', 'formatLoadsText', 'loadsCommand', 'loadsReport', 'PackAddPlan', 'planPackAdd', 'LOADS_USAGE', 'claudeKeyOf', 'claudeProjectKey', 'claudeMemoryKey', 'CLAUDE_KEY_RULE', 'ClaudeProjectKey', 'ClaudeMemoryKey', 'GitEntry', 'runDoctor', 'DoctorReport', 'DoctorCheck', 'loadsMachineReport', 'LoadsMachineReport'];
 
 const TIERS = ['stable', 'preview', 'internal'] as const;
 type Tier = (typeof TIERS)[number];

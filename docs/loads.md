@@ -7,6 +7,7 @@ openmorals loads
 openmorals loads --agent claude-code --agent codex
 openmorals loads --json
 openmorals loads --project ../other-app --home /tmp/test-home
+openmorals loads --machine
 openmorals loads --help
 ```
 
@@ -33,6 +34,23 @@ Then three lists across all agents:
 - **Not read:** files that are there and that an agent does not read, with why: `AGENTS.md` beside a `CLAUDE.md` that does not import it (Claude Code), or a second file where an agent reads only the first one it finds.
 
 `--json` prints the same as one JSON object (`LoadsReport` in [API.md](../API.md#openmorals-loads-and-loadsreport-preview-0660)). JSON escapes the C0 controls itself; since 0.70.0 DEL, the C1 controls, format characters and the line and paragraph separators are escaped too (`\u009b`), so the output holds none of them raw and reads back to the same names.
+
+## Which agents on this machine run unguarded: `--machine` (Preview, unreleased)
+
+```sh
+openmorals loads --machine
+openmorals loads --machine --json
+openmorals loads --machine --agent codex --home /tmp/test-home
+```
+
+For every agent in the table, one line: whether it is **found** in your home folder, and for each one found, whether its **user settings run the OpenMorals hook** and whether that hook **fails closed**. The report ends with one plain line naming the agents found that run unguarded.
+
+- **Found** means a folder or file that the agent's documentation names in your home folder, and that is that agent's alone, is there: `~/.codex` for Codex, `~/.config/zed` for Zed, `~/.claude` or `~/.claude.json` for Claude Code. It does not mean the agent is installed or that you use it: an old install, another program or a person may have made it. A folder several agents read (`~/.agents/skills`, or `~/.claude/skills`, which Cursor and others read too) does not count. OpenHands, Pi, Continue and Muse Code have no such place in the table, so they are "not checked", never guessed. Each place is looked at with lstat, part by part: a link is shown with its target and never followed. A place that could not be looked at (a link on the way, an error) makes the agent "not known".
+- **OpenMorals hook in user settings**: the agent's user-level hook files, read as `loads` reads them, and the same test: a hook whose command starts with `openmorals hook <host>` (its matcher is not checked). "yes" names the events and the file; "no" names the files read or looked for; "not known" when a file could not be read, is a link, sits behind a link, or holds hooks `loads` does not count (exit 2 for a file that could not be read); "none shown" where the table names no user-level hook file for that agent. Some agents read another agent's files: Cursor reads `~/.claude/settings.json`, so a Claude Code hook there shows under Cursor too.
+- **Fails closed**: from `openmorals doctor`'s checks of your home folder, the same checks doctor runs in a project, never its self-test, so nothing is started. "yes" when every one of doctor's "blocks on failure" checks for that agent passes (Claude Code's `"onFailure": "block"` on the hook entry that covers every tool, Grok Build's `"failClosed": true`, Factory Droid's and Qwen Code's `"onFailure": "block"`, Mistral Vibe's `strict = true`). "no" when doctor says a failed or timed-out hook lets the call run there: always for Codex and Gemini CLI, whose documentation gives no setting to change that, and for GitHub Copilot, which runs the call when its hook times out. "not checked" when there is no hook to check, or doctor has no check of that agent.
+- **The last line**: "Run unguarded (found here, and no OpenMorals hook in their user settings): ...", then the agents whose hook is not known, and those whose hook is registered but fails open; or "No agent found here runs without the OpenMorals hook in its user settings", or "Nothing found". Unguarded here means in every project that does not add the hook itself: `openmorals init` writes it into a project's own settings, and `openmorals doctor` in that project shows it.
+
+It never reads a project, a memory folder or `~/.claude.json` (only whether it is there), never lists a project's name or key, reads no environment variable (so `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME` do not move where it looks), runs no agent or other program, and writes nothing. `--home <dir>` reports on that folder, and then this machine's managed settings are not read either; `--agent` keeps only the agents named; `--project` is a usage error. Exit 0 when the report was printed, whatever it finds; 2 when a place or a settings file could not be read (the report says which); 64 usage error. The JSON shape is in [API.md](../API.md#openmorals-loads---machine-and-loadsmachinereport-preview-unreleased).
 
 ## Your claude.ai skills in every Claude Code session
 
