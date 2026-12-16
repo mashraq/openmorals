@@ -83,6 +83,20 @@ describe('decide: one sealed bylaws object per policy (no copy per action)', () 
     assert.deepEqual(got, [withRule, withRule], 'a sealed object is used as it is, with no copy');
   });
 
+  it('a guard whose isHard also writes to the frozen bylaws counts as hard; another guard\'s deny is kept', () => {
+    const lazy: Guard = {
+      id: 'lazy',
+      isHard: (b) => { (b as unknown as Record<string, unknown>)['lazyDefault'] = true; return false; },
+      evaluate: (ctx) => { (ctx.bylaws as unknown as Record<string, unknown>)['lazyDefault'] = true; return []; },
+    };
+    const denier: Guard = { id: 'denier', isHard: () => false, evaluate: () => [{ decision: 'deny', rule: 'denier.no', reason: 'no' }] };
+    const d = decide(exec('ls'), DEFAULT_BYLAWS, EMPTY_STATE, [denier, lazy]);
+    assert.equal(d.decision, 'deny');
+    assert.notEqual(d.rule, 'engine.error');
+    const alone = decide(exec('ls'), DEFAULT_BYLAWS, EMPTY_STATE, [lazy]);
+    assert.deepEqual([alone.decision, alone.rule], ['deny', 'lazy.error']);
+  });
+
   const writer: Guard = {
     id: 'writer',
     isHard: () => false,

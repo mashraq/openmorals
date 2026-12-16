@@ -330,7 +330,10 @@ export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: Ses
       try {
         for (const f of g.evaluate(ctx)) if (f.decision !== 'allow') findings.push(f);
       } catch (err: unknown) {
-        findings.push({ decision: g.isHard(bylaws) ? 'deny' : 'ask', rule: `${g.id}.error`, reason: `the ${g.id} guard failed (${errText(err)}), so it fails closed` });
+        // isHard may itself throw (a guard that writes defaults into the frozen bylaws): then it counts as hard.
+        let hard = true;
+        try { hard = g.isHard(bylaws); } catch { /* fail closed: hard */ }
+        findings.push({ decision: hard ? 'deny' : 'ask', rule: `${g.id}.error`, reason: `the ${g.id} guard failed (${errText(err)}), so it fails closed` });
       }
     }
     const meter = newRuleMeter();

@@ -6,7 +6,7 @@ All notable changes to openmorals. Versions follow [semantic versioning](https:/
 
 ### Speed
 - **Judging an action no longer copies the bylaws or recompiles every rule.** `decide()` copied the whole policy for each action, and each rule's `tool`, `command` and `path` expression was compiled again for each action. A rule's expression is now compiled once per process and kept (at most 512; an expression with the `g` or `y` flag is never kept), and `openmorals eval` judges row after row on one frozen copy of the policy. `openmorals eval` with the shipped rows went from 21.6 s to 15.7 s, and under `--bylaws packs/warehouse.yaml` from 35.3 s to 15.1 s (medians of three runs on one 4-core Linux machine); every row is decided the same, by the same rule. A hook call judges one action, so it gains little.
-- **A guard cannot change the bylaws.** The bylaws a guard sees are now frozen: a custom guard that writes to them fails closed with `<id>.error`, where before the write went to a copy and was lost. None of the built-in guards writes to them. Your own bylaws object is never frozen: change it between two calls and the next call sees the change. See API.md#changes.
+- **A guard cannot change the bylaws.** The bylaws a guard sees are now frozen: a custom guard that writes to them fails closed with `<id>.error`, where before the write went to a copy and was lost (in strict-mode code, every ES module; in sloppy mode the write is ignored). A guard whose `isHard` also throws counts as hard, so it denies and another guard's findings are kept. None of the built-in guards writes to them. Your own bylaws object is never frozen: change it between two calls and the next call sees the change. See API.md#changes.
 
 ## 0.72.0 (2026-12-16)
 
