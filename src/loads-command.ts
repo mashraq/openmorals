@@ -24,8 +24,10 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       arguments, environment and address are never shown. Then what loads in every
       project, a skill read twice (one name in two folders one agent reads), and
       files that are there and not read. Each agent says whether a live run has
-      checked it. Only the project folder itself is read, not its parents. A link
-      is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
+      checked it. Only the project folder itself is read, not its parents (a .git
+      entry is looked for above it, without running git, to find which of Claude
+      Code's per-project memory folders is this project's; only that one is
+      listed). A link is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
       files per folder are listed, and a folder with more is named. Writes nothing.
       --project <dir> and --home <dir> report on that folder instead of the current
       one and your home folder. --help (-h) prints this and reads nothing.
@@ -92,7 +94,7 @@ export function loadsReport(input: LoadsInput): LoadsReport {
   return buildLoadsReport(input, nodeLoadsDisk());
 }
 
-export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: string }): { stdout: string; stderr: string; exitCode: number } {
+export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: string; env?: Readonly<Record<string, string | undefined>> }): { stdout: string; stderr: string; exitCode: number } {
   if (argv.includes('--help') || argv.includes('-h')) return { stdout: `Usage:\n${LOADS_USAGE}\n`, stderr: '', exitCode: LOADS_EXIT.report };
   const usage = (msg: string) => ({ stdout: '', stderr: `openmorals loads: ${msg}; nothing was done\n\nUsage:\n${LOADS_USAGE}\n`, exitCode: LOADS_EXIT.usage });
   let parsed;
@@ -115,7 +117,7 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
     }
     if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
   }
-  const report = loadsReport({ project, home, agents });
+  const report = loadsReport({ project, home, agents, env: ctx.env ?? {} });
   const stdout = parsed.values.json === true ? `${visibleJson(JSON.stringify(report, null, 2))}\n` : formatLoadsText(report);
   if (report.unreadable.length > 0) return { stdout, stderr: `openmorals loads: ${report.unreadable.length} path${report.unreadable.length === 1 ? '' : 's'} could not be read; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
   return { stdout, stderr: '', exitCode: LOADS_EXIT.report };

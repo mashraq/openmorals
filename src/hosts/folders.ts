@@ -36,6 +36,12 @@ export interface MemoryPlace {
    * first part (so `.claude/projects/*\/memory` also covers `.claude/x/memory`). Without it the path must appear whole.
    */
   below?: boolean;
+  /**
+   * How one project's folder name, the `*` part, is made, from the pages named and the day read. `loads` lists only
+   * this project's folder (`src/hosts/claude-key.ts`). A `*` row without it lists nothing in `loads`, since which
+   * folder is this project's is not known.
+   */
+  projectKey?: { rule: 'claude-code'; sources: readonly string[]; read: string };
 }
 
 /**
@@ -154,7 +160,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     userSkills: ['.claude/skills'],
     agentFolders: ['.claude/agents', '.claude/commands'],
     memory: [
-      { level: 'user', path: '.claude/projects/*/memory', below: true },
+      { level: 'user', path: '.claude/projects/*/memory', below: true, projectKey: { rule: 'claude-code', sources: ['https://code.claude.com/docs/en/memory.md', 'https://code.claude.com/docs/en/sessions.md'], read: '2026-12-16' } },
       { level: 'user', path: '.claude/agent-memory', below: true },
       { level: 'project', path: '.claude/agent-memory', below: true },
     ],
@@ -572,7 +578,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     sources: ['https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/memory.md', 'https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/skills.md', 'https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/sub-agents.md'],
     read: READ,
     live: false,
-    note: 'Its /learn command writes skills into .qwen/skills by itself.',
+    note: 'Its /learn command writes skills into .qwen/skills by itself. Its memory page (read 2026-12-16) does not say how a project\'s folder under ~/.qwen/projects is named, so loads lists none of them.',
     hooks: {
       files: [
         { level: 'project', path: '.qwen/settings.json', shape: 'hooks' },
@@ -749,6 +755,10 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
       relative(a.id, 'memory path', m.path);
       if (m.file === true && !under(m.path)) out.push(`${a.id}: memory file ${JSON.stringify(m.path)} is outside the agent's own folder`);
       if (m.path.includes('*') && m.below !== true && !under(m.path)) out.push(`${a.id}: memory path ${JSON.stringify(m.path)} has a * and is not matched below`);
+      if (m.projectKey !== undefined) {
+        dated(a.id, 'memory key', m.projectKey.sources, m.projectKey.read);
+        if (m.path.split('/').filter((x) => x === '*').length !== 1) out.push(`${a.id}: memory path ${JSON.stringify(m.path)} has a key rule but not exactly one * part`);
+      }
     }
     for (const r of a.learnRuleFolders) relative(a.id, 'rule folder', r);
     const settings = (what: string, path: string): void => {
