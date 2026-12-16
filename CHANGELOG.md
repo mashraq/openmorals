@@ -2,6 +2,11 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## Unreleased
+
+### `openmorals loads --machine`
+- **Which agents on this machine run unguarded** (Preview). `openmorals loads --machine` lists every agent in the folder table with whether a folder or file of its own is in your home folder ("found" means it is there, not that the agent is installed or used; an agent whose documentation names no such place is "not checked"), whether its user-level hook files run the OpenMorals hook (the same test as `loads`), and whether that hook fails closed, from `openmorals doctor`'s checks of the home folder where doctor has one for that agent ("not checked" otherwise). It ends with one line naming the agents found that run unguarded. It reads no project, no memory folder and no environment variable, never lists a project's name or key, runs no program and writes nothing; a link is shown, never followed. `--json`, `--agent` and `--home` work as for `loads`; `--project` is a usage error with `--machine`. Exit 0 whatever it finds, 2 when a place or a settings file could not be read. The package exports `loadsMachineReport` and the type `LoadsMachineReport` (Preview). See docs/loads.md and API.md#changes.
+
 ## 0.72.1 (2026-12-16)
 
 Faster judging: a rule's expression is compiled once and the policy is not copied for every action, so `openmorals eval` runs about a quarter faster with every decision unchanged. The bylaws a guard sees are now frozen.

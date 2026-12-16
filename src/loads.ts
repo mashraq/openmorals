@@ -1069,6 +1069,28 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
   };
 }
 
+/**
+ * `openmorals loads --machine` (Preview): each agent's hook files at user level only, read as `loads` reads them (the
+ * same `openmorals hook <host>` test, links shown and never followed), with the links met on the way. Nothing in a
+ * project is read: the project side of the scan is never asked for.
+ */
+export function userLevelHooks(home: string, disk: LoadsDisk, table: readonly AgentFolders[], limits?: Partial<LoadsLimits>): { agents: Map<string, { hooks: LoadsHooks | null; links: LoadsLink[] }>; unreadable: string[] } {
+  const s: Scan = { disk, limits: { ...LOADS_LIMITS, ...limits }, base: { project: home, user: home }, unreadable: new Set(), cut: new Set(), lists: new Map(), settings: new Map(), env: {} };
+  const agents = new Map<string, { hooks: LoadsHooks | null; links: LoadsLink[] }>();
+  for (const a of table) {
+    const links: LoadsLink[] = [];
+    const t = a.hooks;
+    const files = (t?.files ?? []).filter((f) => f.level === 'user');
+    if (t === undefined || files.length === 0) {
+      agents.set(a.id, { hooks: null, links });
+      continue;
+    }
+    const user: AgentFolders = { ...a, hooks: { ...t, files, notCounted: (t.notCounted ?? []).filter((n) => n.level === 'user') } };
+    agents.set(a.id, { hooks: hooksOf(s, user, links), links });
+  }
+  return { agents, unreadable: [...s.unreadable].sort() };
+}
+
 function size(bytes: number | null, link: string | null): string {
   if (link !== null) return `link, not followed -> ${link}`;
   return bytes === null ? 'size unknown' : `${bytes} bytes`;
