@@ -110,7 +110,7 @@ export const DEFAULT_LEARN_TOKENS = 10000;
 const MAX_READ = 4 * 1024 * 1024;
 /** Commands that write to the paths they name (beyond redirects). */
 /** Commands whose every path word is written. */
-const ALL_WORDS: ReadonlySet<string> = new Set(['tee', 'set-content', 'add-content', 'out-file', 'ex', 'patch', 'truncate', 'touch']);
+const ALL_WORDS: ReadonlySet<string> = new Set(['tee', 'sponge', 'set-content', 'add-content', 'out-file', 'ex', 'patch', 'truncate', 'touch']);
 /** Commands that copy or move into their last path word, or into the folder `-t` names. */
 const COPIERS: ReadonlySet<string> = new Set(['cp', 'mv', 'install', 'ln', 'rsync', 'scp', 'copy', 'move', 'copy-item', 'move-item']);
 /** Interpreters whose inline code (`-c`, `-e`) may write anywhere. */
@@ -326,7 +326,7 @@ function positional(args: readonly string[], withValue: readonly string[] = []):
 }
 
 /** Path-like tokens in a piece of inline code. */
-function codeTokens(code: string): string[] {
+export function codeTokens(code: string): string[] {
   return code.split(/["'`\s(),;:{}[\]+]+/).filter((t) => t !== '');
 }
 
@@ -334,7 +334,7 @@ function codeTokens(code: string): string[] {
  * The paths one shell command writes, besides redirects. Only destinations count: `cp CLAUDE.md /tmp/b.md` reads
  * CLAUDE.md and writes /tmp/b.md.
  */
-function writtenWords(c: SimpleCommand): string[] {
+export function writtenWords(c: SimpleCommand): string[] {
   const name = cmdName(c.name);
   const args = splitArgs(c.args);
   if (ALL_WORDS.has(name)) return positional(args);
@@ -354,8 +354,20 @@ function writtenWords(c: SimpleCommand): string[] {
   if ((name === 'sed' || name === 'gsed') && args.some((a) => /^-[nErsuzl]*i/.test(a) || a.startsWith('--in-place'))) return positional(args, ['-e', '--expression', '-f', '--file']);
   if (/^perl[\d.]*$/.test(name) && args.some((a) => /^-[pnlawsTtWX]*i/.test(a))) return positional(args, ['-e', '-E', '-M', '-I', '-m']);
   if ((name === 'awk' || name === 'gawk') && args.some((a, i) => (a === '-i' || a === '--include') && args[i + 1] === 'inplace')) return positional(args, ['-i', '--include', '-f', '-v', '-F']);
-  if (INLINE.has(name.replace(/[\d.]+$/, '')) || /^python[\d.]*$/.test(name)) return flagValues(args, ['-c', '-e', '--eval', '-p', '--print', '-r']).flatMap(codeTokens);
+  const code = inlineCode(c);
+  if (code !== null) return code.flatMap(codeTokens);
   return [];
+}
+
+/**
+ * The code an interpreter (`python`, `node`, `ruby`, `perl` and the like) is given on its own line: `-c`/`-e` text, a
+ * here-document's body and a here-string. Null when the command is not such an interpreter.
+ */
+export function inlineCode(c: SimpleCommand): string[] | null {
+  const name = cmdName(c.name);
+  if (!INLINE.has(name.replace(/[\d.]+$/, '')) && !/^python[\d.]*$/.test(name)) return null;
+  const fed = c.redirects.flatMap((r) => (r.op === '<<<' ? [r.target] : r.body !== undefined ? [r.body] : []));
+  return [...flagValues(splitArgs(c.args), ['-c', '-e', '--eval', '-p', '--print', '-r']), ...fed];
 }
 
 /** A target as seen from the folder an earlier `cd` in the same command moved to. */

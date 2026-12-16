@@ -1,4 +1,4 @@
-export type { Action, ActionText, ArgLeaf, Bylaws, BylawsLoad, DataClass, DataClassBylaws, Decision, DeleteBylaws, LearnBylaws, ReadsBylaws, DeleteSteer, ReplaceBylaws, ReplaceSteer, DocumentBylaws, OutboundBylaws, InboundBylaws, Limit, Loosening, MergeBylaws, MergeClass, ModelPrice, ReviewerBylaws, ReviewerCompat, ReviewerProviderName, Rule, SandboxBylaws, RuleDecision, RuleMatch, ReplaceEdit, SessionState, ShellKind, Verdict, WriteChange } from './types.js';
+export type { Action, ActionText, ArgLeaf, Bylaws, BylawsLoad, DataClass, DataClassBylaws, Decision, DeleteBylaws, LearnBylaws, ReadsBylaws, McpAddBylaws, DeleteSteer, ReplaceBylaws, ReplaceSteer, DocumentBylaws, OutboundBylaws, InboundBylaws, Limit, Loosening, MergeBylaws, MergeClass, ModelPrice, ReviewerBylaws, ReviewerCompat, ReviewerProviderName, Rule, SandboxBylaws, RuleDecision, RuleMatch, ReplaceEdit, SessionState, ShellKind, Verdict, WriteChange } from './types.js';
 export { DATA_CLASSES, DECISIONS, DELETE_STEERS, EMPTY_STATE, MERGE_CLASSES, REPLACE_STEERS, decisionRank, isDecision, replaceRank, steerRank, strictest } from './types.js';
 export { BUILTIN_GUARDS, MAX_CALL_CONTENT_STEPS, actionTexts, decide, describeAction, detectorTexts, hitNote, newRuleMeter, ruleCheck, ruleOutcome, ruleMatches } from './engine.js';
 export type { DetectorHit, RuleCheck, RuleMeter, RuleOutcome } from './engine.js';
@@ -16,7 +16,8 @@ export type { AgentFolders } from './hosts/folders.js';
 export { AGENT_FOLDERS } from './hosts/folders.js';
 export type { LoadsReport } from './loads.js';
 export { formatLoadsText } from './loads.js';
-export { LOADS_USAGE, loadsCommand, loadsReport } from './loads-command.js';
+export { LOADS_USAGE, loadsCommand, loadsMachineReport, loadsReport } from './loads-command.js';
+export type { LoadsMachineReport } from './loads-machine.js';
 export type { ClaudeMemoryKey, ClaudeProjectKey, GitEntry } from './hosts/claude-key.js';
 export { CLAUDE_KEY_RULE, claudeKeyOf, claudeMemoryKey, claudeProjectKey } from './hosts/claude-key.js';
 export type { DoctorCheck, DoctorReport } from './doctor/index.js';

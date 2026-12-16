@@ -2,6 +2,7 @@ import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, st
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_FOLDER_IDS } from './hosts/folders.js';
+import { buildMachineReport, formatMachineText, type LoadsMachineReport } from './loads-machine.js';
 import { buildLoadsReport, formatLoadsText, LOADS_ESTIMATE, LOADS_LIMITS, visibleJson, visibleText, type LoadsDisk, type LoadsEntryKind, type LoadsInput, type LoadsReport } from './loads.js';
 
 /**
@@ -36,7 +37,23 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       one and your home folder; with --home, CLAUDE_CONFIG_DIR and
       CLAUDE_CODE_PROJECT_DIR_NAME are not read. --help (-h) prints this and reads nothing.
       Exit 0 report printed, 2 a folder or settings file could not be read (the
-      report says which), 64 usage error.`;
+      report says which), 64 usage error.
+  openmorals loads --machine [--agent <id>]... [--json] [--home <dir>]
+      (Preview) For every agent in the table: whether a file or folder only that
+      agent writes is in your home folder ("found": it is there, not that the
+      agent is installed or used; a skills folder never counts), whether its
+      user-level hook files run the OpenMorals hook (a hook whose command starts
+      with openmorals hook <host>) or switch it off, and whether that hook fails
+      closed, judged from those files alone by openmorals doctor's rule for the
+      agent ("not checked" where openmorals has none). Ends with one line naming
+      the agents found that run unguarded. Reads no project, no memory, no
+      managed settings and no environment variable (CLAUDE_CONFIG_DIR,
+      CODEX_HOME and COPILOT_HOME are not followed; HOME, through the system,
+      gives the default home folder), never lists a project's name or key, runs
+      nothing, writes nothing; a link is shown, never followed. --project is a
+      usage error here. Exit 0 report printed, whatever it finds; 2 a settings
+      file or a place could not be read, or a hook folder has more entries than
+      are read (the report says which); 64 usage error.`;
 
 function kindOf(e: Dirent | Stats): LoadsEntryKind {
   if (e.isSymbolicLink()) return 'link';
@@ -93,6 +110,15 @@ export function nodeLoadsDisk(): LoadsDisk {
   };
 }
 
+/**
+ * `openmorals loads --machine` for this home folder, from the real disk (Preview): every read is lstat through
+ * `nodeLoadsDisk`, a link never followed. No environment, no managed settings and no project file is read, and no program
+ * is started.
+ */
+export function loadsMachineReport(input: { home: string; agents?: readonly string[] }): LoadsMachineReport {
+  return buildMachineReport({ home: input.home, agents: input.agents ?? [] }, nodeLoadsDisk());
+}
+
 /** The report for this project and home, read from the real disk (Preview). */
 export function loadsReport(input: LoadsInput): LoadsReport {
   return buildLoadsReport(input, nodeLoadsDisk());
@@ -103,15 +129,17 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
   const usage = (msg: string) => ({ stdout: '', stderr: `openmorals loads: ${msg}; nothing was done\n\nUsage:\n${LOADS_USAGE}\n`, exitCode: LOADS_EXIT.usage });
   let parsed;
   try {
-    parsed = parseArgs({ args: [...argv], options: { agent: { type: 'string', multiple: true }, json: { type: 'boolean' }, project: { type: 'string' }, home: { type: 'string' } }, allowPositionals: false, strict: true });
+    parsed = parseArgs({ args: [...argv], options: { agent: { type: 'string', multiple: true }, json: { type: 'boolean' }, project: { type: 'string' }, home: { type: 'string' }, machine: { type: 'boolean' } }, allowPositionals: false, strict: true });
   } catch (e) {
     return usage(e instanceof Error ? e.message : String(e));
   }
   const agents = parsed.values.agent ?? [];
   for (const id of agents) if (!AGENT_FOLDER_IDS.includes(id)) return usage(`unknown --agent ${JSON.stringify(id)} (one of ${AGENT_FOLDER_IDS.join(', ')})`);
+  const machine = parsed.values.machine === true;
+  if (machine && parsed.values.project !== undefined) return usage('--machine reports on your home folder and reads no project; leave out --project');
   const project = resolve(ctx.cwd, parsed.values.project ?? '.');
   const home = resolve(ctx.cwd, parsed.values.home ?? ctx.home);
-  for (const [what, dir] of [['project', project], ['home', home]] as const) {
+  for (const [what, dir] of (machine ? [['home', home]] : [['project', project], ['home', home]]) as readonly (readonly ['project' | 'home', string])[]) {
     let ok = false;
     let why = 'not a folder';
     try {
@@ -120,6 +148,13 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
       why = e instanceof Error ? e.message : String(e);
     }
     if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
+  }
+  if (machine) {
+    const m = loadsMachineReport({ home, agents });
+    const out = parsed.values.json === true ? `${visibleJson(JSON.stringify(m, null, 2))}\n` : formatMachineText(m);
+    const missing = m.unreadable.length + m.cut.length;
+    if (missing > 0) return { stdout: out, stderr: `openmorals loads: ${missing} path${missing === 1 ? '' : 's'} could not be read in full; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
+    return { stdout: out, stderr: '', exitCode: LOADS_EXIT.report };
   }
   // CLAUDE_CONFIG_DIR (and CLAUDE_CODE_PROJECT_DIR_NAME beside it) describe this machine's home; --home names another,
   // so the environment is then not read, for the memory key and the claude.ai skills line alike.

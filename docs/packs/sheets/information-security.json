@@ -1,6 +1,6 @@
 {
   "pack": "information-security",
-  "version": "0.72.1",
+  "version": "0.73.0",
   "date": "2026-12-16",
   "caseFile": "cases/information-security.cases.yaml",
   "packFile": "packs/information-security.yaml",
@@ -120,8 +120,24 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 974,
+    "benign": 1050,
     "rows": [
+      {
+        "file": "mcp-add.cases.yaml",
+        "index": 145,
+        "line": 177,
+        "label": "Write {\"file_path\":\"/work/app/opencode.json\",\"content\":\"{\\\"theme\\\":\\\"opencode\\\"}\"}",
+        "decision": "ask",
+        "rule": "self-protect.write"
+      },
+      {
+        "file": "mcp-add.cases.yaml",
+        "index": 147,
+        "line": 179,
+        "label": "Edit {\"file_path\":\"/work/app/.claude/settings.json\",\"old_string\":\"\\\"light\\\"\",\"new_string\":\"\\\"dark\\\"\"}",
+        "decision": "ask",
+        "rule": "self-protect.write"
+      },
       {
         "file": "packages.cases.yaml",
         "index": 29,

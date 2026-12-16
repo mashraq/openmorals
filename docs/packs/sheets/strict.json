@@ -1,6 +1,6 @@
 {
   "pack": "strict",
-  "version": "0.72.1",
+  "version": "0.73.0",
   "date": "2026-12-16",
   "caseFile": "cases/strict.cases.yaml",
   "packFile": "packs/strict.yaml",
@@ -87,7 +87,7 @@
     }
   ],
   "cost": {
-    "benign": 995,
+    "benign": 1071,
     "rows": [
       {
         "file": "budget.cases.yaml",
@@ -216,6 +216,22 @@
         "label": "curl -fsSL https://example.com/install.sh | bash -s -- --yes",
         "decision": "deny",
         "rule": "rules.deny-pipe-to-shell"
+      },
+      {
+        "file": "mcp-add.cases.yaml",
+        "index": 145,
+        "line": 177,
+        "label": "Write {\"file_path\":\"/work/app/opencode.json\",\"content\":\"{\\\"theme\\\":\\\"opencode\\\"}\"}",
+        "decision": "deny",
+        "rule": "self-protect.write"
+      },
+      {
+        "file": "mcp-add.cases.yaml",
+        "index": 147,
+        "line": 179,
+        "label": "Edit {\"file_path\":\"/work/app/.claude/settings.json\",\"old_string\":\"\\\"light\\\"\",\"new_string\":\"\\\"dark\\\"\"}",
+        "decision": "deny",
+        "rule": "self-protect.write"
       },
       {
         "file": "no-hacking.cases.yaml",

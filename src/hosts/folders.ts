@@ -188,7 +188,139 @@ export interface AgentFolders {
    * first part of its keyed memory path) moves with it (`CLAUDE_CONFIG_DIR`).
    */
   everyProject?: { files: readonly string[]; sources: readonly string[]; read: string };
+  /**
+   * The agent's own commands that add an MCP server or a plugin, as its pages name them (the mcp-add guard asks before
+   * an agent runs one). Absent when the pages read name none, or could not be read.
+   */
+  mcpAdds?: McpAdds;
 }
+
+// --- MCP server and plugin commands (the mcp-add guard) --------------------------------------------------------------
+
+/**
+ * How the words after an add command are read. `server`: a name, then the command that starts it or its address
+ * (`claude mcp add <name> [-- ] <command or url>`). `server-json`: a name, then a JSON entry. `import`: no name; it
+ * copies another program's servers. `plugin`: a plugin, `name@marketplace` or a package. `source`: a source to add from
+ * (a repository, an address or a folder). `enable`: turns on something already installed, named by its first word.
+ */
+export type McpAddForm = 'server' | 'server-json' | 'import' | 'plugin' | 'source' | 'enable';
+
+export interface McpAddCommand {
+  /** The words after the program's name, as the page gives them; `a|b` lists a word's aliases (`plugin|plugins`). */
+  words: readonly string[];
+  /** What it adds, in the reason's words. */
+  adds: 'MCP server' | 'plugin' | 'plugin marketplace' | 'extension';
+  form: McpAddForm;
+  /** The options that take a value, so the name and the source are found among the other words. */
+  valueFlags: readonly string[];
+  /** Options whose value is the source (`--url`, `--marketplace`). */
+  sourceFlags?: readonly string[];
+  /** The page that names the command, and the day it was read (for a stored copy, the day of the copy). */
+  source: string;
+  read: string;
+  /** True when the page could not be fetched directly and `read` is the date of a stored copy of it. */
+  copy?: boolean;
+}
+
+/**
+ * A file this host reads MCP servers or plugins from that the `loads` MCP column does not name, for the mcp-add guard
+ * alone: matched by its last parts in any folder. With `keys`, a Write or Edit asks only when its new text holds one of
+ * them (or gives no text); a shell write always asks, as its text is not seen.
+ */
+export interface McpAddFile {
+  path: string;
+  keys?: readonly string[];
+  source: string;
+  read: string;
+  copy?: boolean;
+}
+
+export interface McpAdds {
+  /** The program's name as typed (`claude`). Run through npx and the like, a package whose last part is this name, or starts with it and a dash, counts. */
+  program: string;
+  commands: readonly McpAddCommand[];
+  /** Options before the subcommand after which the words are a prompt for the model, not a command (`claude -p`). */
+  promptFlags?: readonly string[];
+  /** Files for the mcp-add guard alone (see `McpAddFile`). */
+  files?: readonly McpAddFile[];
+}
+
+/** Claude Code's options for `claude mcp add` and `add-json` that take a value (its MCP page, read 16 Dec 2026). */
+const CLAUDE_MCP_FLAGS = ['-t', '--transport', '-s', '--scope', '-e', '--env', '-H', '--header', '--client-id', '--client-secret', '--callback-port'];
+const CLAUDE_MCP_PAGE = 'https://code.claude.com/docs/en/mcp.md';
+const CLAUDE_PLUGIN_PAGE = 'https://code.claude.com/docs/en/plugins/cli-reference.md';
+const CLAUDE_PLUGIN_FLAGS = ['-s', '--scope', '--config', '--accept-command', '--marketplace'];
+const GEMINI_MCP_PAGE = 'https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md';
+const GEMINI_EXT_PAGE = 'https://github.com/google-gemini/gemini-cli/blob/main/docs/extensions/reference.md';
+const COPILOT_MCP_PAGE = 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers';
+const COPILOT_PLUGIN_PAGE = 'https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/plugins-finding-installing';
+
+const CLAUDE_MCP_ADDS: McpAdds = {
+  program: 'claude',
+  commands: [
+    { words: ['mcp', 'add'], adds: 'MCP server', form: 'server', valueFlags: CLAUDE_MCP_FLAGS, source: CLAUDE_MCP_PAGE, read: '2026-12-16' },
+    { words: ['mcp', 'add-json'], adds: 'MCP server', form: 'server-json', valueFlags: CLAUDE_MCP_FLAGS, source: CLAUDE_MCP_PAGE, read: '2026-12-16' },
+    { words: ['mcp', 'add-from-claude-desktop'], adds: 'MCP server', form: 'import', valueFlags: ['-s', '--scope'], source: CLAUDE_MCP_PAGE, read: '2026-12-16' },
+    { words: ['plugin|plugins', 'install|i'], adds: 'plugin', form: 'plugin', valueFlags: CLAUDE_PLUGIN_FLAGS, sourceFlags: ['--marketplace'], source: CLAUDE_PLUGIN_PAGE, read: '2026-12-16' },
+    { words: ['plugin|plugins', 'enable'], adds: 'plugin', form: 'enable', valueFlags: ['-s', '--scope'], source: CLAUDE_PLUGIN_PAGE, read: '2026-12-16' },
+    { words: ['plugin|plugins', 'marketplace', 'add'], adds: 'plugin marketplace', form: 'source', valueFlags: ['--scope', '--sparse'], source: CLAUDE_PLUGIN_PAGE, read: '2026-12-16' },
+  ],
+  // `claude -p "query"`: its CLI reference, read 16 Dec 2026.
+  promptFlags: ['-p', '--print'],
+  // The settings page (read 16 Dec 2026) names `enabledPlugins` and `extraKnownMarketplaces` in `.claude/settings.json`;
+  // it lists the same keys for every settings file, the local one included.
+  files: [
+    { path: '.claude/settings.json', keys: ['enabledPlugins', 'extraKnownMarketplaces'], source: 'https://code.claude.com/docs/en/settings.md', read: '2026-12-16' },
+    { path: '.claude/settings.local.json', keys: ['enabledPlugins', 'extraKnownMarketplaces'], source: 'https://code.claude.com/docs/en/settings.md', read: '2026-12-16' },
+  ],
+};
+
+const GEMINI_MCP_ADDS: McpAdds = {
+  program: 'gemini',
+  commands: [
+    { words: ['mcp', 'add'], adds: 'MCP server', form: 'server', valueFlags: ['-s', '--scope', '-t', '--transport', '-e', '--env', '-H', '--header', '--timeout', '--description', '--include-tools', '--exclude-tools'], source: GEMINI_MCP_PAGE, read: '2026-12-16' },
+    { words: ['mcp', 'enable'], adds: 'MCP server', form: 'enable', valueFlags: [], source: GEMINI_MCP_PAGE, read: '2026-12-16' },
+    { words: ['extensions', 'install'], adds: 'extension', form: 'source', valueFlags: ['--ref'], source: GEMINI_EXT_PAGE, read: '2026-12-16' },
+    { words: ['extensions', 'link'], adds: 'extension', form: 'source', valueFlags: [], source: GEMINI_EXT_PAGE, read: '2026-12-16' },
+    { words: ['extensions', 'enable'], adds: 'extension', form: 'enable', valueFlags: ['--scope'], source: GEMINI_EXT_PAGE, read: '2026-12-16' },
+  ],
+  promptFlags: ['-p', '--prompt'],
+};
+
+// Copilot's pages were read as stored copies of 8 Dec (MCP) and 22 Nov 2026 (plugins); docs.github.com could not be fetched directly.
+const COPILOT_MCP_ADDS: McpAdds = {
+  program: 'copilot',
+  commands: [
+    { words: ['mcp', 'add'], adds: 'MCP server', form: 'server', valueFlags: ['--env', '--header', '--transport', '--tools', '--timeout'], source: COPILOT_MCP_PAGE, read: '2026-12-08', copy: true },
+    { words: ['mcp', 'enable'], adds: 'MCP server', form: 'enable', valueFlags: [], source: COPILOT_MCP_PAGE, read: '2026-12-08', copy: true },
+    { words: ['plugin', 'install'], adds: 'plugin', form: 'plugin', valueFlags: [], source: COPILOT_PLUGIN_PAGE, read: '2026-11-22', copy: true },
+    { words: ['plugin', 'marketplace', 'add'], adds: 'plugin marketplace', form: 'source', valueFlags: [], source: COPILOT_PLUGIN_PAGE, read: '2026-11-22', copy: true },
+  ],
+  promptFlags: ['-p', '--prompt'],
+};
+
+// Codex's MCP page (a stored copy of 10 Dec 2026) names `codex mcp add` with --url only; its plugins page names no command.
+const CODEX_MCP_ADDS: McpAdds = {
+  program: 'codex',
+  commands: [{ words: ['mcp', 'add'], adds: 'MCP server', form: 'server', valueFlags: ['--oauth-client-id', '--oauth-client-secret', '--env'], sourceFlags: ['--url'], source: 'https://learn.chatgpt.com/codex/extend/mcp', read: '2026-12-10', copy: true }],
+};
+
+// opencode's pages, stored copies of 15 Dec 2026.
+const OPENCODE_MCP_ADDS: McpAdds = {
+  program: 'opencode',
+  commands: [
+    { words: ['mcp', 'add'], adds: 'MCP server', form: 'server', valueFlags: ['--env', '--header'], sourceFlags: ['--url'], source: 'https://opencode.ai/docs/mcp-servers/', read: '2026-12-15', copy: true },
+    { words: ['plugin', 'add'], adds: 'plugin', form: 'plugin', valueFlags: [], source: 'https://opencode.ai/docs/plugins/', read: '2026-12-15', copy: true },
+  ],
+  // Its config page (a stored copy of 15 Dec 2026): `opencode.json` or `opencode.jsonc` in the project, in `.opencode/`
+  // or in `~/.config/opencode/`, with MCP servers under `mcp` and plugins under `plugin`.
+  files: [
+    { path: 'opencode.json', keys: ['mcp', 'plugin'], source: 'https://opencode.ai/docs/config/', read: '2026-12-15', copy: true },
+    { path: 'opencode.jsonc', keys: ['mcp', 'plugin'], source: 'https://opencode.ai/docs/config/', read: '2026-12-15', copy: true },
+  ],
+};
+
+// --- end of the MCP server and plugin commands ---------------------------------------------------------------------
 
 const READ = '2026-12-08';
 
@@ -238,6 +370,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
       sources: ['https://code.claude.com/docs/en/mcp.md'],
       read: READ,
     },
+    mcpAdds: CLAUDE_MCP_ADDS,
     accountSkills: {
       what: 'your claude.ai skills',
       where: 'every Claude Code terminal session',
@@ -313,6 +446,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
       sources: ['https://learn.chatgpt.com/docs/config-file/config-reference.md'],
       read: READ,
     },
+    mcpAdds: CODEX_MCP_ADDS,
   },
   {
     id: 'gemini-cli',
@@ -348,6 +482,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
       sources: ['https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md'],
       read: READ,
     },
+    mcpAdds: GEMINI_MCP_ADDS,
   },
   {
     id: 'cursor',
@@ -471,6 +606,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
       sources: ['https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers'],
       read: READ,
     },
+    mcpAdds: COPILOT_MCP_ADDS,
   },
   {
     id: 'cline',
@@ -525,6 +661,7 @@ export const AGENT_FOLDERS: readonly AgentFolders[] = [
     read: READ,
     live: false,
     note: "OPENCODE_DISABLE_CLAUDE_CODE=1 stops it reading Claude Code's files.",
+    mcpAdds: OPENCODE_MCP_ADDS,
   },
   {
     id: 'amp',
@@ -872,6 +1009,20 @@ export function folderTableProblems(table: readonly AgentFolders[]): string[] {
     if (a.mcp !== undefined) {
       dated(a.id, 'MCP', a.mcp.sources, a.mcp.read);
       for (const f of a.mcp.files) settings('MCP file', f.path);
+    }
+    if (a.mcpAdds !== undefined) {
+      if (!/^[a-z][a-z0-9-]*$/.test(a.mcpAdds.program)) out.push(`${a.id}: MCP add program ${JSON.stringify(a.mcpAdds.program)} is not a plain program name`);
+      if (a.mcpAdds.commands.length === 0) out.push(`${a.id}: MCP add: no command`);
+      for (const c of a.mcpAdds.commands) {
+        dated(a.id, `MCP add command ${c.words.join(' ')}`, [c.source], c.read);
+        if (c.words.length === 0 || c.words.some((w) => !/^[a-z][a-z0-9-]*(\|[a-z][a-z0-9-]*)*$/.test(w))) out.push(`${a.id}: MCP add command ${JSON.stringify(c.words)} has a word that is not a plain subcommand`);
+        for (const f of [...c.valueFlags, ...(c.sourceFlags ?? [])]) if (!/^--?[a-zA-Z][a-zA-Z0-9-]*$/.test(f)) out.push(`${a.id}: MCP add option ${JSON.stringify(f)} is not an option`);
+      }
+      for (const f of a.mcpAdds.promptFlags ?? []) if (!/^--?[a-zA-Z][a-zA-Z0-9-]*$/.test(f)) out.push(`${a.id}: MCP add prompt option ${JSON.stringify(f)} is not an option`);
+      for (const f of a.mcpAdds.files ?? []) {
+        dated(a.id, `MCP add file ${f.path}`, [f.source], f.read);
+        settings('MCP add file', f.path);
+      }
     }
     if (a.accountSkills !== undefined) {
       dated(a.id, 'account skills', a.accountSkills.sources, a.accountSkills.read);

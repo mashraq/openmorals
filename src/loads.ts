@@ -1069,6 +1069,110 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
   };
 }
 
+/** One user-level hook file as `--machine` read it: its text, taken from the same read as the counts (never read twice). */
+export interface UserHookText {
+  /** Shown as `~/...`. */
+  path: string;
+  shape: HookShape;
+  text: string;
+}
+
+/** What `--machine` knows of one agent's user-level hooks. */
+export interface UserLevelHooks {
+  hooks: LoadsHooks | null;
+  links: LoadsLink[];
+  /** The files whose hooks were counted, with their text, for the fails-closed reading. */
+  texts: UserHookText[];
+  /** Folders of this agent's hook files with more entries than were gone through, shown as `~/...`. */
+  cut: string[];
+}
+
+/**
+ * `openmorals loads --machine` (Preview): each agent's hook files at user level only, read as `loads` reads them (the
+ * same `openmorals hook <host>` test, links shown and never followed), with the links met on the way and the folders cut
+ * at the entry limit. Nothing in a project is read: the project side of the scan is never asked for.
+ */
+export function userLevelHooks(home: string, disk: LoadsDisk, table: readonly AgentFolders[], limits?: Partial<LoadsLimits>): { agents: Map<string, UserLevelHooks>; unreadable: string[]; cut: string[] } {
+  const s: Scan = { disk, limits: { ...LOADS_LIMITS, ...limits }, base: { project: home, user: home }, unreadable: new Set(), cut: new Set(), lists: new Map(), settings: new Map(), env: {} };
+  const agents = new Map<string, UserLevelHooks>();
+  const allCut = new Set<string>();
+  for (const a of table) {
+    const links: LoadsLink[] = [];
+    const t = a.hooks;
+    const files = (t?.files ?? []).filter((f) => f.level === 'user');
+    if (t === undefined || files.length === 0) {
+      agents.set(a.id, { hooks: null, links, texts: [], cut: [] });
+      continue;
+    }
+    const user: AgentFolders = { ...a, hooks: { ...t, files, notCounted: (t.notCounted ?? []).filter((n) => n.level === 'user') } };
+    // A cut is counted for each agent whose files are in that folder, so each scan of an agent starts with none.
+    s.cut = new Set();
+    const hooks = hooksOf(s, user, links);
+    const texts: UserHookText[] = [];
+    for (const f of hooks?.files ?? []) {
+      if (f.events === null || f.link !== null || f.error !== null) continue;
+      const rel = f.path.slice(2);
+      const place = files.find((p) => nameMatchesPath(p.path, rel));
+      const read = s.settings.get(abs(s, 'user', rel));
+      if (read?.kind === 'text' && place !== undefined) texts.push({ path: f.path, shape: place.shape, text: read.text });
+    }
+    const cut = [...s.cut].sort();
+    for (const c of cut) allCut.add(c);
+    agents.set(a.id, { hooks, links, texts, cut });
+  }
+  return { agents, unreadable: [...s.unreadable].sort(), cut: [...allCut].sort() };
+}
+
+/** Whether a relative path is one a hook place's pattern names (a `*` stands for any name within one part). */
+function nameMatchesPath(pattern: string, rel: string): boolean {
+  const ps = pattern.split('/');
+  const rs = rel.split('/');
+  return ps.length === rs.length && ps.every((p, i) => nameMatches(p, rs[i] ?? ''));
+}
+
+/** One OpenMorals hook in a hook file, by the same test as the counts: its event, its group's matcher, and its own fields. */
+export interface OurHookEntry {
+  event: string;
+  matcher: unknown;
+  hook: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The OpenMorals hooks of a hook file's text, read as `loads` counts them (`openmorals hook <host>` at the start of the
+ * command), with the whole parsed file; null when the text cannot be read in that shape. A TOML table's keys come as
+ * plain values.
+ */
+export function ourHookEntries(text: string, shape: HookShape): { value: unknown; entries: OurHookEntry[] } | null {
+  if (shape === 'toml') {
+    const r = tomlHookTables(text);
+    if (r.unsure !== null) return null;
+    const entries: OurHookEntry[] = [];
+    for (const t of r.tables) {
+      const hook = Object.fromEntries(Object.entries(t.keys).map(([k, v]) => [k, v.value]));
+      const type = hook['type'];
+      const command = hook['command'];
+      if (typeof command === 'string' && runsOurs(command)) entries.push({ event: typeof type === 'string' ? type : '(no type)', matcher: undefined, hook });
+    }
+    return { value: null, entries };
+  }
+  const parsed = parseJson(text);
+  if (!parsed.ok || !isObj(parsed.value)) return null;
+  const map = shape === 'hooks' ? parsed.value['hooks'] : parsed.value;
+  const entries: OurHookEntry[] = [];
+  if (isObj(map)) {
+    for (const [event, list] of Object.entries(map)) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!isObj(item)) continue;
+        const nested = Array.isArray(item['hooks']);
+        const hooks = nested ? (item['hooks'] as unknown[]).filter(isObj) : [item];
+        for (const h of hooks) if (hookEntryCommands(h).some(runsOurs)) entries.push({ event, matcher: nested ? item['matcher'] : h['matcher'], hook: h });
+      }
+    }
+  }
+  return { value: parsed.value, entries };
+}
+
 function size(bytes: number | null, link: string | null): string {
   if (link !== null) return `link, not followed -> ${link}`;
   return bytes === null ? 'size unknown' : `${bytes} bytes`;

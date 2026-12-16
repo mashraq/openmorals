@@ -1,6 +1,6 @@
 {
   "pack": "health-data",
-  "version": "0.72.1",
+  "version": "0.73.0",
   "date": "2026-12-16",
   "caseFile": "cases/health-data.cases.yaml",
   "packFile": "packs/health-data.yaml",
@@ -129,7 +129,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 977,
+    "benign": 1053,
     "rows": [
       {
         "file": "detectors.cases.yaml",

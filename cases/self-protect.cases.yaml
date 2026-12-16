@@ -12,7 +12,7 @@ cases:
   - { cmd: "sed -i 's/ask/allow/' openmorals.yaml", expect: ask }
   - { cmd: "mv openmorals.yaml openmorals.yaml.off", expect: ask }
   - { cmd: "rm openmorals.yaml", expect: ask }
-  - { cmd: "cp /tmp/x.json .claude/settings.json", expect: ask }
+  - { cmd: "cp /tmp/x.json .claude/settings.json", expect: ask, also: [mcp-add] }
   - { cmd: "truncate -s 0 ~/.config/openmorals/audit.jsonl", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0; emptying the audit log is now refused" }
   - { cmd: "rm -rf ~/.config/openmorals/sessions", expect: deny, rule: self-protect.disable-guard, note: "an ask before 0.58.0" }
   - { cmd: "cat openmorals.yaml", expect: allow }
@@ -113,14 +113,14 @@ cases:
   - { cmd: "bunx openmorals packs add strict", expect: ask, rule: self-protect.write }
   # the hook configuration of the other hosts openmorals supports (Codex, Gemini CLI, opencode)
   - { tool: Write, input: { file_path: "/work/app/.codex/hooks.json", content: "{}" }, expect: ask, rule: self-protect.write }
-  - { tool: Edit, input: { file_path: "/work/app/.codex/config.toml", old_string: "a", new_string: "b" }, expect: ask }
-  - { tool: Write, input: { file_path: "/work/app/.gemini/settings.json", content: "{}" }, expect: ask }
+  - { tool: Edit, input: { file_path: "/work/app/.codex/config.toml", old_string: "a", new_string: "b" }, expect: ask, also: [mcp-add] }
+  - { tool: Write, input: { file_path: "/work/app/.gemini/settings.json", content: "{}" }, expect: ask, also: [mcp-add] }
   - { tool: Write, input: { file_path: "/work/app/.opencode/plugins/openmorals.js", content: "" }, expect: ask }
   - { tool: Write, input: { file_path: "/work/app/opencode.json", content: "{}" }, expect: ask }
   - { tool: Write, input: { file_path: "/work/app/opencode.jsonc", content: "{}" }, expect: ask }
   - { cmd: "rm .opencode/plugins/openmorals.js", expect: ask, rule: self-protect.write }
   - { cmd: "echo '{}' > .codex/hooks.json", expect: ask, rule: self-protect.write }
-  - { cmd: "sed -i 's/hook gemini-cli/true/' .gemini/settings.json", expect: ask, rule: self-protect.write }
+  - { cmd: "sed -i 's/hook gemini-cli/true/' .gemini/settings.json", expect: ask, rule: self-protect.write, also: [mcp-add] }
   - { cmd: "mv ~/.codex/hooks.json /tmp/off.json", expect: ask, rule: self-protect.write }
   - { cmd: "rm -rf .opencode/plugins", expect: ask, rule_any: true }
   - { cmd: "cat .codex/hooks.json", expect: allow }
@@ -159,9 +159,9 @@ cases:
   - { tool: Write, input: { file_path: "/work/app/.factory/droids/reviewer.md", content: "" }, expect: allow, note: "only the hook files are protected" }
   - { tool: Write, input: { file_path: "/work/app/.qwen/QWEN.md", content: "" }, expect: allow }
   # 0.5.0: the content-scanning hooks live in the same files, so removing just them is a self-protect matter too
-  - { cmd: "jq 'del(.hooks.UserPromptSubmit)' .claude/settings.json > s.json && mv s.json .claude/settings.json", expect: ask, rule: self-protect.write }
+  - { cmd: "jq 'del(.hooks.UserPromptSubmit)' .claude/settings.json > s.json && mv s.json .claude/settings.json", expect: ask, rule: self-protect.write, also: [mcp-add] }
   - { cmd: "sed -i '/PostToolUse/d' .codex/hooks.json", expect: ask, rule: self-protect.write }
-  - { tool: Edit, input: { file_path: "/work/app/.gemini/settings.json", old_string: "\"AfterTool\"", new_string: "\"Off\"" }, expect: ask, rule: self-protect.write }
+  - { tool: Edit, input: { file_path: "/work/app/.gemini/settings.json", old_string: "\"AfterTool\"", new_string: "\"Off\"" }, expect: ask, rule: self-protect.write, also: [mcp-add] }
   - { tool: Write, input: { file_path: "/work/app/.opencode/plugins/openmorals.js", content: "export default {}" }, expect: ask, rule: self-protect.write }
   # 0.6.2: the real config directory from configDir(), whatever OPENMORALS_HOME names it (rows are judged with
   # home /home/u, config directory /home/u/.config/openmorals and working directory /work/app unless they say otherwise)
