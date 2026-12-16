@@ -41,6 +41,7 @@ A project file can make it stricter (a stricter decision, a lower budget), never
 - Hidden instructions in a language or wording the scanner's rules do not know are not found.
 - The personal-data check runs only on writes to a memory folder: not on instructions files (`MEMORY.md`, `CLAUDE.md` and the others), skills, or memory that is only read. It finds what the detectors find: names, addresses, dates of birth and free text are not found, nor values split, encoded or in other formats. A write from the shell asks as before, but its content cannot be seen, so nothing is named.
 - `git apply` and a `patch` read from standard input change files named only inside the patch, which is not read. Inline `python -c` or `node -e` code is matched on the path words it holds, so a path built at run time is missed, and reading such a file there is asked about too.
+- It judges writes. An agent's read of another project's Claude Code folder, memory included, is the [reads guard](reads.md)'s.
 - The audit log records the decision on each write but does not yet list which of these files an agent changed, the way it lists test files.
 - Folders left out of the 0.62.0 list on purpose, or because the agents' documentation did not settle them:
   - A bare `skills/` folder in a project. OpenClaw's workspace has one, so it counts only below a `.openclaw` folder; anywhere else it would ask about too many ordinary project folders.

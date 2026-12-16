@@ -49,7 +49,7 @@ Rows whose note starts `gap:`: something the pack is meant to catch that it lets
 
 ## Cost on other files
 
-Laid over each benign row of the other case files as a project file, the pack asks or refuses on 0 of the 900 benign rows.
+Laid over each benign row of the other case files as a project file, the pack asks or refuses on 0 of the 941 benign rows.
 
 ## Not measured
 
