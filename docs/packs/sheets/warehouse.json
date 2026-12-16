@@ -1,7 +1,7 @@
 {
   "pack": "warehouse",
-  "version": "0.70.0",
-  "date": "2026-12-08",
+  "version": "0.70.1",
+  "date": "2026-12-16",
   "caseFile": "cases/warehouse.cases.yaml",
   "packFile": "packs/warehouse.yaml",
   "totals": {
