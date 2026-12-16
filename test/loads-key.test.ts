@@ -7,7 +7,7 @@ import { AGENT_FOLDERS, folderTableProblems } from '../src/hosts/folders.js';
 import { loadsCommand } from '../src/loads-command.js';
 import { tempDir } from './helpers.js';
 
-// Item 0 (public patch after 0.70.0): `openmorals loads` listed every project's Claude Code memory files, because the
+// 0.70.1: `openmorals loads` listed every project's Claude Code memory files, because the
 // table row `.claude/projects/*/memory` was expanded over every folder. These rows pin the one shared function for
 // "this project's Claude Code key" and the filter that lists that one folder only.
 
@@ -78,7 +78,8 @@ describe("this project's Claude Code key (claudeKeyOf, claudeProjectKey, claudeM
     const none = claudeProjectKey({ home });
     assert.equal(none.ok, false);
     assert.ok(!none.ok && /no transcript path and no start folder/.test(none.why));
-    for (const bad of ['/home/u/.claude/projects/abc.jsonl', 'abc.jsonl']) {
+    // A transcript outside the config folder's projects folder names no key, whatever its parent folder is called.
+    for (const bad of ['/home/u/.claude/projects/abc.jsonl', 'abc.jsonl', '/tmp/x.jsonl', '/a/b/-home-u-other/t.jsonl']) {
       const r = claudeProjectKey({ transcriptPath: bad, home });
       assert.equal(r.ok, false, bad);
     }
@@ -206,6 +207,13 @@ describe('openmorals loads lists only this project\'s Claude Code memory', () =>
     const far = report(d.project, d.home, { CLAUDE_CONFIG_DIR: away });
     assert.deepEqual(far.agent.memory, []);
     assert.match(far.text, /Memory not listed: [^\n]*outside the home folder/);
+  });
+
+  it('a relative CLAUDE_CONFIG_DIR is not looked up from the current folder: a line says why', () => {
+    const d = setup();
+    const r = report(d.project, d.home, { CLAUDE_CONFIG_DIR: 'rel/claude' });
+    assert.deepEqual(r.agent.memory, []);
+    assert.match(r.text, /Memory not listed: [^\n]*could not tell/);
   });
 
   it("Qwen Code's per-project memory is not listed, since its page does not say how the folder name is made", () => {

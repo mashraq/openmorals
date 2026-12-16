@@ -415,6 +415,10 @@ function keyedRoot(s: Scan, a: AgentFolders, place: MemoryPlace, notes: LoadsMem
     return null;
   }
   const m = claudeMemoryKey({ startFolder: s.base.project, home: s.base.user, env: s.env, gitEntry: (f) => gitEntry(s, f) });
+  if (!m.ok && !isAbsolute(m.config)) {
+    note(null, `could not tell which is this project's: ${m.why}`);
+    return null;
+  }
   const projectsHere = s.disk.stat(m.projects);
   if (!projectsHere.ok || projectsHere.kind !== 'folder') return null;
   if (!m.ok) {
