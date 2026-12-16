@@ -22,15 +22,16 @@ export const LOADS_USAGE = `  openmorals loads [--agent <id>]... [--json] [--pro
       OpenMorals hook is among them and what its documentation says a failed hook
       does; and its MCP servers by name. A hook's command and a server's command,
       arguments, environment and address are never shown. Then what loads in every
-      project (with your claude.ai skills, which Claude Code copies into every
-      terminal session unless ~/.claude/settings.json sets
-      "syncClaudeAiSkills": false; read, never written), a skill read twice (one
-      name in two folders one agent reads), and files that are there and not read. Each agent says whether a live run has
-      checked it. Only the project folder itself is read, not its parents. A link
+      project (with your claude.ai skills, which Claude Code may copy into every
+      terminal session unless "syncClaudeAiSkills": false is in its user settings
+      (under CLAUDE_CONFIG_DIR when set) or .claude/settings.local.json; read,
+      never written), a skill read twice (one name in two folders one agent
+      reads), and files that are there and not read. Each agent says whether a
+      live run has checked it. Only the project folder itself is read, not its parents. A link
       is shown, never followed. At most ${LOADS_LIMITS.entriesPerFolder} entries per folder and ${LOADS_LIMITS.memoryFiles} memory
       files per folder are listed, and a folder with more is named. Writes nothing.
       --project <dir> and --home <dir> report on that folder instead of the current
-      one and your home folder. --help (-h) prints this and reads nothing.
+      one and your home folder; with --home, CLAUDE_CONFIG_DIR is not read. --help (-h) prints this and reads nothing.
       Exit 0 report printed, 2 a folder or settings file could not be read (the
       report says which), 64 usage error.`;
 
@@ -94,7 +95,7 @@ export function loadsReport(input: LoadsInput): LoadsReport {
   return buildLoadsReport(input, nodeLoadsDisk());
 }
 
-export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: string }): { stdout: string; stderr: string; exitCode: number } {
+export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: string; env?: Readonly<Record<string, string | undefined>> }): { stdout: string; stderr: string; exitCode: number } {
   if (argv.includes('--help') || argv.includes('-h')) return { stdout: `Usage:\n${LOADS_USAGE}\n`, stderr: '', exitCode: LOADS_EXIT.report };
   const usage = (msg: string) => ({ stdout: '', stderr: `openmorals loads: ${msg}; nothing was done\n\nUsage:\n${LOADS_USAGE}\n`, exitCode: LOADS_EXIT.usage });
   let parsed;
@@ -117,7 +118,8 @@ export function loadsCommand(argv: readonly string[], ctx: { cwd: string; home: 
     }
     if (!ok) return { stdout: '', stderr: `openmorals loads: could not read the ${what} folder ${visibleText(dir)}: ${visibleText(why)}\n`, exitCode: LOADS_EXIT.couldNotRead };
   }
-  const report = loadsReport({ project, home, agents });
+  // CLAUDE_CONFIG_DIR describes this machine's home; --home names another, so the environment is then not read.
+  const report = loadsReport({ project, home, agents, ...(parsed.values.home === undefined && ctx.env !== undefined ? { env: ctx.env } : {}) });
   const stdout = parsed.values.json === true ? `${visibleJson(JSON.stringify(report, null, 2))}\n` : formatLoadsText(report);
   if (report.unreadable.length > 0) return { stdout, stderr: `openmorals loads: ${report.unreadable.length} path${report.unreadable.length === 1 ? '' : 's'} could not be read; the report says which\n`, exitCode: LOADS_EXIT.couldNotRead };
   return { stdout, stderr: '', exitCode: LOADS_EXIT.report };

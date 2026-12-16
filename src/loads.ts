@@ -1,4 +1,4 @@
-import { join, posix } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix } from 'node:path';
 import { OURS, tomlHookTables, withoutTomlComments } from './doctor/hosts.js';
 import { AGENT_FOLDERS, type AccountSkills, type AgentFolders, type FolderLevel, type HookFailure, type HookPlace, type HookShape, type InstructionGroup, type McpPlace, type MemoryPlace } from './hosts/folders.js';
 
@@ -64,6 +64,8 @@ export interface LoadsInput {
   agents?: readonly string[];
   table?: readonly AgentFolders[];
   limits?: Partial<LoadsLimits>;
+  /** The environment, for the variables the table names (`CLAUDE_CONFIG_DIR`); none is read when absent. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface LoadsInstruction {
@@ -168,25 +170,45 @@ export interface LoadsEveryProject {
   kind: 'instructions' | 'skill';
   agents: string[];
 }
+/** One settings file read for the account-skills key, and what it says. */
+export interface LoadsAccountSetting {
+  /** `config`: in the agent's config folder, so for every project; `project`: this project only. */
+  level: 'config' | 'project';
+  /** As shown (`~/.claude/settings.json`, `.claude/settings.local.json`, or a full path under `CLAUDE_CONFIG_DIR`). */
+  path: string;
+  /** Whether the agent takes the off value from this file (its documentation says so). */
+  honoured: boolean;
+  /** `no file`; `not set` (no key); `true`; `false`; `link` (not followed); `unreadable`; `not true or false`. */
+  found: 'no file' | 'not set' | 'true' | 'false' | 'link' | 'unreadable' | 'not true or false';
+}
 /**
- * Skills an agent copies in from the person's account at the start of every session (Claude Code's claude.ai skills),
- * read from the one user setting that stops it. Never written. `loads`: the setting is not set to stop it, so they load
- * if there are any; `off`: it is; `unknown`: the settings file could not be read, is a link, or holds another value.
+ * Skills an agent copies in from the person's account at the start of a session (Claude Code's claude.ai skills), read
+ * from the settings that stop it. Never written. `off`: a file the agent takes it from sets the off value; `may`: none
+ * does and each could be read, so they load if the session signs in with the account, which `loads` cannot see;
+ * `unknown`: a file it takes it from is a link, could not be read or holds another value, or the config folder could
+ * not be found.
  */
 export interface LoadsAccountSkills {
   agent: string;
+  /** The agent's name. */
+  name: string;
   what: string;
   where: string;
-  state: 'loads' | 'off' | 'unknown';
-  /** Why, in words: "not set", "set to true", or what could not be read. */
+  when: string;
+  includes: string;
+  seeThem: string;
+  state: 'may' | 'off' | 'unknown';
+  /** Why, in words. */
   why: string;
-  /** The settings file read, as shown (`~/.claude/settings.json`). */
-  setting: string;
   key: string;
   /** The value that stops it. */
   off: boolean;
+  /** The agent's config folder as shown (`~/.claude`, or the full path `CLAUDE_CONFIG_DIR` gives); null when it could not be found. */
+  configDir: string | null;
+  files: LoadsAccountSetting[];
+  notRead: string;
+  cannotCheck: string;
   since: string;
-  except: string;
   sources: readonly string[];
   read: string;
 }
@@ -469,7 +491,11 @@ type SettingsRead = { kind: 'link'; target: string } | { kind: 'error'; error: s
 
 /** A settings file's text, read once per run. A file larger than the cap, or one that cannot be read, is named under `unreadable`. */
 function readSettings(s: Scan, level: FolderLevel, rel: string): SettingsRead {
-  const at = abs(s, level, rel);
+  return readSettingsAt(s, abs(s, level, rel), shown(level, rel));
+}
+
+/** The same, for a file at `at`, shown as `label`. */
+function readSettingsAt(s: Scan, at: string, label: string): SettingsRead {
   const known = s.settings.get(at);
   if (known !== undefined) return known;
   const st = s.disk.stat(at);
@@ -482,7 +508,7 @@ function readSettings(s: Scan, level: FolderLevel, rel: string): SettingsRead {
     const text = s.disk.head(at, s.limits.settingsBytes);
     r = text === null ? { kind: 'error', error: 'cannot be read' } : { kind: 'text', text };
   }
-  if (r.kind === 'error') s.unreadable.add(`${shown(level, rel)}: ${r.error}`);
+  if (r.kind === 'error') s.unreadable.add(`${label}: ${r.error}`);
   s.settings.set(at, r);
   return r;
 }
@@ -765,36 +791,81 @@ function present(s: Scan, rel: string): boolean {
   return st.ok || !st.missing;
 }
 
+type AccountFile = { file: LoadsAccountSetting; why: string | null };
+
 /**
- * What the agent's user setting says about skills copied in from the person's account. Only that one file is read; null
- * when nothing in the home folder shows the agent is used here.
+ * One settings file for the account-skills key: `rel` below `base`, each part looked at with lstat so a link is never
+ * followed, shown by `label`. `why` says what kept it from being read, or that the value is not true or false.
  */
-function accountSkillsOf(s: Scan, a: AgentFolders): LoadsAccountSkills | null {
-  const t: AccountSkills | undefined = a.accountSkills;
-  if (t === undefined || !t.usedWhen.some((u) => present(s, u))) return null;
-  const path = shown('user', t.setting.path);
-  const key = t.setting.key;
-  const row = (state: LoadsAccountSkills['state'], why: string): LoadsAccountSkills => ({ agent: a.id, what: t.what, where: t.where, state, why, setting: path, key, off: t.setting.off, since: t.since, except: t.except, sources: t.sources, read: t.read });
-  const before = s.unreadable.size;
-  const r = reach(s, 'user', t.setting.path);
-  if (r.kind === 'link') return row('unknown', `${shown('user', r.at)} is a link, not followed`);
-  if (r.kind === 'none') return s.unreadable.size > before ? row('unknown', `${path} could not be read`) : row('loads', `${key} is not set in ${path}, which is not there`);
-  if (r.kind !== 'file') return row('unknown', `${path} is not a file`);
-  const text = readSettings(s, 'user', t.setting.path);
-  if (text.kind === 'link') return row('unknown', `${path} is a link, not followed`);
-  if (text.kind === 'error') return row('unknown', `${path} could not be read (${text.error})`);
+function accountFile(s: Scan, base: string, label: (rel: string) => string, rel: string, key: string, place: { level: 'config' | 'project'; honoured: boolean }): AccountFile {
+  const path = label(rel);
+  const out = (found: LoadsAccountSetting['found'], why: string | null = null): AccountFile => ({ file: { level: place.level, path, honoured: place.honoured, found }, why });
+  const parts = rel.split('/');
+  for (let i = 0; i < parts.length; i++) {
+    const sub = parts.slice(0, i + 1);
+    const st = s.disk.stat(join(base, ...sub));
+    if (!st.ok) {
+      if (st.missing) return out('no file');
+      s.unreadable.add(`${label(sub.join('/'))}: ${st.error}`);
+      return out('unreadable', `${label(sub.join('/'))} could not be read (${st.error})`);
+    }
+    if (st.kind === 'link') return out('link', `${label(sub.join('/'))} is a link, not followed`);
+    if (i < parts.length - 1 && st.kind !== 'folder') return out('no file');
+  }
+  const text = readSettingsAt(s, join(base, ...parts), path);
+  if (text.kind === 'link') return out('link', `${path} is a link, not followed`);
+  if (text.kind === 'error') return out('unreadable', `${path} could not be read (${text.error})`);
   const parsed = parseJson(text.text);
-  const bad = (error: string): LoadsAccountSkills => {
+  const bad = (error: string): AccountFile => {
     s.unreadable.add(`${path}: ${error}`);
-    return row('unknown', `${path} could not be read (${error})`);
+    return out('unreadable', `${path} could not be read (${error})`);
   };
   if (!parsed.ok) return bad(parsed.error);
   if (!isObj(parsed.value)) return bad('not a JSON object');
-  if (!Object.prototype.hasOwnProperty.call(parsed.value, key)) return row('loads', `${key} is not set in ${path}`);
+  if (!Object.prototype.hasOwnProperty.call(parsed.value, key)) return out('not set');
   const v = parsed.value[key];
-  if (v === t.setting.off) return row('off', `${key} is set to ${String(v)} in ${path}`);
-  if (typeof v === 'boolean') return row('loads', `${key} is set to ${String(v)} in ${path}`);
-  return row('unknown', `${key} is set to a value that is not true or false in ${path}`);
+  if (typeof v === 'boolean') return out(v ? 'true' : 'false');
+  return out('not true or false', `${key} is set to a value that is not true or false in ${path}`);
+}
+
+/**
+ * What the agent's settings say about skills copied in from the person's account (read, never written). The config
+ * folder is where the table's variable puts it (`CLAUDE_CONFIG_DIR`, an absolute path), else the table's folder in the
+ * home. Off only when a file the agent takes the key from sets the off value, which no other file overrides (Claude
+ * Code's settings page); otherwise "may", or "could not tell" when such a file could not be read. Null when nothing
+ * shows the agent is used here.
+ */
+function accountSkillsOf(s: Scan, a: AgentFolders, env: Readonly<Record<string, string | undefined>>): LoadsAccountSkills | null {
+  const t: AccountSkills | undefined = a.accountSkills;
+  if (t === undefined) return null;
+  const moved = env[t.configDir.env];
+  if (moved === undefined && !present(s, t.configDir.home) && !t.usedWhen.some((u) => present(s, u))) return null;
+  const files: AccountFile[] = [];
+  let configDir: string | null = null;
+  let noConfig: string | null = null;
+  for (const f of t.files) {
+    if (f.level === 'project') {
+      files.push(accountFile(s, s.base.project, (r) => shown('project', r), f.path, t.key, f));
+      continue;
+    }
+    if (moved === undefined) {
+      configDir = shown('user', t.configDir.home);
+      files.push(accountFile(s, s.base.user, (r) => shown('user', r), `${t.configDir.home}/${f.path}`, t.key, f));
+    } else if (!isAbsolute(moved)) noConfig = `${t.configDir.env} is not an absolute path, so its settings were not read`;
+    else {
+      configDir = moved;
+      const parent = dirname(moved);
+      const name = basename(moved);
+      files.push(accountFile(s, parent, (r) => join(parent, ...r.split('/')), name === '' ? f.path : `${name}/${f.path}`, t.key, f));
+    }
+  }
+  const off = String(t.off);
+  const honoured = files.filter((f) => f.file.honoured);
+  const stopped = honoured.find((f) => f.file.found === off);
+  const unsure = [...(noConfig === null ? [] : [noConfig]), ...honoured.flatMap((f) => (f.why === null ? [] : [f.why]))];
+  const state: LoadsAccountSkills['state'] = stopped !== undefined ? 'off' : unsure.length > 0 ? 'unknown' : 'may';
+  const why = stopped !== undefined ? `${t.key} is ${off} in ${stopped.file.path}` : unsure.length > 0 ? unsure.join('; ') : `no settings file read here sets ${t.key} to ${off}`;
+  return { agent: a.id, name: a.name, what: t.what, where: t.where, when: t.when, includes: t.includes, seeThem: t.seeThem, state, why, key: t.key, off: t.off, configDir, files: files.map((f) => f.file), notRead: t.notRead, cannotCheck: t.cannotCheck, since: t.since, sources: t.sources, read: t.read };
 }
 
 function sizeOf(instructions: readonly LoadsInstruction[], skills: readonly LoadsSkill[]): LoadsSize {
@@ -830,7 +901,7 @@ export function buildLoadsReport(input: LoadsInput, disk: LoadsDisk): LoadsRepor
   const table = (input.table ?? AGENT_FOLDERS).filter((a) => wanted.length === 0 || wanted.includes(a.id));
   const notRead: LoadsNotRead[] = [];
   const agents = table.map((a) => agentLoads(s, a, notRead));
-  const accountSkills = table.map((a) => accountSkillsOf(s, a)).filter((x): x is LoadsAccountSkills => x !== null);
+  const accountSkills = table.map((a) => accountSkillsOf(s, a, input.env ?? {})).filter((x): x is LoadsAccountSkills => x !== null);
 
   const every = new Map<string, LoadsEveryProject>();
   const note = (path: string, kind: LoadsEveryProject['kind'], agent: string): void => {
@@ -937,14 +1008,17 @@ function mcpLines(m: LoadsMcp, out: string[]): void {
   }
 }
 
-/** The lines for skills copied in from the person's account: what loads where, why, the setting that stops it, and what is not known. */
+/** The lines for skills copied in from the person's account: whether they may load, whose they are, what stops it, what was read and what was not. */
 function accountLines(x: LoadsAccountSkills, out: string[]): void {
-  const what = x.what.charAt(0).toUpperCase() + x.what.slice(1);
-  const stop = `"${x.key}": ${String(x.off)}`;
+  const off = String(x.off);
   out.push(`  ${x.what} (copied in from your account): ${x.agent}`);
-  if (x.state === 'loads') out.push(`    ${what} load in ${x.where} (${x.since} and later): ${x.why}.`, `    To stop it, set ${stop} in ${x.setting}; loads only reads it and never writes it.`);
-  else out.push(`    Could not tell whether ${x.what} load in ${x.where} (${x.since} and later): ${x.why}.`, `    They do unless ${x.setting} sets ${stop}; loads only reads it and never writes it.`);
-  out.push(`    This does not happen ${x.except}; loads reads only ${x.setting} and cannot tell whether that applies here, whether managed or project settings change it, or whether you have any ${x.what.replace(/^your /, '')}.`);
+  if (x.state === 'may') out.push(`    They may load in ${x.where}: ${x.since} and later copies them in ${x.when}, and ${x.why}.`);
+  else out.push(`    Could not tell whether they load in ${x.where}: ${x.why}.`);
+  out.push(`    They include ${x.includes}; loads cannot name them (${x.seeThem}).`);
+  const stops = x.files.filter((f) => f.honoured).map((f) => `${f.path} (${f.level === 'config' ? 'every project' : 'this project only'})`);
+  out.push(`    To stop it, set "${x.key}": ${off} in ${stops.join(' or ')}; loads reads these and never writes them.`);
+  out.push(`    Not checked: ${x.cannotCheck}; ${x.notRead}.`);
+  out.push(`    Settings read: ${x.files.map((f) => `${f.path} (${f.found}${f.honoured ? '' : `; ${x.name} ignores ${off} for this key there`})`).join('; ')}.`);
   out.push(`    Documentation read ${x.read}: ${x.sources.join(' ')}`);
 }
 

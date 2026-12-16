@@ -124,23 +124,51 @@ describe('hooks and MCP places in the agent folder table (0.69.0)', () => {
 });
 
 describe('account skills in the agent folder table', () => {
-  const account = { what: 'your x skills', where: 'every X session', setting: { path: '.x/settings.json', key: 'sync', off: false }, usedWhen: ['.x'], since: 'X v1', except: 'not with an API key', sources: ['https://example.com/sync'], read: '2026-12-08' };
+  const account = {
+    what: 'your x skills',
+    where: 'every X session',
+    when: 'when signed in',
+    includes: 'skills your team provides',
+    seeThem: 'x skills lists them',
+    configDir: { env: 'X_CONFIG_DIR', home: '.x' },
+    key: 'sync',
+    off: false,
+    files: [
+      { level: 'config', path: 'settings.json', honoured: true },
+      { level: 'project', path: '.x/settings.json', honoured: false },
+    ],
+    notRead: 'managed settings',
+    cannotCheck: 'how X signs in',
+    usedWhen: ['.x.json'],
+    since: 'X v1',
+    sources: ['https://example.com/sync'],
+    read: '2026-12-16',
+  } as const;
 
-  it('a row with account skills and no address, no date or a path that is not relative fails the table check', () => {
+  it('a row with account skills and no address, no date, a path that is not relative or no file it honours fails the table check', () => {
     assert.deepEqual(folderTableProblems([row({ accountSkills: account })]), []);
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, sources: [] } })]).some((p) => /x: no address .*account skills/.test(p)));
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, read: '8 Dec' } })]).some((p) => /x: no date .*account skills/.test(p)));
-    assert.ok(folderTableProblems([row({ accountSkills: { ...account, setting: { ...account.setting, path: '/etc/x.json' } } })]).some((p) => /x: account skills setting .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'config', path: '/etc/x.json', honoured: true }] } })]).some((p) => /x: account skills setting .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, configDir: { env: 'X_CONFIG_DIR', home: '../x' } } })]).some((p) => /x: account skills config folder .*not a relative path/.test(p)));
     assert.ok(folderTableProblems([row({ accountSkills: { ...account, usedWhen: ['../x'] } })]).some((p) => /x: account skills sign .*not a relative path/.test(p)));
+    assert.ok(folderTableProblems([row({ accountSkills: { ...account, files: [{ level: 'project', path: '.x/settings.json', honoured: false }] } })]).some((p) => /x: account skills: no settings file it is honoured in/.test(p)));
   });
 
-  it('Claude Code is the one row, with the setting, the version and the pages it came from', () => {
+  it('Claude Code is the one row: its user and local settings honour false, the shared project file does not, from the dated settings pages', () => {
     assert.deepEqual(AGENT_FOLDERS.filter((a) => a.accountSkills !== undefined).map((a) => a.id), ['claude-code']);
     const a = AGENT_FOLDERS.find((x) => x.id === 'claude-code')?.accountSkills;
     assert.ok(a !== undefined);
-    assert.deepEqual(a.setting, { path: '.claude/settings.json', key: 'syncClaudeAiSkills', off: false });
+    assert.equal(a.key, 'syncClaudeAiSkills');
+    assert.equal(a.off, false);
+    assert.deepEqual(a.configDir, { env: 'CLAUDE_CONFIG_DIR', home: '.claude' });
+    assert.deepEqual(a.files, [
+      { level: 'config', path: 'settings.json', honoured: true },
+      { level: 'project', path: '.claude/settings.local.json', honoured: true },
+      { level: 'project', path: '.claude/settings.json', honoured: false },
+    ]);
     assert.match(a.since, /v2\.1\.273/);
-    assert.deepEqual(a.sources, ['https://support.claude.com/en/articles/12512180-use-skills-in-claude.md', 'https://claude.com/changelog/claude-code-syncs-skills-and-plugins']);
-    assert.equal(a.read, '2026-12-08');
+    assert.ok(a.sources.includes('https://code.claude.com/docs/en/settings.md') && a.sources.includes('https://code.claude.com/docs/en/settings-reference.md') && a.sources.includes('https://code.claude.com/docs/en/skills.md'));
+    assert.equal(a.read, '2026-12-16');
   });
 });
