@@ -1,6 +1,6 @@
 {
   "pack": "regulated-software",
-  "version": "0.75.0",
+  "version": "0.76.0",
   "date": "2026-12-16",
   "caseFile": "cases/regulated-software.cases.yaml",
   "packFile": "packs/regulated-software.yaml",
@@ -90,7 +90,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 1141,
+    "benign": 1193,
     "rows": [
       {
         "file": "document.cases.yaml",

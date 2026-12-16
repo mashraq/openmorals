@@ -98,7 +98,11 @@ export interface Where {
   transcriptPath?: string;
   /** The reads guard: the folder the session started in, when the caller knows it. Never the call's working folder. */
   startFolder?: string;
-  /** The reads guard: `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` from the hook's own environment, when set. */
+  /**
+   * The reads guard: `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME` from the hook's own environment, when set;
+   * the self-protect guard also reads `CLAUDE_CONFIG_DIR` and `KIMI_CODE_HOME` there, the folders that move `~/.claude`
+   * and `~/.kimi-code`.
+   */
   claudeEnv?: Readonly<Record<string, string>>;
   /** The reads guard: what is at `<folder>/.git` (one lstat), to find the repository whose memory a session loads. */
   gitEntry?: (folder: string) => GitEntry;
@@ -340,11 +344,13 @@ export function makeWhere(over: Partial<Where> = {}, env: NodeJS.ProcessEnv = pr
   const home = over.home ?? envHome ?? homedir();
   const cfg = over.configDir ?? configDir(env, platform, home);
   const claudeEnv: Record<string, string> = { ...(over.claudeEnv ?? {}) };
-  if (over.claudeEnv === undefined) for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME']) if (nonEmpty(env[k]) !== undefined) claudeEnv[k] = env[k] as string;
+  if (over.claudeEnv === undefined) for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_PROJECT_DIR_NAME', 'KIMI_CODE_HOME']) if (nonEmpty(env[k]) !== undefined) claudeEnv[k] = env[k] as string;
   const vars: Record<string, string> = { home, userprofile: nonEmpty(env['USERPROFILE']) ?? home, openmorals_home: cfg };
   // `$CLAUDE_CONFIG_DIR` in a command names Claude Code's config folder when the hook's environment sets it.
   const claudeConfig = nonEmpty(claudeEnv['CLAUDE_CONFIG_DIR']);
   if (claudeConfig !== undefined) vars['claude_config_dir'] = claudeConfig;
+  const kimiHome = nonEmpty(claudeEnv['KIMI_CODE_HOME']);
+  if (kimiHome !== undefined) vars['kimi_code_home'] = kimiHome;
 
   vars['xdg_config_home'] = nonEmpty(env['XDG_CONFIG_HOME']) ?? join(home, '.config');
   vars['appdata'] = nonEmpty(env['APPDATA']) ?? join(home, 'AppData', 'Roaming');

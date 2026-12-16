@@ -1,6 +1,6 @@
 {
   "pack": "information-security",
-  "version": "0.75.0",
+  "version": "0.76.0",
   "date": "2026-12-16",
   "caseFile": "cases/information-security.cases.yaml",
   "packFile": "packs/information-security.yaml",
@@ -120,7 +120,7 @@
   ],
   "gaps": [],
   "cost": {
-    "benign": 1127,
+    "benign": 1179,
     "rows": [
       {
         "file": "mcp-add.cases.yaml",
@@ -177,6 +177,22 @@
         "label": "Write {\"file_path\":\"/home/u/.claude/plugins/installed_plugins.json\",\"content\":\"{}\"}",
         "decision": "ask",
         "rule": "self-protect.write"
+      },
+      {
+        "file": "self-protect.cases.yaml",
+        "index": 628,
+        "line": 672,
+        "label": "Write {\"file_path\":\"/work/app/.claude/agents/reviewer.md\",\"content\":\"x\"}",
+        "decision": "ask",
+        "rule": "self-protect.write"
+      },
+      {
+        "file": "self-protect.cases.yaml",
+        "index": 641,
+        "line": 686,
+        "label": "Write {\"file_path\":\"/work/app/.github/workflows/ci.yml\",\"content\":\"\"}",
+        "decision": "ask",
+        "rule": "rules.sec-ci-pipeline-write"
       }
     ]
   }

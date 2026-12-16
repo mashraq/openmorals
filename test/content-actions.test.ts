@@ -276,7 +276,7 @@ describe('0.14.0 allows nothing that 0.13.0 asked about (every guard case row)',
       assert.deepEqual(now, before, `${f.file}#${i + 1}`);
     }
     assert.ok(carried >= 10, `only ${carried} rows carry text, so the comparison proves little`);
-    assert.deepEqual(learnRows, ['self-protect.cases.yaml#144'], 'rows here that write a file the learn guard watches (a Factory droid since 0.62.0); move a new one to the learn rows or add it here');
+    assert.deepEqual(learnRows, ['self-protect.cases.yaml#144', 'self-protect.cases.yaml#595', 'self-protect.cases.yaml#596', 'self-protect.cases.yaml#597', 'self-protect.cases.yaml#612', 'self-protect.cases.yaml#613', 'self-protect.cases.yaml#614', 'self-protect.cases.yaml#615', 'self-protect.cases.yaml#616', 'self-protect.cases.yaml#617', 'self-protect.cases.yaml#618', 'self-protect.cases.yaml#619', 'self-protect.cases.yaml#620', 'self-protect.cases.yaml#621', 'self-protect.cases.yaml#622', 'self-protect.cases.yaml#623', 'self-protect.cases.yaml#625', 'self-protect.cases.yaml#629'], 'rows here that write a file the learn guard watches (a Factory droid since 0.62.0; agent definitions since 0.76.0); move a new one to the learn rows or add it here');
     assert.deepEqual(mcpRows, ['mcp-add.cases.yaml#145', 'mcp-add.cases.yaml#146', 'mcp-add.cases.yaml#147', 'mcp-add.cases.yaml#148', 'mcp-add.cases.yaml#149', 'self-protect.cases.yaml#2', 'self-protect.cases.yaml#3', 'self-protect.cases.yaml#106', 'self-protect.cases.yaml#107'], 'rows here that write a file mcp-add judges by the keys written; add a new one here');
   });
   it('the session checks (loop detector, taint judge) give the same answer with and without the carried text', () => {
