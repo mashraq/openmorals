@@ -6,6 +6,8 @@ import { toActions } from '../adapters/claude-code.js';
 import type { UnknownToolCheck } from '../adapters/claude-code.js';
 import { codexActions } from '../adapters/codex/index.js';
 import { geminiActions } from '../adapters/gemini-cli/index.js';
+import { opencodeToolActions } from '../adapters/opencode/index.js';
+import { openclawToolActions } from '../adapters/openclaw/index.js';
 import { isToolListHost } from '../adapters/known-tools.js';
 import { createHash } from 'node:crypto';
 import type { FileProbe, HashProbe, Where } from '../guard.js';
@@ -17,7 +19,7 @@ import type { OutboundSketch } from '../outbound/memory.js';
 import { sketchMemory } from '../outbound/memory.js';
 import { overFloor, validateBylaws } from '../bylaws.js';
 import type { Action, BylawsLoad, Decision, SessionState, ShellKind } from '../types.js';
-import { isDecision } from '../types.js';
+import { ADAPTER_HOSTS, isAdapterHost, isDecision } from '../types.js';
 import type { SessionFile } from './sessions.js';
 import { parseSessionFile } from './sessions.js';
 
@@ -268,8 +270,9 @@ export interface Case {
   /** The row's `note` (0.58.1, for the measured sheets: `known false alarm:` and `gap:` notes are listed there); absent when it has none. */
   note?: string;
   /**
-   * The row's `host` (0.41.0: claude-code, codex or gemini-cli): its tool is mapped by that host's adapter and checked
-   * against that host's list of built-in tools. Absent on a row without `host`, which is judged as before.
+   * The row's `host` when it is claude-code, codex or gemini-cli (0.41.0): its tool is checked against that host's list
+   * of built-in tools. Absent on a row without `host`, and on an opencode or OpenClaw row (no list of theirs is kept). A
+   * row's `host` of any adapter also maps its tool by that adapter and is the host a rule's `hosts` is read against.
    */
   unknown?: UnknownToolCheck;
 }
@@ -341,9 +344,10 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
     const input = o['input'];
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return rowError(file, idx, 'tool case needs input');
     const host = o['host'];
-    if (host !== undefined && (typeof host !== 'string' || !isToolListHost(host))) return rowError(file, idx, 'host must be claude-code, codex or gemini-cli');
-    if (host === 'codex' || host === 'gemini-cli') {
-      const m = host === 'codex' ? codexActions(o['tool'], input) : geminiActions(o['tool'], input as Record<string, unknown>);
+    if (host !== undefined && !isAdapterHost(host)) return rowError(file, idx, `host must be one of ${ADAPTER_HOSTS.join(', ')}`);
+    if (host !== undefined && host !== 'claude-code') {
+      const rec = input as Record<string, unknown>;
+      const m = host === 'codex' ? codexActions(o['tool'], input) : host === 'gemini-cli' ? geminiActions(o['tool'], rec) : host === 'opencode' ? opencodeToolActions(o['tool'], rec) : openclawToolActions(o['tool'], rec, []);
       if (m.problem !== null) return rowError(file, idx, `the ${host} adapter cannot read this call: ${m.problem}`);
       actions = m.actions;
     } else actions = toActions(o['tool'], input as Record<string, unknown>);
@@ -369,7 +373,8 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
   const session = caseSession(o, cwd, CASE_HOME);
   if (!session.ok) return rowError(file, idx, session.error);
   const links = caseLinks(o['files'], cwd, CASE_HOME);
-  const where = makeWhere({ ...session.value, gitEntry: caseGitEntries(o['files'], cwd, CASE_HOME), home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: links.realpath, isLink: links.isLink, listDir: links.listDir, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
+  const rowHost = isAdapterHost(o['host']) ? o['host'] : undefined;
+  const where = makeWhere({ ...(rowHost !== undefined ? { host: rowHost } : {}), ...session.value, gitEntry: caseGitEntries(o['files'], cwd, CASE_HOME), home: CASE_HOME, configDir: str('config_dir') ?? CASE_CONFIG_DIR, cwd, realpath: links.realpath, isLink: links.isLink, listDir: links.listDir, exists: () => true, readFile: files.value, hash: caseHash(files.value), volume: caseVolumes(o['files'], cwd, CASE_HOME), ...(str('order') !== undefined ? { order: str('order') as string } : {}), ...(sketch.value !== null ? { outbound: { memory: sketchMemory(sketch.value, CASE_NOW), now: CASE_NOW.getTime() } } : {}) }, {});
   const alsoRaw = o['also'] ?? [];
   if (!Array.isArray(alsoRaw) || !alsoRaw.every((x) => typeof x === 'string')) return rowError(file, idx, 'also must be a list of guard ids');
   let bylaws: unknown = o['bylaws'] ?? null;
@@ -388,7 +393,7 @@ function toCase(raw: unknown, idx: number, file: string, line: number | null): R
   const label = typeof o['cmd'] === 'string' ? o['cmd'] : `${String(o['tool'])} ${JSON.stringify(o['input'])}`;
   return {
     ok: true,
-    value: { action, actions, tool: action.tool, expect, rule: str('rule') ?? null, ruleAny: o['rule_any'] === true, bylaws, project: o['project'] ?? null, pack: typeof packName === 'string' ? packName : null, state, where, also: alsoRaw as string[], label, line, ...(typeof o['note'] === 'string' ? { note: o['note'] } : {}), ...(typeof o['host'] === 'string' && isToolListHost(o['host']) ? { unknown: { host: o['host'] } } : {}) },
+    value: { action, actions, tool: action.tool, expect, rule: str('rule') ?? null, ruleAny: o['rule_any'] === true, bylaws, project: o['project'] ?? null, pack: typeof packName === 'string' ? packName : null, state, where, also: alsoRaw as string[], label, line, ...(typeof o['note'] === 'string' ? { note: o['note'] } : {}), ...(rowHost !== undefined && isToolListHost(rowHost) ? { unknown: { host: rowHost } } : {}) },
   };
 }
 

@@ -14,8 +14,9 @@ import { oneLine } from './oneline.js';
 import { DEFAULT_CODE_MINUTES, defaultOutboundBylaws } from './outbound/guard.js';
 import { normalHost, publicSuffix } from './outbound/domain.js';
 import { DETECTOR_NAMES, isDetectorName } from './rules/detectors.js';
-import type { Bylaws, BylawsLoad, DataClass, Decision, LearnBylaws, Limit, MergeBylaws, MergeClass, ModelPrice, ReadsBylaws, ReviewerCompat, ReviewerProviderName, Rule, RuleMatch } from './types.js';
-import { DATA_CLASSES, MERGE_CLASSES, isDecision } from './types.js';
+import type { AdapterHost, Bylaws, BylawsLoad, DataClass, Decision, LearnBylaws, Limit, MergeBylaws, MergeClass, ModelPrice, ReadsBylaws, ReviewerCompat, ReviewerProviderName, Rule, RuleMatch } from './types.js';
+import { ADAPTER_HOSTS, DATA_CLASSES, MERGE_CLASSES, isAdapterHost, isDecision } from './types.js';
+import { HOST_CAPABILITIES } from './hosts/capabilities.js';
 import { defaultLearnBylaws } from './guards/learn.js';
 import { defaultReadsBylaws } from './guards/reads.js';
 import { defaultMcpAddBylaws } from './guards/mcp-add.js';
@@ -622,6 +623,57 @@ export const MATCH_KEYS: readonly string[] = ['tool', 'command', 'path', 'conten
 
 export const MAX_PRIVATE_PATHS = 200;
 
+/** Hosts that openmorals knows of but has no adapter for: a rule cannot be scoped to one, since no call of it is judged. */
+const NO_ADAPTER_HOSTS: readonly string[] = HOST_CAPABILITIES.filter((h) => !h.adapter).map((h) => h.id);
+
+/** The adapter host a misspelt name most likely meant: the same in lower case, a start of one, or within two edits. */
+function nearHost(x: string): AdapterHost | undefined {
+  const w = x.toLowerCase().trim();
+  if (w === '') return undefined;
+  const exact = ADAPTER_HOSTS.find((h) => h === w || h.startsWith(w));
+  if (exact !== undefined) return exact;
+  const dist = (a: string, b: string): number => {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur.push(Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
+      prev = cur;
+    }
+    return prev[b.length] ?? Infinity;
+  };
+  return w.length > 64 ? undefined : ADAPTER_HOSTS.find((h) => dist(w, h) <= 2);
+}
+
+/**
+ * A rule's `hosts`: one adapter host or a list of them, kept in the order given without repeats; null when absent. An
+ * empty list, a name that is not an adapter host (a misspelling, a host with no adapter) or a repeat is an error, so the
+ * file is invalid and fails closed: a misspelt name would otherwise scope the rule to no host and switch it off.
+ */
+function readHosts(v: unknown, p: string, e: Errors): AdapterHost[] | null {
+  if (v === undefined) return null;
+  const known = ADAPTER_HOSTS.join(', ');
+  const list = typeof v === 'string' ? [v] : Array.isArray(v) ? v : null;
+  if (list === null || list.length === 0) {
+    e.add(p, `must be a host name or a list of them (${known}); leave it out to apply the rule on every host`);
+    return null;
+  }
+  const out: AdapterHost[] = [];
+  for (const x of list) {
+    if (isAdapterHost(x)) {
+      if (out.includes(x)) e.add(p, `names ${x} twice`);
+      else out.push(x);
+      continue;
+    }
+    if (typeof x === 'string' && NO_ADAPTER_HOSTS.includes(x)) {
+      e.add(p, `names ${JSON.stringify(x)}, which openmorals has no adapter for: no call of it is judged, so a rule cannot be scoped to it (hosts: ${known})`);
+      continue;
+    }
+    const guess = typeof x === 'string' ? nearHost(x) : undefined;
+    e.add(p, `unknown host ${JSON.stringify(x)}${guess !== undefined ? ` (did you mean ${guess}?)` : ''}; hosts are the agents openmorals has an adapter for: ${known}`);
+  }
+  return out.length > 0 ? out : null;
+}
+
 function readRules(v: unknown, e: Errors): Rule[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v)) {
@@ -636,7 +688,7 @@ function readRules(v: unknown, e: Errors): Rule[] {
       e.add(p, 'must be a mapping');
       return;
     }
-    checkKeys(item, ['id', 'match', 'decision', 'reason', 'hard', 'stop'], p, e);
+    checkKeys(item, ['id', 'match', 'decision', 'reason', 'hard', 'stop', 'hosts'], p, e);
     const id = item['id'];
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) {
       e.add(`${p}.id`, 'must be 1-64 letters, digits, dots, dashes or underscores');
@@ -704,8 +756,9 @@ function readRules(v: unknown, e: Errors): Rule[] {
     const stop = item['stop'];
     if (stop !== undefined && stop !== false && stop !== true) e.add(`${p}.stop`, 'must be true or false');
     if (stop === true && decision !== 'deny') e.add(`${p}.stop`, 'is allowed only on a deny rule: the tripwire stops the session when this rule refuses a call');
+    const hosts = readHosts(item['hosts'], `${p}.hosts`, e);
     const said = typeof reason === 'string' ? oneLine(reason) : '';
-    out.push({ id, match, decision, reason: said !== '' ? said : `matched your rule ${id}`, hard, ...(stop === true ? { stop: true as const } : {}) });
+    out.push({ id, match, decision, reason: said !== '' ? said : `matched your rule ${id}`, hard, ...(stop === true ? { stop: true as const } : {}), ...(hosts !== null ? { hosts } : {}) });
   });
   return out;
 }

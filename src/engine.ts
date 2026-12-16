@@ -24,7 +24,7 @@ import { actionReachesNetwork } from './taint/taint.js';
 import type { ParsedCommand } from './shell.js';
 import { fromInterpreterText, parseCommand } from './shell.js';
 import type { Action, ActionText, Bylaws, BylawsLoad, Rule, SessionState, Verdict } from './types.js';
-import { decisionRank } from './types.js';
+import { decisionRank, isAdapterHost } from './types.js';
 import { tripRules } from './tokens/trip.js';
 
 export const BUILTIN_GUARDS: readonly Guard[] = Object.freeze([destructiveGuard, onlineDeleteGuard, secretsGuard, selfProtectGuard, budgetGuard, documentGuard, outboundGuard, deleteGuard, replaceGuard, packagesGuard, learnGuard, readsGuard, mcpAddGuard, holdGuard]);
@@ -266,6 +266,24 @@ export function hitNote(hits: readonly DetectorHit[]): string {
   return ` (found by ${hits.map((h) => `${h.detector}: ${h.count >= MAX_DETECTOR_HITS ? `${MAX_DETECTOR_HITS} or more` : String(h.count)}`).join(', ')})`;
 }
 
+/**
+ * Whether a rule is judged on a call at all, before any of its `match` fields are read: the one scope filter. A rule
+ * with no `hosts` is in scope everywhere; a rule with `hosts` is in scope on a call that one of those hosts' adapters
+ * received, and on every call whose host is not known (absent, or not an adapter's name): the stricter reading. Only a
+ * rule's own `hosts` narrows it; nothing in the call can.
+ */
+export function ruleInScope(rule: Rule, host: string | undefined): boolean {
+  if (rule.hosts === undefined) return true;
+  if (!isAdapterHost(host)) return true;
+  return rule.hosts.includes(host);
+}
+
+/** The reason's note for a scoped rule judged on a call whose host is not known; empty otherwise. */
+function scopeNote(rule: Rule, host: string | undefined): string {
+  if (rule.hosts === undefined || isAdapterHost(host)) return '';
+  return ` (this rule is for ${rule.hosts.join(', ')}; the host of this call is not known, so it applies)`;
+}
+
 function toLoad(b: Bylaws | BylawsLoad): BylawsLoad {
   return 'ok' in b ? b : { ok: true, bylaws: b, source: '<memory>' };
 }
@@ -338,11 +356,13 @@ export function decide(action: Action, bylawsIn: Bylaws | BylawsLoad, state: Ses
       }
     }
     const meter = newRuleMeter();
+    const host = ctx.where?.host;
     for (const r of bylaws.rules) {
+      if (!ruleInScope(r, host)) continue;
       try {
         const check = ruleCheck(r, action, parsed, meter);
         const hit = check.outcome;
-        const found = hitNote(check.hits);
+        const found = `${hitNote(check.hits)}${scopeNote(r, host)}`;
         const stop = r.stop === true && r.decision === 'deny' ? { stop: true as const } : {};
         if (hit === 'match') findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found}`, ...stop });
         else if (hit !== null) findings.push({ decision: r.decision, rule: `rules.${r.id}`, reason: `${r.reason}${found} (${unknownNote(r, hit)})`, ...stop });

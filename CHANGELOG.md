@@ -2,6 +2,17 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
+## Unreleased
+
+### Rules for one agent: `hosts:` on a rule
+- **A rule can name the hosts it applies to** (`hosts: [codex]`, or one name): `claude-code`, `codex`, `gemini-cli`, `opencode`, `openclaw`, the names `openmorals init --agent` takes. The host of a call is the adapter that received it (`openmorals hook <host>`), never a value in the call, so a reviewer agent in Codex can be held to read-only while the maker in Claude Code writes. A rule without `hosts:` applies on every host, as before.
+- **A call whose host is not known gets every rule**, scoped or not: `openmorals check`, `guardCall`, `openmorals guard --json`, an eval row without `host`. The reason then says the rule is for another host and applies because the host is not known. `openmorals audit replay` judges each record as the host named in it received it.
+- **A misspelt host fails closed.** An unknown name (with the name it probably meant), a host openmorals has no adapter for (`copilot-cli`), an empty list or a repeat makes the file invalid, so openmorals falls back to the floor and asks, as for any other bylaws error.
+- **Tighten-only.** A project file can add scoped rules; a project rule with the id of one of yours is kept beside yours, so it cannot narrow it to fewer hosts. `packs.loosenings` reports `rules.<id>.hosts` when a rule no longer applies on a host the baseline rule of that id applies on (no `hosts:` is every host); `openmorals packs add` and `planPackAdd` copy a pack rule's `hosts:` and refuse a rule of the same id with other hosts as an id clash.
+- **Only rules.** The built-in guards are not scoped (no `guards.<id>.hosts`); a scoped rule can raise a guard's answer on one host.
+- `openmorals guidance` writes a scoped rule as "only on" its hosts. Eval rows may name `host: opencode` and `host: openclaw` too, and a row's `host` is the host a rule's `hosts:` is read against. Not run against a live host. See [docs/rule-hosts.md](docs/rule-hosts.md) and API.md#changes.
+- eval: 34 new rows (14 that should ask or deny, 20 that should not, each risky row with a harmless twin: the same call on a host the rule does not name, or another call on the named host); across all rows 1,730/1,730 caught and 0/1,133 false alarms (before: 1,716/1,716 and 0/1,113), sessions 38/38 and 0/73 (unchanged).
+
 ## 0.73.0 (2026-12-16)
 
 A new guard asks before an agent adds an MCP server or a plugin, or writes a host's MCP file, and scans a local source within bounds; `openmorals loads --machine` lists which agents on this machine run without the OpenMorals hook; a here-document is read as text when a program only reads it.

@@ -16,7 +16,7 @@ import type { SessionMemory } from '../../session.js';
 import type { TaintContext, TaintEvent } from '../../taint/index.js';
 import type { InboundOutcome } from '../../inbound/index.js';
 import type { Outcome } from '../../loop/index.js';
-import { decisionRank, strictest, withAllTrips } from '../../types.js';
+import { decisionRank, isAdapterHost, strictest, withAllTrips } from '../../types.js';
 import { scanOutbound } from '../../inbound/outbound.js';
 import { handoffOf } from '../../inbound/handoff.js';
 import { UNKNOWN_TOOL_RULE, noteToolAsked, withUnknownToolNote } from '../known-tools.js';
@@ -197,7 +197,8 @@ export function judge(req: JudgeRequest, opts: JudgeOptions = {}): Verdict {
   const platform = opts.platform ?? process.platform;
   const ctx = taintContext(cwd, effective, platform);
   const order = namedOrder(env);
-  const where = makeWhere({ configDir: dir, cwd, ...(req.countCall ? { outbound: outboundView(loaded.memory, opts.now) } : {}), ...(loaded.memory.wrote !== undefined ? { wrote: loaded.memory.wrote } : {}), ...(order !== undefined ? { order } : {}) }, env, platform);
+  // The host is the adapter that received the call (its own `source`), never a value from the call's input.
+  const where = makeWhere({ ...(isAdapterHost(req.source) ? { host: req.source } : {}), configDir: dir, cwd, ...(req.countCall ? { outbound: outboundView(loaded.memory, opts.now) } : {}), ...(loaded.memory.wrote !== undefined ? { wrote: loaded.memory.wrote } : {}), ...(order !== undefined ? { order } : {}) }, env, platform);
   const found: Verdict[] = actions.map((a) => judgeReadings(a, platform, load, state, req.countCall ? { memory: loaded.memory, bylaws: effective, ctx } : null, where));
   if (req.extra !== undefined) found.push(...req.extra(effective, loaded.memory));
   if (req.countCall) found.push(...unreadableFindings(loaded.memory));
