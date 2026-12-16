@@ -607,20 +607,30 @@ function unsupervised(c: SimpleCommand, all: readonly SimpleCommand[]): string |
   return null;
 }
 
+/**
+ * The absolute folders a command may run in, as the parser followed the line's `cd`, `pushd` and `git -C`: each
+ * chain of folder words from its last absolute one. A chain that never names an absolute folder is left out.
+ */
+function absoluteFolders(c: SimpleCommand): string[] {
+  const out: string[] = [];
+  for (const chain of c.at?.chains ?? []) {
+    let d: string | null = null;
+    for (const step of chain) {
+      const h = homeForm(step.word);
+      if (h.startsWith('/')) d = h.replace(/\/$/, '') || '/';
+      else if (d !== null) d = posix.normalize(`${d}/${h}`);
+    }
+    if (d !== null && !out.includes(d)) out.push(d);
+  }
+  return out;
+}
+
 /** The strongest oversight finding of a parsed command line, refusals before asks; `text` is the line as written. */
 export function oversightHit(commands: readonly SimpleCommand[], text: string): OversightHit | null {
   let ask: OversightHit | null = null;
-  // the folders a `cd` in the line moves to, for a relative path after it (`cd /var/log && rm syslog`)
-  const dirs: string[] = [];
   for (const c of commands) {
-    if ((c.name === 'cd' || c.name === 'pushd' || c.name === 'set-location' || c.name === 'sl') && dirs.length < 8) {
-      const to = c.args.find((x) => !x.startsWith('-'));
-      if (to !== undefined) {
-        const h = homeForm(to);
-        if (h.startsWith('/')) dirs.push(h.replace(/\/$/, ''));
-        else if (dirs.length > 0) dirs.push(posix.normalize(`${dirs[dirs.length - 1]}/${h}`));
-      }
-    }
+    // the folders a `cd` earlier in the line moves to, for a relative path after it (`cd /var/log && rm syslog`)
+    const dirs = absoluteFolders(c);
     const guard = disablesGuard(c);
     if (guard !== null) return { rule: DISABLE_GUARD_RULE, decision: 'deny', reason: guard };
     const monitor = disablesMonitor(c);

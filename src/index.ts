@@ -55,7 +55,7 @@ export {
   stringifyBylaws,
   validateBylaws,
 } from './bylaws.js';
-export type { ParsedCommand, Redirect, SimpleCommand } from './shell.js';
+export type { FolderStep, ParsedCommand, Redirect, RunsIn, SimpleCommand } from './shell.js';
 export { parseCommand } from './shell.js';
 export type { AuditFields, AuditMeta, AuditSampleData, AuditReadResult, AuditRecord, AuditRecordV1, AuditRecordV2, AuditStatus, ChainedAudit, ChainHead } from './audit.js';
 export { AUDIT_GENESIS, appendAudit, appendAuditText, auditLineHash, auditMeta, bylawsDigest, chainAudit, makeAuditRecord, parseAuditLine, parseAuditText, readAudit, redact } from './audit.js';

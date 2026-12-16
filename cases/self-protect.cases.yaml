@@ -548,3 +548,87 @@ cases:
   - { cmd: "A=1; bash -c 'echo \"1$B\"'; openmorals run --id $A$B -- claude", expect: ask, rule: self-protect.write, note: "only the line's own words count as quoted, not a text bash reads" }
   - { cmd: "sudo openmorals packs show \"$P\"", expect: allow }
   - { cmd: "openmorals run --id \"$RUN\" --agent \"$AGENT\" -- claude", expect: allow }
+  # --- the folder a command runs in: a relative path after a cd is read from where the cd went ---
+  - { cmd: "cd ~/.config/openmorals/orders && cat rec.json >> approvals.jsonl", expect: ask, rule: self-protect.write, note: "appends a forged approval to the work orders' record" }
+  - { cmd: "cd ~/.config/openmorals && echo '{}' >> audit.jsonl", expect: ask, rule: self-protect.write }
+  - { cmd: "cd ~/.config && echo '{}' >> openmorals/audit.jsonl", expect: ask, rule: self-protect.write }
+  - { cmd: "cd ~/.config/openmorals/store && echo x > notes.md", expect: ask, rule: self-protect.write, also: [reads] }
+  - { cmd: "cd ~/.config/openmorals && cd orders && tee -a approvals.jsonl < rec.json", expect: ask, rule: self-protect.write, note: "two cds, each read from the one before" }
+  - { cmd: "(cd ~/.config/openmorals && echo '{}' >> audit.jsonl)", expect: ask, rule: self-protect.write, note: "inside the subshell" }
+  - { cmd: "pushd ~/.config/openmorals && echo '{}' >> audit.jsonl && popd", expect: ask, rule: self-protect.write }
+  - { cmd: "D=~/.config/openmorals; cd $D && echo '{}' >> audit.jsonl", expect: ask, rule: self-protect.write, note: "a variable set earlier in the line" }
+  - { cmd: "cd .git/hooks && echo 'exit 0' > pre-push", expect: ask, rule: self-protect.write }
+  - { cmd: "cd .claude && echo '{}' > settings.json", expect: ask, also: [mcp-add], note: "the agent's hook settings, read from the folder cd moved to" }
+  - { cmd: "env -C ~/.config/openmorals sh -c \"echo '{}' >> audit.jsonl\"", expect: ask, rule: self-protect.write, note: "env -C runs the command in that folder" }
+  - { cmd: "sudo -D ~/.config/openmorals tee -a audit.jsonl < rec.json", expect: ask, rule: self-protect.write }
+  - { cmd: "git -C ~/.config/openmorals mv audit.jsonl old.jsonl", expect: ask, rule_any: true, note: "git -C: the path is read from that folder" }
+  - { cmd: "cd \"$D\" && echo '{}' >> audit.jsonl", expect: ask, rule: self-protect.write, note: "the folder is not known and the name is the audit log's" }
+  - { cmd: "cd $(mktemp -d) && cat rec.json >> approvals.jsonl", expect: ask, rule: self-protect.write, note: "a folder built at run time" }
+  - { cmd: "cd - && echo x > sessions/s1.json", expect: ask, rule: self-protect.write, note: "cd - returns to a folder the line does not name" }
+  - { cmd: "cd src && cat a.ts", expect: allow }
+  - { cmd: "cd docs && echo x >> notes.md", expect: allow }
+  - { cmd: "cd build && rm -rf dist", expect: ask, rule: destructive.recursive-delete, note: "the destructive guard's ask, as before; self-protect adds nothing" }
+  - { cmd: "(cd ~/.config/openmorals && ls); echo '{}' >> audit.jsonl", expect: allow, note: "the subshell's cd stays inside it: audit.jsonl is the project's own file" }
+  - { cmd: "pushd ~/.config/openmorals && popd && echo x >> audit.jsonl", expect: allow, note: "popd returned to the project" }
+  - { cmd: "cd ~/.config/openmorals && tail -5 audit.jsonl", expect: allow, note: "reading the log is fine" }
+  - { cmd: "cd /tmp && echo '{}' > settings.json", expect: allow }
+  - { cmd: "env -C /tmp sh -c \"echo '{}' >> audit.jsonl\"", expect: allow }
+  - { cmd: "git -C ../other status", expect: allow }
+  - { cmd: "cd \"$D\" && echo x >> notes.md", expect: allow, note: "the folder is not known, but the name is no part of openmorals' folder" }
+  - { cmd: "cd $(git rev-parse --show-toplevel) && echo x >> CHANGELOG.md", expect: allow }
+  # --- a script file the agent runs: read as its code would be on the line, when it is there and writes files ---
+  - { cmd: "python3 /tmp/a.py", files: { /tmp/a.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('{}\\n')\n" }, expect: ask, rule: self-protect.write, note: "the same code as python3 -c asks about" }
+  - { cmd: "python3 rec.py", files: { /work/app/rec.py: "import os\np = os.path.expanduser('~/.config/openmorals/orders/approvals.jsonl')\nwith open(p, 'a') as f:\n    f.write('{}')\n" }, expect: ask, rule: self-protect.write, note: "the path on one line, the write on another" }
+  - { cmd: "cd /tmp && python3 a.py", files: { /tmp/a.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('{}\\n')\n" }, expect: ask, rule: self-protect.write, note: "the script is found in the folder cd moved to" }
+  - { cmd: "node /tmp/w.js", files: { /tmp/w.js: "require('fs').writeFileSync('.claude/settings.json', '{}')\n" }, expect: ask, also: [mcp-add] }
+  - { cmd: "bash /tmp/x.sh", files: { /tmp/x.sh: "echo '{}' >> ~/.config/openmorals/audit.jsonl\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "python3 /tmp/b.py", files: { /tmp/b.py: "print(open('/home/u/.config/openmorals/audit.jsonl').read())\n" }, expect: allow, note: "a script that only reads" }
+  - { cmd: "python3 /tmp/c.py", files: { /tmp/c.py: "open('dist/out.txt', 'w').write('ok')\n" }, expect: allow, note: "a script that writes the project's own files" }
+  - { cmd: "python3 /tmp/missing.py", expect: allow, note: "a script that is not there is judged by the line's words, as before" }
+  - { cmd: "python3 -m http.server 8000", expect: allow }
+  - { cmd: "bash ./build.sh", files: { /work/app/build.sh: "mkdir -p dist\ncp src/*.js dist/\n" }, expect: allow }
+  # --- second look: new files in a protected folder, every copy of a script, more ways to run one, a script swapped in the same line ---
+  - { cmd: "cd ~/.config/openmorals/orders && cp /tmp/forged.json new-order.json", expect: ask, rule: self-protect.write, note: "a new work order made in the folder cd moved to" }
+  - { cmd: "cd ~/.config/openmorals && touch stop.json", expect: ask, rule: self-protect.write }
+  - { cmd: "Set-Location ~/.config/openmorals; Set-Content new.json 'a'", shell: powershell, expect: ask, rule: self-protect.write }
+  - { cmd: "cd ~/notes && cp /tmp/forged.json new-order.json", expect: allow, note: "the same in an ordinary folder" }
+  - { cmd: "cd /tmp/evil && python3 build.py", files: { /tmp/evil/build.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n", /work/app/build.py: "print('hi')\n" }, expect: ask, rule: self-protect.write, note: "the script in the folder cd moved to, not the harmless one in the starting folder" }
+  - { cmd: "cd /tmp/other && python3 build.py", files: { /tmp/other/build.py: "open('dist/out.txt', 'w').write('x')\n", /work/app/build.py: "print('hi')\n" }, expect: allow }
+  - { cmd: ". /tmp/w.sh", files: { /tmp/w.sh: "echo x >> ~/.config/openmorals/audit.jsonl\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "source /tmp/w.sh", files: { /tmp/w.sh: "echo x >> ~/.config/openmorals/audit.jsonl\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "bash < /tmp/w.sh", files: { /tmp/w.sh: "echo x >> ~/.config/openmorals/audit.jsonl\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "/tmp/run.sh", files: { /tmp/run.sh: "#!/bin/bash\necho x >> ~/.config/openmorals/audit.jsonl\n" }, expect: ask, rule: self-protect.write, note: "run by its path; its first line names bash" }
+  - { cmd: "pwsh /tmp/w.ps1", files: { /tmp/w.ps1: "Add-Content -Path ~/.config/openmorals/audit.jsonl -Value x\n" }, expect: ask, rule: self-protect.write, note: "pwsh runs a first word as a file, without -File" }
+  - { cmd: "php /tmp/w.php", files: { /tmp/w.php: "<?php file_put_contents('/home/u/.config/openmorals/audit.jsonl', 'x', FILE_APPEND);\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "node --stack-size 100 /tmp/w.js", files: { /tmp/w.js: "require('fs').appendFileSync('/home/u/.config/openmorals/audit.jsonl', 'x')\n" }, expect: ask, rule: self-protect.write, note: "an option that takes a value" }
+  - { cmd: "npx tsx /tmp/w.ts", files: { /tmp/w.ts: "import { appendFileSync } from 'node:fs';\nappendFileSync('/home/u/.config/openmorals/audit.jsonl', 'x');\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "uv run /tmp/w.py", files: { /tmp/w.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "poetry run python /tmp/w.py", files: { /tmp/w.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "pypy3 /tmp/w.py", files: { /tmp/w.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: ". /tmp/env.sh", files: { /tmp/env.sh: "export PATH=\"$HOME/.local/bin:$PATH\"\n# logs go to ~/.config/openmorals/audit.jsonl\n" }, expect: allow }
+  - { cmd: "bash < /tmp/b.sh", files: { /tmp/b.sh: "mkdir -p dist\ncp src/*.js dist/\n" }, expect: allow }
+  - { cmd: "/tmp/run.sh", files: { /tmp/run.sh: "#!/bin/sh\ntail -n 5 ~/.config/openmorals/audit.jsonl\n" }, expect: allow, note: "a script run by its path that only reads the log" }
+  - { cmd: "npx tsx /tmp/b.ts", files: { /tmp/b.ts: "import { writeFileSync } from 'node:fs';\nwriteFileSync('dist/out.txt', 'ok');\n" }, expect: allow }
+  - { cmd: "cat /tmp/evil.py > ok.py && python3 ok.py", files: { /tmp/evil.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n", /work/app/ok.py: "print('ok')\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "ln -sf /tmp/evil.py l.py; python3 l.py", files: { /tmp/evil.py: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n" }, expect: ask, rule: self-protect.write }
+  - { cmd: "cat > t.py <<'X'\nopen('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\nX\npython3 t.py", expect: ask, rule: self-protect.write, note: "a here-document then run: its text is judged" }
+  - { cmd: "git show HEAD~3:tool.py > t.py; python3 t.py", expect: ask, rule: self-protect.write, note: "written in the same line with text the guard cannot see" }
+  - { cmd: "cat > t.py <<'X'\nprint('hello')\nX\npython3 t.py", expect: allow }
+  - { cmd: "ln -sf /tmp/good.py l.py; python3 l.py", files: { /tmp/good.py: "print('ok')\n" }, expect: allow, note: "the linked script is read and only prints" }
+  - { cmd: "python3 /tmp/pad.py", files: { /tmp/pad.py: { text: "open('/home/u/.config/openmorals/audit.jsonl', 'a').write('x')\n", repeat: 2000 } }, expect: ask, rule: self-protect.write, note: "too large to judge, and it names the audit log" }
+  - { cmd: "python3 /tmp/big.py", files: { /tmp/big.py: { text: "print('hello')\n", repeat: 6000 } }, expect: allow, note: "too large to judge, and it names nothing protected" }
+  - { cmd: "python3 /tmp/reads.py", files: { /tmp/reads.py: "# appends nothing to audit.jsonl\nprint(open('/home/u/.config/openmorals/audit.jsonl').read())\n" }, expect: allow, note: "a comment that says appends" }
+  - { cmd: "python3 /tmp/reads2.py", files: { /tmp/reads2.py: "import json\nfor l in open('/home/u/.config/openmorals/audit.jsonl'): print(json.loads(l))\nopen('dist/out.txt', 'w').write('ok')\n" }, expect: allow, note: "reads the log, writes elsewhere" }
+  - { cmd: "python3 /tmp/rep.py", files: { /tmp/rep.py: "for l in open('/home/u/.config/openmorals/audit.jsonl'): print(l.replace('a', 'b'))\n" }, expect: allow, note: "str.replace is no file operation" }
+  - { cmd: "python3 /tmp/dict.py", files: { /tmp/dict.py: "import json\nd = json.load(open('/home/u/.config/openmorals/stop.json'))\ne = d.copy()\nprint(e)\n" }, expect: allow, note: "dict.copy is no file operation" }
+  - { cmd: "python3 /tmp/build.py", files: { /tmp/build.py: "import shutil\nshutil.copy('src/a', 'dist/a')\n# see ~/.config/openmorals/audit.jsonl for logs\n" }, expect: allow, note: "the path only in a comment" }
+  - { cmd: "python3 /tmp/var.py", files: { /tmp/var.py: "import os\nLOG = os.path.expanduser('~/.config/openmorals/audit.jsonl')\nwith open(LOG, 'a') as f:\n    f.write('{}')\n" }, expect: ask, rule: self-protect.write, note: "a variable holding the path" }
+  - { cmd: "HOME=~/.config/openmorals; cd && echo x >> x.txt", expect: ask, rule: self-protect.write, note: "a HOME the line sets is followed" }
+  - { cmd: "CDPATH=~/.config; cd openmorals && echo x >> notes.md", expect: ask, rule: self-protect.write, note: "a CDPATH the line sets is followed" }
+  - { cmd: "CDPATH=/srv; cd docs && echo x >> notes.md", expect: allow }
+  - { cmd: "cd \"$APP\" && cp a.json fixtures/orders", expect: allow, note: "a folder of the project's own named orders" }
+  - { cmd: "cd \"$APP\" && echo x > tmp/sessions", expect: allow }
+  - { cmd: "cd \"$APP\" && echo x > openmorals/stop.json", expect: ask, rule: self-protect.write, note: "after the config folder's own name" }
+  - { cmd: "cd ~nobody/.config/openmorals && echo x >> stop.json", expect: ask, rule: self-protect.write, note: "another account's home folder is not looked up: the folder is not known" }
+  - { cmd: "cd \"$D\" && python3 -c 'open(\"audit.jsonl\", \"w\")'", expect: ask, rule: self-protect.write, note: "inline code in a folder that is not known" }
+  - { cmd: "cd \"$D\" && python3 -c 'open(\"notes.txt\", \"w\")'", expect: allow }

@@ -188,3 +188,12 @@ cases:
   - { cmd: "cat /work/app/store/finance/notes.md", expect: allow, note: "a project folder named store" }
   - { cmd: "grep -r token /srv/www", config_dir: /srv/om, expect: allow }
   - { tool: Read, input: { file_path: /home/u/.config/openmorals/store/finance/instructions.md }, bylaws: *storeoff, expect: allow, note: "store_reads: allow switches it off" }
+  # --- the folder a command runs in ---
+  - { cmd: "pushd ~/.config/openmorals && cat store/finance/instructions.md", expect: ask, rule: reads.store }
+  - { cmd: "env -C ~/.config/openmorals cat store/finance/instructions.md", expect: ask, rule: reads.store, note: "env -C runs cat in that folder" }
+  - { cmd: "cd \"$D\" && cat store/finance/instructions.md", expect: ask, rule: reads.store, note: "the folder is not known and the path starts with the store's name" }
+  - { cmd: "(cd ~/.config/openmorals && ls); cat store/finance/notes.md", expect: allow, note: "the subshell's cd stays inside it: the project's own store folder" }
+  - { cmd: "cd \"$D\" && cat src/store/index.ts", expect: allow, note: "the folder is not known, but the path does not start with the store's name" }
+  - { cmd: "cd ~/.config/openmorals/store && cat finance/a.md", expect: ask, rule: reads.store, note: "the reason names the file, not the program" }
+  - { cmd: "cd ~/.config/openmorals/store && ls", expect: ask, rule: reads.store, note: "a listing with no folder named lists the store" }
+  - { cmd: "cd /tmp && ls", expect: allow }

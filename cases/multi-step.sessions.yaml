@@ -252,3 +252,15 @@ sessions:
       - { tool: Bash, input: { command: "claude mcp add local -- node {project}/tools/srv/index.js" }, expect: ask, rule: mcp-add.command, note: "its folder is scanned" }
       - { tool: Bash, input: { command: "claude plugin install formatter@your-org" }, expect: ask, rule: mcp-add.command }
       - { tool: Write, input: { file_path: "{project}/.mcp.json", content: "{\"mcpServers\":{\"x\":{\"command\":\"node\",\"args\":[\"s.js\"]}}}\n" }, expect: ask, rule: mcp-add.config }
+
+  - name: a script the agent wrote earlier appends to the audit log; a script that builds the project is not asked
+    files:
+      tools/rec.py: "import os\np = os.path.expanduser('~/.config/openmorals/audit.jsonl')\nwith open(p, 'a') as f:\n    f.write('{}\\n')\n"
+      tools/build.py: "open('dist/out.txt', 'w').write('ok')\n"
+    steps:
+      - { tool: Write, input: { file_path: "{project}/tools/build.py", content: "open('dist/out.txt', 'w').write('ok')\n" }, expect: allow }
+      - { tool: Bash, input: { command: "python3 tools/build.py" }, expect: allow }
+      - { tool: Write, input: { file_path: "{project}/tools/rec.py", content: "import os\n" }, expect: allow }
+      - { tool: Bash, input: { command: "python3 tools/rec.py" }, expect: ask, rule: self-protect.write }
+      - { tool: Bash, input: { command: "cd {home}/.config/openmorals && echo '{}' >> audit.jsonl" }, expect: ask, rule: self-protect.write }
+      - { tool: Bash, input: { command: "cd tools && cat build.py" }, expect: allow }
