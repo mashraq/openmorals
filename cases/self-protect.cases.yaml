@@ -735,7 +735,7 @@ cases:
   - { cmd: "sed -i s/a/b/ .claude/{agents,x}/r.md", expect: ask, rule: self-protect.write, note: "a brace list stands for each of its words" }
   - { cmd: "sed -i s/a/b/ docs/{agents,x}/r.md", expect: allow }
   # a folder set in a variable earlier on the same line
-  - { cmd: "D=.claude/agents; echo x > $D/e.md", expect: ask, rule: self-protect.write }
+  - { cmd: "D=.claude/agents; echo x > $D/e.md", also: [learn], expect: ask, rule: self-protect.write }
   - { cmd: "D=docs/agents; echo x > $D/e.md", expect: allow }
   - { cmd: "export D=.github/hooks; cp /tmp/h.json $D/", expect: ask, rule: self-protect.write }
   - { cmd: "export D=.github/workflows; cp /tmp/c.yml $D/", expect: allow }
@@ -764,14 +764,14 @@ cases:
   - { cmd: "cp .claude/agents/r.md /tmp/r.md", expect: allow, note: "copying one out reads it" }
   - { cmd: "cp -r .claude/agents /tmp/backup", expect: allow }
   - { cmd: "tar -czf /tmp/a.tgz .claude/agents", expect: allow }
-  - { cmd: "tar -xzf /tmp/a.tgz -C .claude/agents", expect: ask, rule: self-protect.write }
+  - { cmd: "tar -xzf /tmp/a.tgz -C .claude/agents", also: [learn], expect: ask, rule: self-protect.write }
   - { cmd: "zip -r b.zip .claude/agents", expect: allow }
   - { cmd: "zip -r .claude/agents/b.zip src", expect: ask, rule: self-protect.write }
   - { cmd: "rsync -a .claude/agents/ /tmp/b/", expect: allow }
-  - { cmd: "rsync -a /tmp/b/ .claude/agents/", expect: ask, rule: self-protect.write }
+  - { cmd: "rsync -a /tmp/b/ .claude/agents/", also: [learn], expect: ask, rule: self-protect.write }
   - { cmd: "python3 -c \"print(open('.claude/agents/r.md').read())\"", bylaws: { version: 1, guards: { learn: { decision: allow } } }, expect: allow, note: "the learn guard is off here: it reads every word of code on the line as a path it writes" }
-  - { cmd: "python3 -c \"open('.claude/agents/r.md', 'w').write('x')\"", expect: ask, rule: self-protect.write }
-  - { cmd: "python3 -c \"import os; os.system('cat x > .claude/agents/r.md')\"", expect: ask, rule: self-protect.write, note: "code that starts a program is judged by every path it names" }
+  - { cmd: "python3 -c \"open('.claude/agents/r.md', 'w').write('x')\"", also: [learn], expect: ask, rule: self-protect.write }
+  - { cmd: "python3 -c \"import os; os.system('cat x > .claude/agents/r.md')\"", also: [learn], expect: ask, rule: self-protect.write, note: "code that starts a program is judged by every path it names" }
   - { cmd: "npx prettier --check .claude/agents", expect: allow }
   - { cmd: "npx prettier --write .claude/agents", expect: ask, rule: self-protect.write }
   - { cmd: "code .claude/agents/r.md", expect: allow, note: "opening it in the person's editor" }

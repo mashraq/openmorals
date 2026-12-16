@@ -2,7 +2,7 @@
 
 All notable changes to openmorals. Versions follow [semantic versioning](https://semver.org/); while the version is 0.x, a minor release may change behaviour, and every API change is listed in [API.md](API.md#changes).
 
-## Unreleased
+## 0.76.0 (2026-12-16)
 
 The self-protect guard now asks before an agent writes a host's sub-agent definitions or saved workflow scripts, because an edit there changes what the next agent, or the next step of a scripted run, is told to do without the person seeing it.
 
