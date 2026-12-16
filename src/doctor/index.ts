@@ -711,6 +711,18 @@ export function runDoctor(dirIn: string, opts: DoctorOptions = {}): DoctorReport
   };
 }
 
+/**
+ * Doctor's checks without the self-test, for a program that wants doctor's findings as data: the same report as
+ * `openmorals doctor --no-run`, with its "self-test skipped (--no-run)" row. It starts no hook and no other program,
+ * and writes nothing. Exported from the package as `runDoctor`; the CLI keeps running the self-test by default.
+ */
+export function runDoctorChecks(dir: string, opts: Omit<DoctorOptions, 'selfTest' | 'spawn' | 'sessionId'> = {}): DoctorReport {
+  const never: Spawner = () => {
+    throw new Error('runDoctorChecks starts no program');
+  };
+  return runDoctor(dir, { ...opts, selfTest: false, spawn: never });
+}
+
 const MARK: Record<CheckStatus, string> = { ok: 'ok     ', problem: 'PROBLEM', warn: 'warn   ', note: 'note   ', skipped: 'skipped' };
 
 /** A host in the last line, with what its docs say where only some failures run the call. */

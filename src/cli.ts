@@ -1164,7 +1164,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'tests') return cmdTests(argv.slice(1));
   if (argv[0] === 'diff-class') return cmdDiffClass(argv.slice(1));
   if (argv[0] === 'doctor') return printed(doctorCommand(argv.slice(1), { env: process.env, cwd: process.cwd() }));
-  if (argv[0] === 'loads') return printed(loadsCommand(argv.slice(1), { cwd: process.cwd(), home: homedir() }));
+  if (argv[0] === 'loads') return printed(loadsCommand(argv.slice(1), { cwd: process.cwd(), home: homedir(), env: process.env }));
   if (argv[0] === 'audit' && argv[1] === 'sample') return cmdAuditSub(argv.slice(2));
   if (argv[0] === 'audit' && argv[1] === 'handoffs') return cmdAuditSub(argv.slice(2), handoffsCommand);
   if (argv[0] === 'audit' && argv[1] === 'touched') return cmdAuditSub(argv.slice(2), touchedCommand);
